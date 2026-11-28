@@ -61,6 +61,12 @@ Both image and annotation raster caches have explicit byte budgets.
 Full-recording spectral overview indexing is currently per reference channel;
 other channels use bounded (up to 640-column) time sampling at very wide
 windows where exact all-FFT-hop coverage is too costly without an overview.
+Multiple WAV/FLAC files can form a virtual, sample-exact concatenated timeline
+without copying audio. A metadata-preview dialog sorts filenames naturally,
+shows proportional durations and lets users reorder/remove entries. Replace
+discards the old list; Concatenate appends to it. File sample rates must match
+to preserve native-rate analysis. Missing channels in an individual recording
+are silent while playback normalizes over the channels actually present.
 No Focus controls. Per-marker 0-based channel
 scope is optional: null means all displayed channels. Annotations created on a
 spectrogram are scoped to that channel; Audacity TXT remains all-channel.
@@ -105,8 +111,8 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Standalone, client-side audio annotation with synchronized native-sample-rate waveform and spectrogram views, bounded-memory WAV and FLAC reading, ultrasonic playback slowdown, editable point/time/frequency markers, case-sensitive tags, undo/redo and JSON/CSV/Audacity TXT import and export with opt-in keyword-based and whole-file color tagging.">
-<meta name="keywords" content="audio annotator, spectrogram, waveform, ultrasound, bioacoustics, WAV, RF64, FLAC, audio labeling, frequency annotation, keyword tagging, smart label import, bulk tagging">
+<meta name="description" content="Standalone, client-side audio annotation with synchronized native-rate waveform and spectrogram views, lossless virtual concatenation of multiple WAV/FLAC recordings, natural filename sorting, drag reordering, bounded-memory playback, multi-channel support, ultrasonic slowdown, editable point/time/frequency markers, undo/redo and JSON/CSV/Audacity TXT import/export.">
+<meta name="keywords" content="audio annotator, audio concatenation, virtual playlist, reorder WAV, concatenate FLAC, spectrogram, waveform, ultrasound, bioacoustics, WAV, RF64, FLAC, multi-channel audio labeling, frequency annotation, keyword tagging">
 <title>Audio Annotator v2</title>
 <style>
 :root{font:14px system-ui,sans-serif;color:#20252b;background:#f7f8fa;color-scheme:light}*{box-sizing:border-box}body{margin:18px auto;padding:0 16px;max-width:1800px}h1{font-size:23px;margin:0 0 6px}h2{font-size:16px;margin:8px 0}p{margin:6px 0}.row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}.grow{flex:1;min-width:120px}.panel{background:white;border:1px solid #d5dbe1;border-radius:5px;padding:10px;margin:10px 0}.hint{font-size:12px;color:#596570}.badge{font-size:12px;padding:3px 7px;background:#e8eef5;border-radius:4px}button,select,input,textarea{font:inherit}textarea{padding:5px 7px;resize:vertical}button,select,input:not([type=range]):not([type=radio]):not([type=checkbox]):not([type=color]){padding:5px 7px}button{cursor:pointer;border:1px solid #b8c2cc;background:#fff;border-radius:4px}button:hover:not(:disabled){background:#edf3f8}button:disabled{opacity:.45;cursor:default}input[type=number]{width:95px}#highPassHz,#lowPassHz{width:110px}#audioFilterInfo.error{color:#a32222}input[type=range]{vertical-align:middle}input[type=color]{width:38px;height:28px;padding:0}label{display:inline-flex;gap:5px;align-items:center}label.stack{display:flex;flex-direction:column;align-items:flex-start}#fileInput{max-width:360px}#status{min-height:22px;white-space:pre-wrap}#status.error{color:#a32222}#status.ok{color:#275b32}#fileInfo{overflow-wrap:anywhere}.plots{min-width:0}.plot{position:relative;width:100%;height:190px;overflow:hidden;border:1px solid #bfc9d1;background:#111b27}.plot.spectral{height:320px;margin-top:8px}.plot canvas{position:absolute;inset:0;width:100%;height:100%;display:block}.plot canvas.overlay{touch-action:none;cursor:crosshair}#scrollSlider,#scrubSlider{flex:1;min-width:160px}#tagInput{width:65px}#labelInput{width:180px}.split{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:12px}.side{min-width:0}.tableWrap{max-height:285px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:12px}th,td{padding:5px;text-align:left;border-bottom:1px solid #e0e5eb;vertical-align:top;overflow-wrap:anywhere}th{position:sticky;top:0;background:#f3f6f8}tr.selected{background:#e5f1ff}td button{padding:2px 5px}#tagsList .row{flex-wrap:nowrap}#tagsList input[type=text]{min-width:0;width:100%}#tagsList input[type=number]{width:55px}#tagFilter{width:100%}#editor input,#editor textarea{width:100%}#editor .row>label{flex:1;min-width:100px}summary{cursor:pointer;font-weight:600}body.dragging{outline:4px dashed #347cb5;outline-offset:-5px}.swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px}kbd{font:12px monospace;border:1px solid #c8cfd6;border-radius:3px;padding:1px 4px}progress{max-width:130px}#frequencyLegend{display:inline-block;width:85px;height:9px;background:linear-gradient(90deg,#080923,#322275,#96377a,#e7834a,#fcf3b0)}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}@media(max-width:1000px){.split{grid-template-columns:1fr}.plot.spectral{height:280px}body{padding:0 8px;margin:10px auto}.side{display:grid;grid-template-columns:1fr 1fr;gap:8px}}@media(max-width:600px){.side{display:block}input[type=range]{max-width:100%}}
@@ -183,13 +189,27 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 .plot.channel-spec{height:210px}
 #channelViewInfo{flex-basis:100%}
 @media(max-width:600px){.channel-menu{max-height:270px}.channel-choice{grid-template-columns:minmax(72px,1fr) 70px 86px;gap:4px}.plot.channel-wave{height:110px}.plot.channel-spec{height:160px}}
+.audio-parts{display:flex;height:15px;overflow:hidden;border:1px solid #8aa3ba;border-radius:3px;background:#e1eaf3;margin:5px 0 8px}
+.audio-parts button{min-width:2px;flex-basis:0;padding:0;border:0;border-right:1px solid #fff;background:#7aa9cf;border-radius:0;cursor:pointer}
+.audio-parts button:nth-child(even){background:#4f86b6}.audio-parts button:hover{filter:brightness(1.2)}
+#audioChoiceDialog{width:min(94vw,860px);max-height:88vh;overflow:auto;border:1px solid #9eb4c7;border-radius:8px;padding:16px;box-shadow:0 8px 35px #0005}
+#audioChoiceDialog::backdrop{background:#071829aa}
+#audioFileList{display:flex;flex-direction:column;gap:6px;max-height:51vh;overflow:auto;margin:10px 0}
+.audio-file-row{display:grid;grid-template-columns:25px minmax(0,1fr) auto;align-items:center;gap:8px;border:1px solid #d1dce5;background:#f5f8fb;border-radius:5px;padding:6px}
+.audio-file-row.dragging{opacity:.5}.audio-file-row:focus-within{border-color:#3984c1}
+.audio-file-info{min-width:0}.audio-file-info strong{display:block;overflow-wrap:anywhere}
+.audio-file-info .hint{display:block;margin:3px 0}.audio-file-bar{height:10px;min-width:4px;max-width:100%;border-radius:2px;background:linear-gradient(90deg,#85b5da,#3d80b4)}
+.audio-file-actions{display:flex;gap:3px}.audio-file-actions button{padding:3px 7px;min-width:27px}
+#audioChoiceError{color:#a32222;white-space:pre-wrap}
+#audioChoiceDialog .import-actions{position:sticky;bottom:-16px;background:white;border-top:1px solid #d5e0ea;padding:10px 0 0}
 </style>
 </head>
 <body>
 <header><h1>Audio Annotator v2</h1><p class="hint">Local files only · Native-rate analysis · No upload or installation · WAV / RF64 / BW64 / FLAC</p></header>
 <section class="panel" aria-label="File and transport">
-<div class="row"><label>Audio <input id="fileInput" type="file" accept=".wav,.wave,.flac,audio/wav,audio/flac"></label><span class="hint">Or drop audio and JSON/CSV/Audacity label TXT files here.</span></div>
+<div class="row"><label>Audio <input id="fileInput" type="file" multiple accept=".wav,.wave,.flac,audio/wav,audio/flac"></label><span class="hint">Choose or drop one or more WAV/FLAC files; recordings can be rearranged before loading.</span></div>
 <div id="fileInfo">No audio loaded.</div><div id="status" role="status" aria-live="polite">Choose a recording to begin.</div>
+<div id="audioPartsPanel" hidden><div id="audioParts" class="audio-parts" aria-label="Audio file boundaries"></div><div id="audioPartsInfo" class="hint"></div></div>
 <div class="row"><button id="playPauseBtn" disabled>Play</button><button id="stopBtn" disabled>Stop</button><button id="prevBtn" disabled>◀ Step</button><button id="nextBtn" disabled>Step ▶</button><label>Step (s) <input id="stepInput" type="number" min="0.000001" value="1" step="any"></label><label>Speed <select id="speed"><option>0.01</option><option>0.025</option><option>0.05</option><option>0.1</option><option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option><option>4</option></select>×</label><label>Volume <input id="volume" type="range" min="-60" max="48" value="-12" step="1"><output id="volumeValue">−12 dB</output></label><label><input id="followPlayback" type="checkbox" checked> Follow playback</label></div>
 <div class="row"><input id="scrubSlider" aria-label="Playback position" type="range" min="0" max="1" value="0" step="any" disabled><output id="clock">00:00.000 / 00:00.000</output><label>Go to (s) <input id="gotoInput" type="number" min="0" step="any" value="0"></label><button id="gotoBtn" disabled>Go</button></div>
 <div id="outputInfo" class="hint">Playback output is separate from the file’s native analysis rate. Slow ultrasonic recordings down to hear them.</div>
@@ -230,6 +250,16 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <section id="editor" class="panel"><h2>Selected marker</h2><p id="selectionInfo" class="hint">Select a marker from the table, or click one in Navigate mode.</p><fieldset id="editFields" disabled style="border:0;padding:0;margin:0"><div class="row"><label class="stack">Start (s)<input id="editStart" type="number" step="any"></label><label class="stack">End (s)<input id="editEnd" type="number" step="any"></label></div><div class="row"><label class="stack">Frequency min / point (Hz)<input id="editMin" type="number" step="any"></label><label class="stack">Frequency max (Hz)<input id="editMax" type="number" step="any"></label></div><div class="row"><label class="stack">Channel scope<select id="editChannel"><option value="">All channels</option></select></label><label class="stack">Tag<input id="editTag" maxlength="64"></label></div><div class="row"><label class="stack">Label<textarea id="editLabel" rows="2" maxlength="2000"></textarea></label></div><div class="row"><button id="saveMarker">Save</button><button id="deleteMarker">Delete</button></div></fieldset></section>
 </aside>
 </div>
+<details class="panel"><summary>Concatenating audio recordings</summary><p>Choose or drop several WAV/FLAC files to preview a naturally filename-sorted playlist. The dialog shows per-file duration, size, sample rate, format and channels; longer recordings have longer bars. Drag rows, use ↑/↓, sort again, or remove a row with ×. Concatenate includes retained current recordings and new ones; Replace uses only newly chosen recordings, replacing the old audio. Enter selects Replace (multiple new files become one timeline); Escape cancels. A single file in an empty annotator opens directly.</p><p>Audio is read from the original files on demand, never written to a combined recording. Concatenation requires the <strong>same native sample rate</strong> throughout to preserve exact samples, FFT frequency analysis and ultrasound; differently sampled recordings must be converted first. Different channel counts are allowed: physical channel indices remain fixed, absent channels display silence, and playback averages only present selected channels. Boundaries appear on each plot and in a proportional, clickable audio bar. Appending without reordering/removing old recordings retains their existing annotation times; rearranging the existing timeline requires confirmation before clearing unsaved annotations. No merged WAV/FLAC file is exported.</p></details>
+<dialog id="audioChoiceDialog" aria-labelledby="audioChoiceTitle">
+<h2 id="audioChoiceTitle">Arrange recordings</h2>
+<p class="hint">Drag rows or use ↑/↓ to change playback order. Bar widths show relative duration; × removes a recording from this operation (your original file is never deleted).</p>
+<div id="audioChoiceSummary" role="status"></div>
+<div id="audioFileList" aria-label="Audio recordings in timeline order"></div>
+<p id="audioChoiceError" role="alert"></p>
+<div class="row hint"><button type="button" id="audioSortBtn">Sort by filename</button><span>Initial order uses natural filename sorting (file2 before file10). Enter = Replace; Escape = Cancel</span></div>
+<div class="row import-actions"><button type="button" id="audioConcatBtn">Concatenate (keep current)</button><button type="button" id="audioReplaceBtn">Replace (use new files)</button><button type="button" id="audioCancelBtn">Cancel</button></div>
+</dialog>
 <dialog id="importChoiceDialog" aria-labelledby="importChoiceTitle">
 <strong id="importChoiceTitle">Choose how to import labels</strong>
 <p id="importChoiceSummary" class="hint"></p>
@@ -287,7 +317,7 @@ class LRU {
     }
 }
 class Bytes {
-    constructor(file) { this.file = file; this.cache = new LRU(8 * MiB); this.readBytes = 0; }
+    constructor(file, cache = null, prefix = '') { this.file = file; this.cache = cache || new LRU(8 * MiB); this.prefix = prefix; this.readBytes = 0; }
     async range(offset, length) {
         if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || offset + length > this.file.size)
             throw Error('Truncated audio or invalid byte range.');
@@ -297,11 +327,12 @@ class Bytes {
         let done = 0;
         while (done < length) {
             const page = Math.floor((offset + done) / PAGE);
-            let data = this.cache.get(page);
+            const key = this.prefix + ':' + page;
+            let data = this.cache.get(key);
             if (!data) {
                 data = new Uint8Array(await this.file.slice(page * PAGE, Math.min(this.file.size, (page + 1) * PAGE)).arrayBuffer());
                 this.readBytes += data.length;
-                this.cache.put(page, data, data.byteLength);
+                this.cache.put(key, data, data.byteLength);
             }
             const from = (offset + done) % PAGE, n = Math.min(length - done, data.length - from);
             if (n <= 0)
@@ -501,7 +532,7 @@ class Bits {
     }
 }
 class FlacSource {
-    constructor(file, bytes) { this.file = file; this.bytes = bytes; this.seek = []; this.index = []; this.decoded = new LRU(12 * MiB); }
+    constructor(file, bytes, decoded = null) { this.file = file; this.bytes = bytes; this.seek = []; this.index = []; this.decoded = decoded || new LRU(12 * MiB); }
     async init() {
         let pos = 4, last = false, info = null;
         while (!last) {
@@ -617,7 +648,7 @@ class FlacSource {
             this.index = this.index.filter((_, i) => i % 2 === 0);
     }
     async decode(offset, channel) {
-        const key = offset + ':' + channel, cached = this.decoded.get(key);
+        const key = this.bytes.prefix + ':' + offset + ':' + channel, cached = this.decoded.get(key);
         if (cached)
             return cached;
         const b = await this.bytes.range(offset, Math.min(this.frameBound, this.file.size - offset)), h = { ...this.parseHeader(b), offset }, reader = new Bits(b, h.headerBytes), streams = [];
@@ -787,6 +818,79 @@ class FlacSource {
             }
         }
         return out;
+    }
+}
+async function openSource(file, cache = null, prefix = '', decoded = null) {
+    if (!(file instanceof File)) throw Error('Choose WAV/FLAC audio files.');
+    const bytes = new Bytes(file, cache, prefix), head = await bytes.range(0, Math.min(12, file.size));
+    return ascii(head, 0, 4) === 'fLaC' ? await new FlacSource(file, bytes, decoded).init()
+        : await new WavSource(file, bytes).init();
+}
+function sourceMeta(s) {
+    return { sampleRate: s.sampleRate, channels: s.channels, bits: s.bits,
+        frames: s.frames, duration: s.frames / s.sampleRate, format: s.format };
+}
+// Sample-exact virtual source: no materialized combined file, no resampling,
+// and bounded shared caches regardless of how many files are concatenated.
+class ConcatenatedSource {
+    constructor(sources) {
+        if (!sources.length || sources.length > 512) throw Error('Select 1–512 audio recordings.');
+        const sampleRate = sources[0].sampleRate;
+        if (sources.some(s => s.sampleRate !== sampleRate))
+            throw Error('Concatenation requires matching sample rates to preserve native samples and frequency analysis.');
+        let frames = 0;
+        this.parts = sources.map(s => {
+            const start = frames;
+            frames += s.frames;
+            if (!Number.isSafeInteger(frames)) throw Error('Combined duration exceeds precise sample indexing.');
+            return { source: s, start, end: frames };
+        });
+        this.file = sources[0].file;
+        this.files = sources.map(s => s.file);
+        this.frames = frames;
+        this.sampleRate = sampleRate;
+        this.channels = Math.max(...sources.map(s => s.channels));
+        this.bits = Math.max(...sources.map(s => s.bits));
+        this.format = 'Virtual concatenation (' + sources.length + ' recordings)';
+        // The same cache object is shared by every part.
+        this.bytes = { cache: sources[0].bytes.cache, get readBytes() {
+            return sources.reduce((total, s) => total + s.bytes.readBytes, 0);
+        } };
+        this.decoded = sources.find(s => s.decoded)?.decoded || null;
+    }
+    firstPart(frame) {
+        let lo = 0, hi = this.parts.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (this.parts[mid].end <= frame) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+    async read(start, count, channel) {
+        if (!Number.isInteger(start) || !Number.isInteger(count) || count < 0 || count > 4194304)
+            throw Error('Invalid concatenated audio read.');
+        const output = new Float32Array(count), from = Math.max(0, start), to = Math.min(this.frames, start + count);
+        for (let i = this.firstPart(from); i < this.parts.length && this.parts[i].start < to; i++) {
+            const part = this.parts[i];
+            const a = Math.max(from, part.start), b = Math.min(to, part.end);
+            if (b <= a || channel >= part.source.channels) continue; // physically missing channel is silent
+            const data = await part.source.read(a - part.start, b - a, channel);
+            output.set(data, a - start);
+        }
+        return output;
+    }
+    normalizePlaybackMix(data, first, channels) {
+        // Do not attenuate mono parts because the user selected channels that
+        // exist only in other recordings. Keep missing-channel waveforms silent.
+        for (let i = this.firstPart(first); i < this.parts.length && this.parts[i].start < first + data.length; i++) {
+            const part = this.parts[i];
+            const a = Math.max(first, part.start), b = Math.min(first + data.length, part.end);
+            if (b <= a) continue;
+            const present = channels.filter(ch => ch === -1 || ch < part.source.channels).length;
+            const factor = present ? 1 / present : 0;
+            for (let i = a - first; i < b - first; i++) data[i] *= factor;
+        }
     }
 }
 let source = null, renderBusy = false, secondaryBusy = false, pendingRender = null,
@@ -1475,14 +1579,20 @@ async function overviewStorage(operation, key, record, generation = overviewStor
 async function recordingOverviewKey() {
     if (!overviewIdentity) overviewIdentity = (async () => {
         if (!globalThis.crypto?.subtle) throw Error('File fingerprinting unavailable');
-        const file = source.file, size = file.size;
-        const metadata = new TextEncoder().encode(JSON.stringify([OVERVIEW_VERSION, file.name, size, file.lastModified,
-            source.frames, source.sampleRate, source.channels, source.format]));
+        const files = source.files || [source.file];
+        const metadata = new TextEncoder().encode(JSON.stringify(files.length === 1
+            ? [OVERVIEW_VERSION, files[0].name, files[0].size, files[0].lastModified,
+                source.frames, source.sampleRate, source.channels, source.format]
+            : [OVERVIEW_VERSION, files.map(file => [file.name, file.size, file.lastModified]),
+                source.frames, source.sampleRate, source.channels, source.format]));
         // Metadata plus SHA-256 of bounded samples at four positions. This avoids
         // rescanning multi-GB audio on reopen; it is not a whole-file content hash.
-        const offsets = [...new Set([0, Math.floor(size / 3), Math.floor(size * 2 / 3), Math.max(0, size - PAGE)])];
         const parts = [metadata];
-        for (const offset of offsets) parts.push(new Uint8Array(await file.slice(offset, Math.min(size, offset + PAGE)).arrayBuffer()));
+        for (const file of files) {
+            const size = file.size;
+            const offsets = [...new Set([0, Math.floor(size / 3), Math.floor(size * 2 / 3), Math.max(0, size - PAGE)])];
+            for (const offset of offsets) parts.push(new Uint8Array(await file.slice(offset, Math.min(size, offset + PAGE)).arrayBuffer()));
+        }
         const bytes = new Uint8Array(parts.reduce((n, a) => n + a.length, 0));
         let offset = 0; for (const part of parts) { bytes.set(part, offset); offset += part.length; }
         const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
@@ -1598,8 +1708,9 @@ async function audioChunk(p) {
             const next = await filteredRead(first, count, channels[c]);
             for (let i = 0; i < count; i++) a[i] += next[i];
         }
-        for (let i = 0; i < count; i++) a[i] /= channels.length;
     }
+    if (source.normalizePlaybackMix) source.normalizePlaybackMix(a, first, channels);
+    else if (channels.length > 1) for (let i = 0; i < count; i++) a[i] /= channels.length;
     const out = new Float32Array(frames);
     if (ratio === 1 && Number.isInteger(p.position))
         out.set(a.subarray(32, 32 + frames));
@@ -1617,15 +1728,32 @@ async function audioChunk(p) {
 }
 self.onmessage = async ({ data: m }) => {
     try {
+        if (m.type === 'probe') {
+            const inspected = await openSource(m.params);
+            postMessage({ id: m.id, result: sourceMeta(inspected) });
+            return;
+        }
         if (m.type === 'init') {
             overviewToken++;
             overviewBatchToken++;
             overviewBatch = null;
             overview = null;
             overviewsByChannel.clear();
-            const bytes = new Bytes(m.file), head = await bytes.range(0, Math.min(12, m.file.size));
-            source = ascii(head, 0, 4) === 'fLaC' ? await new FlacSource(m.file, bytes).init() : await new WavSource(m.file, bytes).init();
-            postMessage({ id: m.id, result: { sampleRate: source.sampleRate, channels: source.channels, bits: source.bits, frames: source.frames, duration: source.frames / source.sampleRate, format: source.format } });
+            const files = Array.isArray(m.file) ? m.file : [m.file];
+            if (!files.length || files.length > 512) throw Error('Select 1–512 audio recordings.');
+            if (files.length === 1) source = await openSource(files[0]);
+            else {
+                const byteCache = new LRU(8 * MiB), decoded = new LRU(12 * MiB), sources = [];
+                for (let i = 0; i < files.length; i++)
+                    sources.push(await openSource(files[i], byteCache, String(i), decoded));
+                source = new ConcatenatedSource(sources);
+            }
+            const meta = sourceMeta(source);
+            if (source.parts) meta.parts = source.parts.map(p => ({ name: p.source.file.name,
+                start: p.start / source.sampleRate, duration: p.source.frames / source.sampleRate,
+                sampleRate: p.source.sampleRate, channels: p.source.channels, frames: p.source.frames, bits: p.source.bits,
+                size: p.source.file.size, format: p.source.format }));
+            postMessage({ id: m.id, result: meta });
             return;
         }
         if (!source)
@@ -1814,7 +1942,7 @@ self.onmessage = async ({ data: m }) => {
 (() => {
     const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), finite = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
     const MAX_MARKERS = 1000000, HISTORY_BYTES = 256 * 1048576, MAX_IMPORT_BYTES = 256 * 1048576;
-    const app = { file: null, meta: null, loadEpoch: 0, analysis: null, playback: null, start: 0, span: 10, cursor: 0, playing: false, playEpoch: 0, context: null, gain: null, analyser: null, nodes: new Set(), segments: [], nextPosition: 0, nextWhen: 0, pumpBusy: false, renderSerial: 0, renderTimer: 0, refineTimer: 0, renderFrame: 0, renderTarget: null, prefetchTimer: 0, prefetchTarget: null, zoomHint: null, renderCache: [], renderCacheBytes: 0, lastRender: null, renderPending: false, markers: new Map(), tags: new Map(), selected: null, undo: [], redo: [], historyBytes: 0, dirty: false, page: 0, markerVersion: 0, markerIndex: null, filteredIndices: new Map(), tableCache: null, overlayLayers: {}, annotationViews: new Map(), importSources: new Map(), spectralOverlayVisibility: new Map(), sourceVersion: 0, trackHeights: new Map(), resizeObserver: null, plotRenderTimer: 0, tableTimer: 0, tableSerial: 0, importBusy: false, importSerial: 0, held: null, gesture: null, overview: { active: false, progress: 0 }, overviewBatch: null, viewChannel: 0, overviewRequest: 0, audioFilter: null, filterSerial: 0, filterUpdating: false, filterQueued: false, filterResumePlayback: false, filterTaps: 0, selectedChannels: new Set([0]), selectedWaveChannels: new Set([0]), selectedSpecChannels: new Set([0]), secondaryViews: new Map(), secondaryFrameCounter: 0, secondaryAnalysis: null, secondaryRunning: false, secondaryCancelPending: false, secondarySerial: 0, secondaryTimer: 0, visibleSecondary: new Set(), secondaryObserver: null, focusSerial: 0 };
+    const app = { file: null, files: [], meta: null, loadEpoch: 0, analysis: null, playback: null, start: 0, span: 10, cursor: 0, playing: false, playEpoch: 0, context: null, gain: null, analyser: null, nodes: new Set(), segments: [], nextPosition: 0, nextWhen: 0, pumpBusy: false, renderSerial: 0, renderTimer: 0, refineTimer: 0, renderFrame: 0, renderTarget: null, prefetchTimer: 0, prefetchTarget: null, zoomHint: null, renderCache: [], renderCacheBytes: 0, lastRender: null, renderPending: false, markers: new Map(), tags: new Map(), selected: null, undo: [], redo: [], historyBytes: 0, dirty: false, page: 0, markerVersion: 0, markerIndex: null, filteredIndices: new Map(), tableCache: null, overlayLayers: {}, annotationViews: new Map(), importSources: new Map(), spectralOverlayVisibility: new Map(), sourceVersion: 0, trackHeights: new Map(), resizeObserver: null, plotRenderTimer: 0, tableTimer: 0, tableSerial: 0, importBusy: false, importSerial: 0, held: null, gesture: null, overview: { active: false, progress: 0 }, overviewBatch: null, viewChannel: 0, overviewRequest: 0, audioFilter: null, filterSerial: 0, filterUpdating: false, filterQueued: false, filterResumePlayback: false, filterTaps: 0, selectedChannels: new Set([0]), selectedWaveChannels: new Set([0]), selectedSpecChannels: new Set([0]), secondaryViews: new Map(), secondaryFrameCounter: 0, secondaryAnalysis: null, secondaryRunning: false, secondaryCancelPending: false, secondarySerial: 0, secondaryTimer: 0, visibleSecondary: new Set(), secondaryObserver: null, focusSerial: 0 };
     const workerURL = URL.createObjectURL(new Blob([$('audio-worker').textContent], { type: 'text/javascript' }));
     class RPC {
         constructor() {
@@ -2011,6 +2139,133 @@ self.onmessage = async ({ data: m }) => {
     }
     function formatTime(seconds) { seconds = Math.max(0, finite(seconds)); const ms = Math.round(seconds * 1000), h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60; return (h ? String(h).padStart(2, '0') + ':' : '') + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + String(ms % 1000).padStart(3, '0'); }
     function fmt(v, digits = 6) { return Number(v.toFixed(digits)).toString(); }
+    const filenameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    function sortRecordingEntries(rows) {
+        return rows.sort((a, b) => filenameCollator.compare(a.file.name, b.file.name) ||
+            a.file.lastModified - b.file.lastModified);
+    }
+    function updateAudioParts() {
+        const root = $('audioParts'), panel = $('audioPartsPanel'), parts = app.meta?.parts;
+        root.replaceChildren();
+        panel.hidden = !parts?.length || parts.length < 2;
+        if (panel.hidden) return;
+        for (let i = 0; i < parts.length; i++) {
+            const part = parts[i], button = document.createElement('button');
+            button.type = 'button';
+            button.style.flexGrow = String(part.frames);
+            button.title = (i + 1) + '. ' + part.name + ' · ' + formatTime(part.start) + '–' + formatTime(part.start + part.duration);
+            button.setAttribute('aria-label', 'Seek to recording ' + (i + 1) + ': ' + part.name);
+            button.addEventListener('click', () => seek(part.start));
+            root.append(button);
+        }
+        $('audioPartsInfo').textContent = parts.length + ' recordings · select a section to jump to that file · boundaries are marked in every waveform and spectrogram.';
+    }
+    async function chooseAudioFiles(incoming) {
+        if (!incoming.length) return false;
+        if (app.audioChoiceBusy || app.importBusy || $('importChoiceDialog').open)
+            throw Error('Finish or cancel the current file import before choosing more recordings.');
+        app.audioChoiceBusy = true;
+        try {
+        if (incoming.length + app.files.length > 512) throw Error('The timeline supports at most 512 files.');
+        const probe = new RPC(), fresh = [];
+        try {
+            for (let i = 0; i < incoming.length; i++) {
+                status('Checking audio header ' + (i + 1) + ' / ' + incoming.length + ': ' + incoming[i].name);
+                fresh.push({ file: incoming[i], meta: await probe.call('probe', incoming[i]), current: false });
+            }
+        }
+        finally { probe.close(); }
+        const old = app.files.map((file, i) => ({ file, meta: app.meta?.parts?.[i] || app.meta, current: true }));
+        let rows = [...old, ...sortRecordingEntries(fresh)];
+        const dialog = $('audioChoiceDialog'), list = $('audioFileList'), error = $('audioChoiceError');
+        let dragging = null;
+        const render = () => {
+            list.replaceChildren();
+            const durations = rows.map(row => row.meta.duration), total = durations.reduce((a, b) => a + b, 0);
+            const longest = Math.max(1e-9, ...durations);
+            const rates = new Set(rows.map(row => row.meta.sampleRate));
+            const newRows = rows.filter(row => !row.current);
+            const newRates = new Set(newRows.map(row => row.meta.sampleRate));
+            $('audioChoiceSummary').textContent = rows.length + ' selected · ' + formatTime(total) + ' total · ' +
+                fmt(rows.reduce((sum, row) => sum + row.file.size, 0) / 1048576, 1) + ' MiB · ' +
+                'max ' + Math.max(0, ...rows.map(row => row.meta.channels)) + ' channels';
+            error.textContent = rates.size > 1 ? 'Sample rates differ: Concatenate is unavailable. Native-rate analysis requires identical rates.' : '';
+            $('audioConcatBtn').disabled = !newRows.length || rates.size > 1 || rows.length > 512;
+            $('audioReplaceBtn').disabled = !newRows.length || newRates.size > 1;
+            for (const [i, row] of rows.entries()) {
+                const div = document.createElement('div');
+                div.className = 'audio-file-row';
+                div.draggable = true;
+                div.dataset.index = String(i);
+                const grip = document.createElement('span'); grip.textContent = '⠿'; grip.title = 'Drag to reorder';
+                const details = document.createElement('div'); details.className = 'audio-file-info';
+                const title = document.createElement('strong'); title.textContent = (i + 1) + '. ' + row.file.name;
+                const desc = document.createElement('span'); desc.className = 'hint';
+                desc.textContent = (row.current ? 'Current · ' : 'New · ') + formatTime(row.meta.duration) +
+                    ' · ' + row.meta.sampleRate.toLocaleString() + ' Hz · ' + row.meta.channels + ' ch · ' +
+                    row.meta.format + ' · ' + fmt(row.file.size / 1048576, 2) + ' MiB';
+                const bar = document.createElement('div'); bar.className = 'audio-file-bar';
+                bar.style.width = Math.max(.4, row.meta.duration / longest * 100) + '%';
+                bar.title = fmt(row.meta.duration / total * 100, 2) + '% of the selected timeline';
+                details.append(title, desc, bar);
+                const actions = document.createElement('div'); actions.className = 'audio-file-actions';
+                for (const [glyph, label, action, disabled] of [
+                    ['↑', 'Move up', () => { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; render(); }, i === 0],
+                    ['↓', 'Move down', () => { [rows[i], rows[i + 1]] = [rows[i + 1], rows[i]]; render(); }, i === rows.length - 1],
+                    ['×', 'Remove from operation', () => { rows.splice(i, 1); render(); }, false]]) {
+                    const button = document.createElement('button'); button.type = 'button'; button.textContent = glyph;
+                    button.title = label; button.setAttribute('aria-label', label + ': ' + row.file.name); button.disabled = disabled;
+                    button.addEventListener('click', action); actions.append(button);
+                }
+                div.append(grip, details, actions);
+                div.addEventListener('dragstart', e => { dragging = row; div.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', row.file.name); });
+                div.addEventListener('dragend', () => { dragging = null; div.classList.remove('dragging'); });
+                div.addEventListener('dragover', e => {
+                    if (!dragging) return;
+                    e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move';
+                });
+                div.addEventListener('drop', e => {
+                    if (!dragging) return;
+                    e.preventDefault(); e.stopPropagation();
+                    const from = rows.indexOf(dragging), to = rows.indexOf(row);
+                    if (from !== to && from >= 0 && to >= 0) { rows.splice(from, 1); rows.splice(to, 0, dragging); }
+                    dragging = null; render();
+                });
+                list.append(div);
+            }
+        };
+        render();
+        status('Review recording order and choose Concatenate, Replace, or Cancel.');
+        const choice = await new Promise(resolve => {
+            const finish = mode => { cleanup(); resolve(mode); };
+            const concat = () => finish('concat'), replace = () => finish('replace'), cancel = () => finish(null);
+            const sort = () => { sortRecordingEntries(rows); render(); };
+            const onCancel = e => { e.preventDefault(); cancel(); };
+            const onKey = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); if (!$('audioReplaceBtn').disabled) replace(); } };
+            const cleanup = () => {
+                $('audioConcatBtn').removeEventListener('click', concat);
+                $('audioReplaceBtn').removeEventListener('click', replace);
+                $('audioCancelBtn').removeEventListener('click', cancel);
+                $('audioSortBtn').removeEventListener('click', sort);
+                dialog.removeEventListener('cancel', onCancel); dialog.removeEventListener('keydown', onKey);
+                if (dialog.open) dialog.close();
+            };
+            $('audioConcatBtn').addEventListener('click', concat);
+            $('audioReplaceBtn').addEventListener('click', replace);
+            $('audioCancelBtn').addEventListener('click', cancel);
+            $('audioSortBtn').addEventListener('click', sort);
+            dialog.addEventListener('cancel', onCancel); dialog.addEventListener('keydown', onKey);
+            dialog.showModal();
+        });
+        if (!choice) { status('Audio import cancelled. Current recording unchanged.'); return false; }
+        const selected = choice === 'replace' ? rows.filter(row => !row.current) : rows;
+        const preserve = choice === 'concat' && app.files.length &&
+            selected.length > app.files.length && app.files.every((file, i) => selected[i].file === file);
+        if (!selected.length) return false;
+        return await loadAudio(selected.map(row => row.file), !!preserve);
+        }
+        finally { app.audioChoiceBusy = false; }
+    }
     function uid() { return globalThis.crypto?.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2); }
     function channel() { return app.viewChannel; }
     function channelName(ch) { return ch === -1 ? 'Mix (average)' : 'Channel ' + (ch + 1); }
@@ -2488,11 +2743,13 @@ self.onmessage = async ({ data: m }) => {
         $('channelPicker').classList.toggle('is-disabled', !enabled);
         if (!enabled) $('channelPicker').open = false;
     }
-    async function loadAudio(file) {
-        if (!(file instanceof File))
-            throw Error('Choose an audio file.');
-        if (app.dirty && !confirm('Discard unexported annotation changes and load a different recording?'))
+    async function loadAudio(files, preserveAnnotations = false) {
+        files = Array.isArray(files) ? files : [files];
+        if (!files.length || files.length > 512 || files.some(file => !(file instanceof File)))
+            throw Error('Choose 1–512 audio files.');
+        if (app.dirty && !preserveAnnotations && !confirm('Discard unexported annotation changes and load different recordings?'))
             return false;
+        const file = files[0];
         closeInlineMarkerEditor();
         cancelPendingPoint();
         cancelZoomPrefetch();
@@ -2524,7 +2781,9 @@ self.onmessage = async ({ data: m }) => {
         app.secondaryAnalysis?.close();
         app.analysis = app.playback = app.secondaryAnalysis = null;
         app.file = null;
+        app.files = [];
         app.meta = null;
+        updateAudioParts();
         app.cursor = 0;
         app.start = 0;
         updateTransport();
@@ -2542,19 +2801,21 @@ self.onmessage = async ({ data: m }) => {
         ready(false);
         status('Reading audio metadata…');
         $('fileInfo').textContent = file.name;
-        app.markers = new Map();
-        app.tags = new Map();
-        app.importSources = new Map();
-        app.spectralOverlayVisibility.clear();
-        invalidateMarkers();
-        rebuildLabelTracks();
+        if (!preserveAnnotations) {
+            app.markers = new Map();
+            app.tags = new Map();
+            app.importSources = new Map();
+            app.spectralOverlayVisibility.clear();
+            invalidateMarkers();
+            rebuildLabelTracks();
+            renderImportSourceControls();
+            app.selected = null;
+            app.undo = [];
+            app.redo = [];
+            app.historyBytes = 0;
+            app.dirty = false;
+        }
         rebuildChannelPlots();
-        renderImportSourceControls();
-        app.selected = null;
-        app.undo = [];
-        app.redo = [];
-        app.historyBytes = 0;
-        app.dirty = false;
         app.held = null;
         app.overview = { active: false, progress: 0 };
         app.overviewBatch = null;
@@ -2566,18 +2827,20 @@ self.onmessage = async ({ data: m }) => {
         app.analysis = analysis;
         app.playback = playback;
         try {
-            const meta = await analysis.call('init', file);
+            const initFiles = files.length === 1 ? file : files;
+            const meta = await analysis.call('init', initFiles);
             if (epoch !== app.loadEpoch) return false;
             // One dedicated secondary worker for the entire multichannel
             // recording. Its bounded caches are shared by all additional
             // channels; mono files do not allocate a third worker.
             const secondary = meta.channels > 1 ? new RPC() : null;
             if (secondary) app.secondaryAnalysis = secondary;
-            await Promise.all([playback.call('init', file),
-                ...(secondary ? [secondary.call('init', file)] : [])]);
+            await Promise.all([playback.call('init', initFiles),
+                ...(secondary ? [secondary.call('init', initFiles)] : [])]);
             if (epoch !== app.loadEpoch)
                 return false;
             app.file = file;
+            app.files = files.slice();
             app.meta = meta;
             app.cursor = 0;
             app.start = 0;
@@ -2597,13 +2860,15 @@ self.onmessage = async ({ data: m }) => {
             $('gotoInput').max = meta.duration;
             $('scrubSlider').max = meta.duration;
             $('scrubSlider').step = 1 / meta.sampleRate;
-            $('fileInfo').textContent = file.name + ' · ' + fmt(file.size / 1048576, 2) + ' MiB · ' + meta.format + ' · ' + meta.channels + ' channel' + (meta.channels > 1 ? 's' : '') + ' · Native ' + meta.sampleRate.toLocaleString() + ' Hz · Nyquist ' + (meta.sampleRate / 2).toLocaleString() + ' Hz · ' + formatTime(meta.duration);
+            const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+            $('fileInfo').textContent = (files.length === 1 ? file.name : files.length + ' files · virtual concatenation') + ' · ' + fmt(totalBytes / 1048576, 2) + ' MiB · ' + meta.format + ' · up to ' + meta.channels + ' channel' + (meta.channels > 1 ? 's' : '') + ' · Native ' + meta.sampleRate.toLocaleString() + ' Hz · Nyquist ' + (meta.sampleRate / 2).toLocaleString() + ' Hz · ' + formatTime(meta.duration);
+            updateAudioParts();
             $('outputInfo').textContent = 'Native analysis: ' + meta.sampleRate.toLocaleString() + ' Hz. Press Play to initialize playback output.';
             ready(true);
             updateFreqControls();
             setView(0, app.span);
             updateTransport();
-            status('Ready. Audio stays on this device; export annotations to save them.');
+            status('Ready. Audio stays on this device; export annotations to save them.' + (preserveAnnotations ? ' Existing annotations retained at their original times.' : ''));
             restoreOverview().catch(report);
             return true;
         }
@@ -2614,7 +2879,9 @@ self.onmessage = async ({ data: m }) => {
                 app.secondaryAnalysis?.close();
                 app.analysis = app.playback = app.secondaryAnalysis = null;
                 app.file = null;
+                app.files = [];
                 app.meta = null;
+                updateAudioParts();
                 ready(false);
                 status('Cannot open ' + file.name + ': ' + e.message, true);
                 paintAll();
@@ -2733,7 +3000,9 @@ self.onmessage = async ({ data: m }) => {
                 return;
             app.playing = true;
             app.nextPosition = app.cursor * app.meta.sampleRate;
-            app.nextWhen = context.currentTime + .07;
+            // Allow FLAC decoding and multi-file boundaries time to fill the
+            // queue before the first sample reaches the audio hardware.
+            app.nextWhen = context.currentTime + .4;
             app.segments = [];
             $('playPauseBtn').textContent = 'Pause';
             pump(epoch);
@@ -2752,8 +3021,8 @@ self.onmessage = async ({ data: m }) => {
         app.pumpBusy = true;
         try {
             const context = app.context;
-            while (app.playing && epoch === app.playEpoch && app.nextWhen < context.currentTime + .9 && app.nextPosition < app.meta.frames) {
-                const position = app.nextPosition, speed = Number($('speed').value), result = await app.playback.call('audio', { position, frames: Math.max(1, Math.round(context.sampleRate * .3)), speed, outputRate: context.sampleRate, channels: orderedChannels() });
+            while (app.playing && epoch === app.playEpoch && app.nextWhen < context.currentTime + 2 && app.nextPosition < app.meta.frames) {
+                const position = app.nextPosition, speed = Number($('speed').value), result = await app.playback.call('audio', { position, frames: Math.max(1, Math.round(context.sampleRate * .45)), speed, outputRate: context.sampleRate, channels: orderedChannels() });
                 if (!app.playing || epoch !== app.playEpoch)
                     return;
                 if (!result.data.length) {
@@ -2765,7 +3034,7 @@ self.onmessage = async ({ data: m }) => {
                 const node = context.createBufferSource();
                 node.buffer = buffer;
                 node.connect(app.gain);
-                const when = Math.max(app.nextWhen, context.currentTime + .03);
+                const when = Math.max(app.nextWhen, context.currentTime + .05);
                 const segment = { when, start: position / app.meta.sampleRate, end: result.next / app.meta.sampleRate, duration: buffer.duration, speed };
                 app.segments.push(segment);
                 app.nodes.add(node);
@@ -3309,6 +3578,20 @@ self.onmessage = async ({ data: m }) => {
             }
             else {
                 drawWaveformTrace(ctx, g, r, x, w, Number($('amplitude').value), app.meta.sampleRate);
+            }
+        }
+        if (app.meta?.parts) {
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = '#ffd67f';
+            ctx.fillStyle = '#fff0c5';
+            ctx.font = '10px system-ui';
+            ctx.textAlign = 'left';
+            for (let i = 1; i < app.meta.parts.length; i++) {
+                const at = app.meta.parts[i].start;
+                if (at < app.start || at > app.start + app.span) continue;
+                const x = tX(at, g);
+                ctx.beginPath(); ctx.moveTo(x, g.top); ctx.lineTo(x, g.top + g.h); ctx.stroke();
+                if (g.w > 180) ctx.fillText('File ' + (i + 1), x + 3, g.top + 12);
             }
         }
         ctx.restore();
@@ -4173,6 +4456,9 @@ self.onmessage = async ({ data: m }) => {
             throw Error('Load audio first.');
         return { schema: 'audio-annotator-v2', version: 1,
             meta: { filename: app.file.name, fileSize: app.file.size, lastModified: app.file.lastModified, ...app.meta,
+                playlist: app.files.map((file, i) => ({ filename: file.name, fileSize: file.size,
+                    lastModified: file.lastModified, start: app.meta.parts?.[i]?.start || 0,
+                    duration: app.meta.parts?.[i]?.duration || app.meta.duration })),
                 nyquist: app.meta.sampleRate / 2, exportedAt: new Date().toISOString() },
             view: { start: app.start, span: app.span, channel: channel(), fftSize: Number($('fftSize').value),
                 frequencyScale: currentScale(), frequency: getDisplayFreqRange() },
@@ -4649,7 +4935,10 @@ self.onmessage = async ({ data: m }) => {
                 : await parseImport(text, ext);
             checkImport(epoch, serial);
             const meta = data.meta;
-            const mismatch = ext !== 'txt' && (meta.filename !== app.file.name ||
+            const mismatch = ext !== 'txt' && (meta.playlist && JSON.stringify(meta.playlist) !==
+                JSON.stringify(app.files.map((file, i) => ({ filename: file.name, fileSize: file.size,
+                    lastModified: file.lastModified, start: app.meta.parts?.[i]?.start || 0,
+                    duration: app.meta.parts?.[i]?.duration || app.meta.duration }))) || meta.filename !== app.file.name ||
                 Number(meta.fileSize) !== app.file.size || Number(meta.sampleRate) !== app.meta.sampleRate ||
                 Number(meta.frames) !== app.meta.frames);
             // A file can contain unused tag definitions but no tagged labels.
@@ -4985,10 +5274,10 @@ self.onmessage = async ({ data: m }) => {
         });
     }
     handle('fileInput', 'change', () => {
-        const file = $('fileInput').files[0];
+        const files = Array.from($('fileInput').files);
         $('fileInput').value = '';
-        if (file)
-            return loadAudio(file);
+        if (files.length === 1 && !app.meta) return loadAudio(files[0]);
+        if (files.length) return chooseAudioFiles(files);
     });
     window.addEventListener('message', event => {
         if (window.parent !== window && event.source === window.parent &&
@@ -5579,9 +5868,7 @@ self.onmessage = async ({ data: m }) => {
         document.body.classList.remove('dragging');
         try {
             const files = Array.from(e.dataTransfer?.files || []), annotations = files.filter(f => /\.(json|csv|txt)$/i.test(f.name)), audio = files.filter(f => !annotations.includes(f));
-            if (audio.length > 1)
-                throw Error('Drop one audio recording at a time.');
-            if (audio.length && !await loadAudio(audio[0]))
+            if (audio.length && !(await (audio.length === 1 && !app.meta ? loadAudio(audio[0]) : chooseAudioFiles(audio))))
                 return;
             if (annotations.length)
                 await importFiles(annotations);
@@ -5658,7 +5945,8 @@ self.onmessage = async ({ data: m }) => {
         tracks: Array.from(app.importSources.values()).filter(source => source.mode === 'stack')
             .map(source => ({ id: source.id, filename: source.filename,
                 count: filteredMarkerIndex('track:' + source.id).items.length })),
-    }), inspect: (options = {}) => ({ meta: app.meta ? { ...app.meta } : null, file: app.file?.name, selectedChannels: orderedChannels(), selectedWaveChannels: [...app.selectedWaveChannels].sort((a, b) => a - b),
+    }), inspect: (options = {}) => ({ meta: app.meta ? { ...app.meta } : null, file: app.file?.name,
+        files: app.files.map(file => file.name), selectedChannels: orderedChannels(), selectedWaveChannels: [...app.selectedWaveChannels].sort((a, b) => a - b),
         selectedSpectrogramChannels: [...app.selectedSpecChannels].sort((a, b) => a - b),
         referenceChannel: channel(), focusChannel: channel(), playbackChannels: orderedChannels(),
         spectrumOverlayVisibility: Object.fromEntries(Array.from(app.importSources.keys(), id =>

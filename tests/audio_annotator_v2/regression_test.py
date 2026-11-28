@@ -17,7 +17,13 @@ with sync_playwright() as p:
  page.on('dialog',dialog);mount(page)
  def wait():page.wait_for_function('AudioAnnotatorV2.inspect().meta&&!AudioAnnotatorV2.inspect().renderPending',timeout=60000)
  def state():return page.evaluate('AudioAnnotatorV2.inspect()')
- def load(path):page.locator('#fileInput').set_input_files(str(path));wait()
+ def load(path):
+  replacing=bool(state()['meta'])
+  page.locator('#fileInput').set_input_files(str(path))
+  if replacing:
+   page.locator('#audioChoiceDialog[open]').wait_for(timeout=30000)
+   page.locator('#audioReplaceBtn').click()
+  wait()
  def control(id,value):page.locator('#'+id).fill(str(value));page.locator('#'+id).dispatch_event('change')
  def record(name,fn):
   try:info=fn();results.append({'test':name,'status':'PASS','details':info});print('REG PASS',name,info,flush=True)
@@ -57,12 +63,15 @@ with sync_playwright() as p:
   page.locator('#waveOverlay').click(position={'x':4,'y':4});marker_count(0);page.locator('input[name=mode][value=time_range]').check();box=page.locator('#waveOverlay').bounding_box();page.mouse.move(box['x']+180,box['y']+70);page.mouse.down();page.mouse.move(box['x']+240,box['y']+70);page.keyboard.press('Escape');page.mouse.up();marker_count(0);return {'delete_shift_delete_undo_redo_escape':True}
  record('Keyboard deletion/history, hit bounds, Escape cancel',keyboard)
  def invalid_audio():
+  before=state()['file']
   for name,content in [('truncated.wav',b'RIFF\x40\x00\x00\x00WAVEfmt '),('unsupported.mp3',b'not audio')]:
-   page.locator('#fileInput').set_input_files({'name':name,'mimeType':'audio/wav','buffer':content});page.wait_for_function("document.getElementById('status').textContent.startsWith('Cannot open')");assert state()['meta'] is None and page.locator('#playPauseBtn').is_disabled()
+   page.locator('#fileInput').set_input_files({'name':name,'mimeType':'audio/wav','buffer':content})
+   page.wait_for_function("document.getElementById('status').className==='error'")
+   assert state()['file']==before and state()['meta'] is not None, 'Rejected files must leave the current recording untouched'
   load(SAMPLE);return {'recovered':True}
  record('Bad/truncated audio rejected; subsequent good file works',invalid_audio)
  def drag_drop():
-  b=list((SAMPLE).read_bytes());page.evaluate('''b=>{const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(b)],'dropped.wav',{type:'audio/wav'}));document.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));}''',b);page.wait_for_function("AudioAnnotatorV2.inspect().file==='dropped.wav'");wait();page.locator('#addPointBtn').click();marker_count(1);o=export();page.locator('#clearBtn').click();marker_count(0);page.evaluate('''text=>{const dt=new DataTransfer();dt.items.add(new File([text],'dropped.json',{type:'application/json'}));document.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));}''',o);page.locator('#importChoiceDialog[open]').wait_for();page.locator('#importChoiceDialog [data-import-choice=merge]').click();marker_count(1);return {'audio_and_annotation_drop':True}
+  b=list((SAMPLE).read_bytes());page.evaluate('''b=>{const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(b)],'dropped.wav',{type:'audio/wav'}));document.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));}''',b);page.locator('#audioChoiceDialog[open]').wait_for(timeout=30000);page.locator('#audioReplaceBtn').click();page.wait_for_function("AudioAnnotatorV2.inspect().file==='dropped.wav'");wait();page.locator('#addPointBtn').click();marker_count(1);o=export();page.locator('#clearBtn').click();marker_count(0);page.evaluate('''text=>{const dt=new DataTransfer();dt.items.add(new File([text],'dropped.json',{type:'application/json'}));document.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));}''',o);page.locator('#importChoiceDialog[open]').wait_for();page.locator('#importChoiceDialog [data-import-choice=merge]').click();marker_count(1);return {'audio_and_annotation_drop':True}
  record('Actual DataTransfer audio and annotation drag/drop',drag_drop)
  def responsive():
   load(F/'large_noise_7min.flac');page.evaluate('''()=>{window.tickGaps=[];window.lastTick=performance.now();window.tickTimer=setInterval(()=>{const now=performance.now();tickGaps.push(now-lastTick);lastTick=now;},16);}''');page.locator('#fitBtn').click();wait();page.wait_for_timeout(300);gaps=page.evaluate('''()=>{clearInterval(tickTimer);return tickGaps;}''');assert len(gaps)>20;info={'max_timer_gap_ms':round(max(gaps),1),'p95_timer_gap_ms':round(float(np.quantile(gaps,.95)),1),'timer_samples':len(gaps),'render_ms':state()['render']['elapsedMs']};assert max(gaps)<1000
@@ -72,7 +81,7 @@ with sync_playwright() as p:
   for path in [F/'native_1536k.wav',SAMPLE,F/'ultrasonic_PCM_24.wav']:
    load(path);page.locator('#playPauseBtn').evaluate('(e)=>{e.click();e.click();}');page.wait_for_timeout(150);page.locator('#stopBtn').click();assert not state()['playing']
   for _ in range(4):
-   page.locator('#fileInput').set_input_files(str(F/'large_noise_7min.flac'));page.locator('#fileInput').set_input_files(str(SAMPLE))
+   load(F/'large_noise_7min.flac');load(SAMPLE)
   wait();assert state()['file']=='251006_001_0002.WAV';page.locator('#playPauseBtn').click();page.wait_for_timeout(500);assert state()['playing'] and state()['cursor']>0;page.locator('#stopBtn').click();return {'final_native_rate':state()['meta']['sampleRate'],'scheduled_after_stop':state()['scheduledNodes']}
  record('Rapid native-rate changes, double play, file replacement',rapid_load_play)
  def playback_signal():
@@ -88,7 +97,7 @@ with sync_playwright() as p:
  record('Actual Web Audio graph: ultrasonic slowdown and volume',playback_signal)
  def corrupted_flac():
   raw=bytearray((F/'flac_residuals.flac').read_bytes());raw[-1]^=1
-  page.locator('#fileInput').set_input_files({'name':'bad-crc.flac','mimeType':'audio/flac','buffer':bytes(raw)});page.wait_for_function('AudioAnnotatorV2.inspect().meta!==null');page.wait_for_function("document.getElementById('status').textContent.includes('CRC')",timeout=60000)
+  page.locator('#fileInput').set_input_files({'name':'bad-crc.flac','mimeType':'audio/flac','buffer':bytes(raw)});page.locator('#audioChoiceDialog[open]').wait_for(timeout=30000);page.locator('#audioReplaceBtn').click();page.wait_for_function('AudioAnnotatorV2.inspect().meta!==null');page.wait_for_function("document.getElementById('status').textContent.includes('CRC')",timeout=60000)
   assert 'CRC' in page.locator('#status').inner_text();load(SAMPLE);return {'crc_error_reported':True,'recovery':True}
  record('FLAC CRC corruption is reported, not silently decoded',corrupted_flac)
  (OUT/'regression-results.json').write_text(json.dumps({'browser':browser.version,'results':results,'pageerrors':errors},indent=2));browser.close()

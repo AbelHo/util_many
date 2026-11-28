@@ -12,7 +12,11 @@ with sync_playwright() as p:
  mount(page)
  for file in files:
   begun=time.monotonic(); info=sf.info(file);print('START',file.name,flush=True)
+  replacing=page.evaluate('!!AudioAnnotatorV2.inspect().meta')
   page.locator('#fileInput').set_input_files(str(file))
+  if replacing:
+   page.locator('#audioChoiceDialog[open]').wait_for(timeout=30000)
+   page.locator('#audioReplaceBtn').click()
   try:
    page.wait_for_function('AudioAnnotatorV2.inspect().meta && !AudioAnnotatorV2.inspect().renderPending',timeout=60000)
    state=page.evaluate('AudioAnnotatorV2.inspect()')
