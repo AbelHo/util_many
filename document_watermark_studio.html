@@ -10,17 +10,22 @@ password-protected PDFs and preservation of existing PDF signatures are unsuppor
 Presets apply rotated, irregular text, optional central seal, edge labels, and a
 crossing microline mesh. Advanced settings retain full source dimensions and allow
 control of coverage, contrast, density, font size, angle, and export format.
-The default-on public provenance ID is self-decoding from image pixels: 96 bits
-(magic/version, 64-bit ID, CRC-16), repeated in 8x8 DCT-difference blocks with
-limited-strength spatial adjustment. It needs no secret/reference to extract.
+The default-on robust image marker v3 repeats a 240-bit payload (magic/version,
+64-bit public ID, 64-bit reference, 64-bit key-derived HMAC tag, CRC-32) over
+128x128-pixel tiles in 8x8 DCT-difference blocks. The detector searches pixel
+and tile offsets after crops or padding, with error correction and optional
+receipt-assisted geometry recovery after rescaling/stretching. It can decode
+the ID/reference without a key; the private secret is NEVER embedded.
+Legacy v1 public pixel markers remain decodable for backward compatibility.
 PDFs carry the public ID in document and page dictionaries, plus keyed HMAC
 page tags when a private key is available; these fields can be stripped.
 Public IDs identify embedded labels, not verified ownership or authenticity.
-The optional keyed forensic layer is a low-amplitude, differential luminance signal
+The optional legacy keyed forensic layer is a low-amplitude, differential luminance signal
 in pseudorandomly signed 4x4 pixel pairs inside 24x24 pixel cells. PBKDF2-SHA256
 (120,000 rounds) derives a 32-bit PRNG seed from the secret, per-image reference ID,
-and output dimensions; only a matched key/reference and unchanged dimensions can
-verify it reliably. Statistical correlation gives evidence, not cryptographic proof.
+and output dimensions; the v3 HMAC tag adds key verification after basic edits.
+Markers identify labels, not file contents; they can be copied between images.
+Statistical correlation gives evidence, not cryptographic proof.
 An optional JSON receipt stores SHA-256 and keyed HMAC for integrity/authentication,
 but NEVER contains the secret. Original files are never changed or uploaded.
 Batch export uses a local, uncompressed ZIP (images are already compressed).
@@ -75,7 +80,7 @@ MIT-licensed PDF library is contained entirely in the HTML file.
         <div class="field"><label for="watermarkText">Text to repeat across the document</label><textarea id="watermarkText" spellcheck="false">FOR APPLICATION USE ONLY</textarea></div>
         <div class="two">
           <div class="field"><label for="recipient">Recipient / institution (optional)</label><input id="recipient" type="text" placeholder="e.g. ABC Bank"></div>
-          <div class="field"><label for="reference">Private verification reference</label><input id="reference" type="text" maxlength="120" placeholder="Load an image first"></div>
+          <div class="field"><label for="reference">Document reference (16 hex characters)</label><input id="reference" type="text" maxlength="16" pattern="[a-fA-F0-9]{16}" spellcheck="false" placeholder="Generated for each image"></div>
         </div>
         <p class="hint">Use <code>{recipient}</code>, <code>{date}</code>, and <code>{filename}</code> in the watermark text. Each image receives its own reference.</p>
         <h3>Protection preset</h3>
@@ -106,13 +111,13 @@ MIT-licensed PDF library is contained entirely in the HTML file.
         <div class="field"><label for="publicId">Public provenance ID (16 hexadecimal characters)</label>
           <div class="public-key-row"><input id="publicId" type="text" class="secret" maxlength="16" spellcheck="false" pattern="[a-fA-F0-9]{16}" placeholder="Generated automatically"><button class="btn small" id="copyPublicId" type="button">Copy</button><button class="btn small" id="newPublicId" type="button">New ID</button></div>
         </div>
-        <p class="hint">The verifier recovers this ID from watermarked image pixels, or PDF metadata, without any key or reference. This is a public identifier, <strong>not a cryptographic signature</strong> or verified identity. Anyone can copy or forge it.</p>
+        <p class="hint">For images, repeated self-synchronizing tiles carry this ID, the document reference, and a private-key verification tag. Cropping, borders, JPEG and some other edits can be tolerated; a saved receipt helps recover resized or stretched images. Decoding needs no original image. This public ID is <strong>not a verified identity</strong>: the whole pixel marker can be copied or forged.</p>
         <hr class="divider">
         <h3>Private verification key</h3>
         <div class="field"><label for="secret">Keep this secret outside the submitted file</label>
           <div class="row"><input id="secret" type="password" class="secret grow" autocomplete="off" spellcheck="false"><button type="button" id="showKey" class="btn small">Show</button><button type="button" id="copyKey" class="btn small">Copy</button></div>
         </div>
-        <p class="hint">A random key is generated locally. Save it and the per-image reference if you want to verify the subtle keyed mark later. Never give the key to the recipient.</p>
+        <p class="hint">A random key is generated locally. Save the key securely and preferably a receipt. Only a one-way tag derived from the key is embedded in images, never the key itself. Someone with a copy of the marker may transplant it to a different document.</p>
       </section>
       <section class="panel" aria-labelledby="export-title">
         <h2 id="export-title">3. Export</h2>
@@ -123,11 +128,15 @@ MIT-licensed PDF library is contained entirely in the HTML file.
       </section>
       <section class="panel" aria-labelledby="verify-title">
         <h2 id="verify-title">Verify an exported copy</h2>
-        <p class="hint">Public provenance is decoded automatically without a key. Optional private-key checks and exact-file receipts give stronger evidence.</p>
+        <p class="hint">Public provenance and reference can be decoded from images without a key. Enter your private key to check its embedded tag; an optional receipt helps with resizing/stretching and verifies exact unedited file bytes.</p>
         <div class="field"><label for="verifyFile">Submitted / returned image or PDF</label><input type="file" id="verifyFile" accept=".pdf,application/pdf,image/png,image/jpeg,image/webp,image/bmp,image/gif"></div>
         <div class="field"><label for="receiptFile">Saved receipt JSON (optional)</label><input type="file" id="receiptFile" accept=".json,application/json"></div>
         <div class="field"><label for="verifyRef">Reference used for this image</label><input type="text" id="verifyRef" placeholder="Paste from receipt or original"></div>
         <div class="field"><label for="verifyKey">Private verification key</label><input type="password" id="verifyKey" class="secret" autocomplete="off" placeholder="Paste your saved secret"></div>
+        <details><summary>Advanced: recovery from resizing or stretching</summary>
+          <p class="hint">A saved receipt supplies these automatically. If you have no receipt, enter the image's original dimensions to reverse arbitrary resizing or unequal horizontal/vertical stretching.</p>
+          <div class="two"><div class="field"><label for="originalWidth">Original width (pixels)</label><input type="number" id="originalWidth" min="160" max="24000000" placeholder="e.g. 1000"></div><div class="field"><label for="originalHeight">Original height (pixels)</label><input type="number" id="originalHeight" min="160" max="24000000" placeholder="e.g. 1400"></div></div>
+        </details>
         <div class="actions"><button class="btn soft" id="verifyButton">Decode provenance / verify</button><button class="btn small" id="useCurrent">Use current key + reference</button></div>
         <div id="verifyResult" class="verify-result" hidden role="status"></div>
       </section>
@@ -136,7 +145,7 @@ MIT-licensed PDF library is contained entirely in the HTML file.
       <div class="preview-head"><h2 id="preview-title">Live preview</h2><label class="check" style="margin:0"><input id="showOriginal" type="checkbox"> Compare original</label></div>
       <div class="preview-area" id="previewArea"><div class="empty" id="empty"><div class="big">▧</div><strong>Your watermarked document appears here</strong><p>Choose a document to begin</p></div><canvas id="preview" hidden></canvas><iframe id="pdfPreview" title="Watermarked PDF preview" hidden></iframe></div>
       <div class="meta"><span id="dimensions">No image loaded</span><span id="previewNote">Preview scaled for display · Export uses original resolution</span></div>
-      <div class="notice"><strong>For official submissions:</strong> Some institutions prohibit any changes to identity documents. Verify their rules; keep names, numbers, faces, signatures, MRZ and QR codes legible. Editing a digitally signed PDF invalidates its signature. No watermark guarantees protection against deliberate AI removal.</div>
+      <div class="notice"><strong>For official submissions:</strong> Some institutions prohibit any changes to identity documents. Verify their rules; keep names, numbers, faces, signatures, MRZ and QR codes legible. Editing a digitally signed PDF invalidates its signature. Cropping away most of a page, aggressive filtering, or overlays can still defeat recovery; no watermark guarantees protection against deliberate AI removal.</div>
       <p class="status" id="previewStatus" role="status"></p>
     </section>
   </div>
@@ -282,9 +291,118 @@ SOFTWARE.
     const id=Array.from(bytes.subarray(2,10),b=>b.toString(16).padStart(2,'0')).join('').toUpperCase();
     return {id,confidence:confidence/PUBLIC_BITS,blocks:counts.reduce((a,b)=>a+b,0)};
   }
+  // Robust image mark v3: a complete payload is repeated once per 128px tile.
+  // Every 8x8 DCT cell contains one bit; 16 extra cells repeat the version
+  // header. Neither the private secret nor any original-image pixels are stored.
+  const ROBUST_BITS=240,ROBUST_SIDE=16,ROBUST_CELL=8;
+  function hexBytes(hex){if(!/^[a-fA-F0-9]{16}$/.test(hex))throw new Error('The public ID and document reference must each contain exactly 16 hexadecimal characters.');return Uint8Array.from({length:8},(_,i)=>parseInt(hex.slice(i*2,i*2+2),16));}
+  function bytesHex(bytes){return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('').toUpperCase();}
+  async function robustPayload(id,reference,secret){
+    const payload=new Uint8Array(30);payload[0]=0xd7;payload[1]=3;
+    payload.set(hexBytes(id),2);payload.set(hexBytes(reference),10);
+    if(secret&&hasCrypto()){
+      const tag=await hmacTag(secret,`IMAGE-MARK-v3:${id.toUpperCase()}`,reference.toUpperCase(),0,0);
+      payload.set(hexBytes(tag.slice(0,16)),18);
+    }
+    const checksum=crc32(payload.subarray(0,26));
+    payload[26]=checksum>>>24;payload[27]=(checksum>>>16)&255;payload[28]=(checksum>>>8)&255;payload[29]=checksum&255;
+    return payload;
+  }
+  function embedRobust(ctx,w,h,payload){
+    const image=ctx.getImageData(0,0,w,h),data=image.data;
+    const nx=Math.floor(w/ROBUST_CELL),ny=Math.floor(h/ROBUST_CELL);
+    for(let by=0;by<ny;by++)for(let bx=0;bx<nx;bx++){
+      const pos=(by%ROBUST_SIDE)*ROBUST_SIDE+bx%ROBUST_SIDE;
+      const bit=pos<ROBUST_BITS?pos:pos-ROBUST_BITS;
+      const desired=((payload[bit>>>3]>>(7-(bit&7)))&1)?38:-38;
+      const delta=Math.max(-100,Math.min(100,desired-dctDifference(data,w,bx*8,by*8)))/2;
+      let k=0;for(let y=0;y<8;y++)for(let x=0;x<8;x++){
+        const i=((by*8+y)*w+bx*8+x)*4,amount=delta*publicPattern[k++];
+        for(let c=0;c<3;c++)data[i+c]=Math.max(0,Math.min(255,Math.round(data[i+c]+amount)));
+      }
+    }
+    ctx.putImageData(image,0,0);
+  }
+  function validRobust(bytes){return bytes[0]===0xd7&&bytes[1]===3&&crc32(bytes.subarray(0,26))===((bytes[26]*0x1000000)+(bytes[27]<<16)+(bytes[28]<<8)+bytes[29])>>>0;}
+  function readRobust(bytes,corrected){return {id:bytesHex(bytes.subarray(2,10)),reference:bytesHex(bytes.subarray(10,18)),tag:bytesHex(bytes.subarray(18,26)),corrected,version:3};}
+  function robustPhase(data,w,h,ox,oy){
+    const nx=Math.floor((w-ox)/8),ny=Math.floor((h-oy)/8);
+    if(nx*ny<240)return null;
+    const scores=new Float64Array(256);
+    for(let by=0;by<ny;by++)for(let bx=0;bx<nx;bx++){
+      const pos=(by%16)*16+bx%16;
+      scores[pos]+=Math.max(-35,Math.min(35,dctDifference(data,w,ox+bx*8,oy+by*8)));
+    }
+    const votes=new Float64Array(ROBUST_BITS),bytes=new Uint8Array(30);
+    for(let dy=0;dy<16;dy++)for(let dx=0;dx<16;dx++){
+      votes.fill(0);bytes.fill(0);
+      for(let pos=0;pos<256;pos++){
+        const bit=pos<ROBUST_BITS?pos:pos-ROBUST_BITS;
+        votes[bit]+=scores[((Math.floor(pos/16)+dy)%16)*16+(pos%16+dx)%16];
+      }
+      for(let bit=0;bit<ROBUST_BITS;bit++)if(votes[bit]>0)bytes[bit>>>3]|=1<<(7-(bit&7));
+      if(validRobust(bytes))return readRobust(bytes,0);
+      const head=((bytes[0]^0xd7)<<8)|(bytes[1]^3);
+      let hamming=0;for(let n=head;n;n>>>=1)hamming+=n&1;
+      if(hamming>1)continue;
+      // Correct a few uncertain cells lost to text, occlusion, compression or noise.
+      // The 32-bit CRC avoids false positives from the broad shift search.
+      const uncertain=Array.from({length:ROBUST_BITS},(_,i)=>i).sort((a,b)=>Math.abs(votes[a])-Math.abs(votes[b])).slice(0,18);
+      const flip=bit=>{bytes[bit>>>3]^=1<<(7-(bit&7));};
+      for(let i=0;i<uncertain.length;i++){
+        flip(uncertain[i]);if(validRobust(bytes))return readRobust(bytes,1);
+        for(let j=i+1;j<uncertain.length;j++){
+          flip(uncertain[j]);if(validRobust(bytes))return readRobust(bytes,2);
+          if(j<12)for(let k=j+1;k<12;k++){
+            flip(uncertain[k]);if(validRobust(bytes))return readRobust(bytes,3);
+            flip(uncertain[k]);
+          }
+          flip(uncertain[j]);
+        }
+        flip(uncertain[i]);
+      }
+    }
+    return null;
+  }
+  function decodeRobust(ctx,w,h){
+    const size=1280,cx=Math.max(0,Math.floor((w-size)/2)),cy=Math.max(0,Math.floor((h-size)/2));
+    const rw=Math.min(size,w),rh=Math.min(size,h);
+    if(Math.floor(rw/8)*Math.floor(rh/8)<240)return null;
+    const pixels=ctx.getImageData(cx,cy,rw,rh).data;
+    for(let oy=0;oy<8;oy++)for(let ox=0;ox<8;ox++){
+      const result=robustPhase(pixels,rw,rh,ox,oy);if(result)return result;
+    }
+    return null;
+  }
+  async function decodeRobustAdaptive(ctx,w,h,receipt,manualDimensions,onProgress){
+    let result=decodeRobust(ctx,w,h);if(result)return {...result,geometry:'unaltered pixel scale'};
+    const candidates=[];
+    if(receipt?.width>0&&receipt?.height>0&&(receipt.width!==w||receipt.height!==h))
+      candidates.push({w:receipt.width,h:receipt.height,label:'receipt-assisted resize/stretch recovery'});
+    if(manualDimensions?.width>0&&manualDimensions?.height>0)
+      candidates.push({w:manualDimensions.width,h:manualDimensions.height,label:'original-dimensions resize/stretch recovery'});
+    // Common uniform image resizes can also be decoded without any receipt.
+    for(const factor of [.5,.6,.65,.7,.75,.8,.85,.9,1.1,1.15,1.2,1.25,1.3,1.4,1.5,1.75,2])
+      candidates.push({w:Math.round(w/factor),h:Math.round(h/factor),label:'automatic scale recovery'});
+    const seen=new Set();
+    for(let i=0;i<candidates.length;i++){
+      if(i%3===0)onProgress?.(`Searching edited-image scales (${i+1}/${candidates.length})…`);
+      const item=candidates[i],dims=item.w+'x'+item.h;
+      if(seen.has(dims)||item.w<160||item.h<160||item.w*item.h>MAX_PIXELS)continue;
+      seen.add(dims);
+      const canvas=document.createElement('canvas');canvas.width=item.w;canvas.height=item.h;
+      const cc=canvas.getContext('2d',{willReadFrequently:true});if(!cc)continue;
+      cc.drawImage(ctx.canvas,0,0,item.w,item.h);
+      result=decodeRobust(cc,item.w,item.h);
+      canvas.width=0;canvas.height=0;
+      if(result)return {...result,geometry:item.label};
+      if(i%2===1)await new Promise(resolve=>setTimeout(resolve,0));
+    }
+    return null;
+  }
   function drawVisibleLayers(ctx,file,opts,w,h){const message=template(opts.text,file,opts);const rand=seededNumber(hash32(file.ref+'\0'+message));drawMesh(ctx,w,h,opts,rand);drawTiling(ctx,w,h,message,opts,rand);drawSeal(ctx,w,h,message,opts);drawEdge(ctx,w,h,message,opts);}
   function baseCanvas(file,opts,w,h){const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)throw new Error('Cannot create a canvas at this size.');ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.drawImage(file.bitmap,0,0,w,h);drawVisibleLayers(ctx,file,opts,w,h);return {canvas,ctx};}
-  async function render(file,opts,w,h,original=false){if(original){const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Cannot create the image canvas.');ctx.drawImage(file.bitmap,0,0,w,h);return canvas;}const {canvas,ctx}=baseCanvas(file,opts,w,h);if(opts.publicMark)embedPublic(ctx,w,h,opts.publicId);if(opts.texture&&opts.secret){const seed=await seedFor(opts.secret,file.ref,w,h);embedSignal(ctx,w,h,seed,opts.texture);}return canvas;}
+  async function render(file,opts,w,h,original=false){if(original){const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Cannot create the image canvas.');ctx.drawImage(file.bitmap,0,0,w,h);return canvas;}const {canvas,ctx}=baseCanvas(file,opts,w,h);if(opts.texture&&opts.secret){const seed=await seedFor(opts.secret,file.ref,w,h);embedSignal(ctx,w,h,seed,opts.texture);}if(opts.publicMark)embedRobust(ctx,w,h,await robustPayload(opts.publicId,file.ref,opts.secret));return canvas;}
   let previewTimer=0;
   function schedulePreview(){state.lastExport=null;$('exportReceipt').disabled=true;const request=++state.generation;clearTimeout(previewTimer);previewTimer=setTimeout(()=>{void updatePreview(request);},selected()?.kind==='pdf'?400:130);}
   function clearPdfPreview(){
@@ -372,7 +490,7 @@ SOFTWARE.
       name=safeName(file.name)+'_watermarked.'+(format==='jpeg'?'jpg':format);
     }
     const hash=hasCrypto()?await sha256(image):null;const auth=opts.secret&&hash?await hmacTag(opts.secret,hash,file.ref,width,height):null;
-    const receipt={tool:'Document Watermark Studio',version:2,output:name,source_name:file.name,reference:file.ref,format:file.kind==='pdf'?'pdf':'image',width,height,pages:file.kind==='pdf'?file.pages:undefined,sha256:hash,auth_tag:auth,public_id:opts.publicMark?opts.publicId:null,has_keyed_signal:file.kind==='image'&&!!(opts.texture&&opts.secret&&hasCrypto()),has_private_pdf_tags:file.kind==='pdf'&&!!opts.secret,texture_strength:file.kind==='image'?opts.texture:0,created_utc:new Date().toISOString(),note:'A public ID is an unsigned, forgeable label. SHA-256 checks exact bytes and HMAC authenticates the receipt if a secret is retained. Image pixel-pattern detection is statistical and not proof of document authenticity.'};
+    const receipt={tool:'Document Watermark Studio',version:3,output:name,source_name:file.name,reference:file.ref,format:file.kind==='pdf'?'pdf':'image',width,height,pages:file.kind==='pdf'?file.pages:undefined,sha256:hash,auth_tag:auth,public_id:opts.publicMark?opts.publicId:null,robust_image_marker_version:file.kind==='image'&&opts.publicMark?3:null,has_keyed_signal:file.kind==='image'&&!!(opts.texture&&opts.secret&&hasCrypto()),has_robust_key_tag:file.kind==='image'&&!!(opts.publicMark&&opts.secret&&hasCrypto()),has_private_pdf_tags:file.kind==='pdf'&&!!opts.secret,texture_strength:file.kind==='image'?opts.texture:0,created_utc:new Date().toISOString(),note:'Pixel IDs/references and private-key tags are repeated, but can be copied to another image and can be destroyed by strong edits. SHA-256 checks exact bytes; receipt HMAC authenticates the receipt if the secret is retained. Never embed a private key in an image.'};
     return {image,name,receipt};
   }
   function download(blob,name){const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
@@ -394,9 +512,10 @@ SOFTWARE.
         const actual=await sha256(file);matchedHash=actual.toLowerCase()===String(receipt.sha256).toLowerCase();
         bits.push(matchedHash?'✓ File bytes match the saved receipt.':'✕ File bytes differ from the saved receipt.');
         if(receipt.auth_tag&&key){
-          const tag=await hmacTag(key,actual,receipt.reference,receipt.width,receipt.height);
-          verifiedAuth=matchedHash&&tag===receipt.auth_tag;authFailed=!verifiedAuth;
-          bits.push(verifiedAuth?'✓ Receipt authenticated with private key.':'✕ Receipt authentication failed (wrong key or altered content).');
+          const tag=await hmacTag(key,receipt.sha256,receipt.reference,receipt.width,receipt.height);
+          verifiedAuth=tag===receipt.auth_tag;authFailed=!verifiedAuth;
+          bits.push(verifiedAuth?'✓ Saved receipt authenticated with private key.':'✕ Receipt authentication failed (wrong key or modified receipt).');
+          if(verifiedAuth&&!matchedHash)bits.push('The receipt is authentic, but these image bytes were edited after export.');
         }else if(receipt.auth_tag){bits.push('Enter the private key to authenticate the receipt.');}
       }
       if(isPDF(file)){
@@ -412,7 +531,7 @@ SOFTWARE.
           bits.push(keyedDetected?`✓ Private PDF page marks matched on all ${tags.total} pages.`:`Private PDF page marks: ${tags.matched}/${tags.total} matched (${tags.found} found).`);
           bits.push('Private page marks identify a key/reference, but do not authenticate page contents; use the receipt for exact-file integrity.');
         }else bits.push('Private PDF page-marker check skipped (key/reference optional).');
-        showVerify(bits.join('\n'),authFailed?false:(verifiedAuth||keyedDetected)?true:null);return;
+        showVerify(bits.join('\n'),authFailed?false:(verifiedAuth&&matchedHash||keyedDetected)?true:null);return;
       }
       if(!isImage(file))throw new Error('Unsupported image format.');
       const bitmap=await loadImage(file);
@@ -422,19 +541,38 @@ SOFTWARE.
         const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
         const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)throw new Error('Image canvas unavailable.');
         ctx.drawImage(bitmap,0,0);
-        const publicResult=decodePublic(ctx,w,h);
-        bits.push(publicResult?`✓ Public provenance ID: ${publicResult.id} (decoded from pixels, no key/reference).`:'No decodable public provenance marker found.');
-        if(key&&reference&&hasCrypto()){
-          const seed=await seedFor(key,reference,w,h);
-          const score=await checkSignal(ctx,w,h,seed);
-          if(score.n>=65){
-            keyedDetected=score.z>=5;
-            const status=keyedDetected?'✓ Private keyed signal detected':score.z>=3?'? Weak / inconclusive private signal':'✕ No convincing private signal detected';
-            bits.push(`${status} (score ${score.z.toFixed(1)}σ; ${score.n.toLocaleString()} patches).`);
-          }else bits.push('Image is too small to assess the private signal.');
-        }else bits.push('Private signal check skipped (key and reference optional).');
-        bits.push('Public identifiers are forgeable. Cropping, resizing or strong edits may destroy the pixel mark.');
-        showVerify(bits.join('\n'),authFailed?false:(verifiedAuth||keyedDetected)?true:null);
+        const originalWidth=+$('originalWidth').value,originalHeight=+$('originalHeight').value;
+        const manualDimensions=Number.isInteger(originalWidth)&&Number.isInteger(originalHeight)&&originalWidth>=160&&originalHeight>=160?{width:originalWidth,height:originalHeight}:null;
+        const robust=await decodeRobustAdaptive(ctx,w,h,receipt,manualDimensions,text=>showVerify(text));
+        const publicResult=robust||decodePublic(ctx,w,h);
+        if(robust){
+          bits.push(`✓ Public provenance ID: ${robust.id} (self-decoded from repeated pixels).`);
+          bits.push(`✓ Recovered reference: ${robust.reference} (without receipt or key).`);
+          bits.push(`Marker v3: ${robust.geometry}; ${robust.corrected} corrected bit${robust.corrected===1?'':'s'}.`);
+          if(reference&&reference.toUpperCase()!==robust.reference)bits.push('! The entered reference disagrees with the image marker.');
+          if(key&&hasCrypto()){
+            const expected=(await hmacTag(key,`IMAGE-MARK-v3:${robust.id}`,robust.reference,0,0)).slice(0,16).toUpperCase();
+            const embedded=robust.tag;
+            if(embedded==='0000000000000000')bits.push('No private-key tag was embedded in this image.');
+            else{
+              keyedDetected=expected===embedded;
+              bits.push(keyedDetected?'✓ Repeated private-key tag verified (secret never embedded).':'✕ Embedded private-key tag did not match.');
+            }
+          }else bits.push('Private-key tag check skipped (enter a key to verify).');
+        }else{
+          bits.push(publicResult?`✓ Legacy public provenance ID: ${publicResult.id} (v1 marker).`:'No decodable public provenance marker found.');
+          if(key&&reference&&hasCrypto()){
+            const seed=await seedFor(key,reference,w,h);
+            const score=await checkSignal(ctx,w,h,seed);
+            if(score.n>=65){
+              keyedDetected=score.z>=5;
+              const status=keyedDetected?'✓ Legacy private keyed signal detected':score.z>=3?'? Weak / inconclusive legacy signal':'✕ No convincing legacy private signal detected';
+              bits.push(`${status} (score ${score.z.toFixed(1)}σ; ${score.n.toLocaleString()} patches).`);
+            }else bits.push('Image is too small to assess the legacy private signal.');
+          }else bits.push('Legacy private signal check skipped (key/reference optional).');
+        }
+        bits.push('Pixel markers can be transplanted and do not prove file-content authenticity. Excessive cropping or filtering can destroy them.');
+        showVerify(bits.join('\n'),authFailed?false:(keyedDetected||verifiedAuth&&matchedHash)?true:null);
       }finally{bitmap.close?.();}
     }catch(err){showVerify('Verification failed: '+err.message,false);}
     finally{$('verifyButton').disabled=false;}
