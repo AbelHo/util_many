@@ -1,0 +1,244 @@
+<!doctype html>
+<!--
+Programmer Reference Summary — Document Watermark Studio
+Single-file, dependency-free, offline image watermarking for personal-document copies.
+Load one or more PNG/JPEG/WebP/BMP/GIF images via picker, drop, or clipboard paste;
+animated GIFs are flattened to one frame. All processing stays in the browser.
+Presets apply rotated, irregular text, optional central seal, edge labels, and a
+crossing microline mesh. Advanced settings retain full source dimensions and allow
+control of coverage, contrast, density, font size, angle, and export format.
+The optional keyed forensic layer is a low-amplitude, differential luminance signal
+in pseudorandomly signed 4x4 pixel pairs inside 24x24 pixel cells. PBKDF2-SHA256
+(120,000 rounds) derives a 32-bit PRNG seed from the secret, per-image reference ID,
+and output dimensions; only a matched key/reference and unchanged dimensions can
+verify it reliably. Statistical correlation gives evidence, not cryptographic proof.
+An optional JSON receipt stores a SHA-256 of exported bytes for exact byte integrity,
+but NEVER contains the secret. Original files are never changed or uploaded.
+Batch export uses a local, uncompressed ZIP (images are already compressed).
+The watermark is not guaranteed to survive editing or prevent AI/inpainting, and
+official agencies may reject altered document copies. Always check requirements.
+No external scripts, services, dependencies, storage, or network access.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Private offline document watermarking studio with customizable repeated text, anti-removal overlays, per-document keyed forensic texture, export verification receipts, and batch image export. Runs in one standalone HTML file.">
+  <meta name="keywords" content="document watermark, ID card watermark, privacy, image watermark, official document copy, offline, keyed watermark verification, tamper detection, anti-removal, batch watermark, PNG, JPEG">
+  <title>Document Watermark Studio — private, offline watermarking</title>
+  <style>
+    :root{color-scheme:light;--ink:#202638;--sub:#667085;--line:#e1e6ef;--blue:#3556d6;--blue-deep:#253ba7;--bg:#f5f7fb;--card:#fff;--soft:#edf1fb;--green:#146c4b;--shadow:0 10px 35px rgba(31,45,78,.07)}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}
+    .shell{max-width:1560px;padding:27px 26px 60px;margin:auto}header{display:flex;gap:24px;align-items:start;justify-content:space-between;margin-bottom:23px}h1{font-size:28px;line-height:1.2;letter-spacing:-.8px;margin:0 0 5px}h2{font-size:17px;margin:0 0 12px;letter-spacing:-.25px}h3{font-size:13px;margin:18px 0 9px}p{margin:0;color:var(--sub)}.pill{background:#e6f5ed;color:var(--green);border-radius:99px;padding:7px 11px;white-space:nowrap;font-size:12px;font-weight:700}.layout{display:grid;grid-template-columns:minmax(310px,390px) minmax(0,1fr);gap:21px;align-items:start}.stack{display:grid;gap:17px}
+    .panel{background:var(--card);border:1px solid var(--line);border-radius:15px;padding:19px;box-shadow:var(--shadow)}.drop{border:2px dashed #b6c4e2;background:#f9faff;text-align:center;border-radius:12px;padding:18px 14px;transition:background .15s,border-color .15s;cursor:pointer}.drop.drag{background:#e8efff;border-color:var(--blue)}.drop strong{display:block;font-size:15px}.drop small{color:var(--sub)}.upload-icon{display:block;font-size:29px;margin-bottom:2px}.browse{color:var(--blue);text-decoration:underline;font-weight:700}.file-list{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px;max-height:130px;overflow-y:auto}.file-chip{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:8px;padding:6px 8px;max-width:100%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}.file-chip.active{border-color:var(--blue);background:#eff3ff;color:#233aab;font-weight:650}
+    .field{display:grid;gap:5px;margin:11px 0}.field>label,.legend{color:#3b465d;font-size:12px;font-weight:750}input[type=text],input[type=password],input[type=number],textarea,select{width:100%;min-width:0;border:1px solid #cad2e0;background:#fff;border-radius:8px;padding:9px 10px;color:var(--ink);outline-offset:2px}textarea{resize:vertical;min-height:66px}.row{display:flex;gap:8px;align-items:center}.row>*{min-width:0}.row>.grow{flex:1}.hint{color:var(--sub);font-size:12px;margin:4px 0 0}.check{display:flex;align-items:center;gap:8px;font-size:13px;margin:9px 0}.check input{accent-color:var(--blue);width:16px;height:16px;flex-shrink:0}.chips{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.choice{padding:10px 6px;border:1px solid var(--line);background:#fff;border-radius:9px;font-size:12px;font-weight:700}.choice.active{background:#eaf0ff;border-color:var(--blue);color:var(--blue-deep)}
+    .controls-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.range{display:grid;grid-template-columns:1fr auto;align-items:center;gap:0 8px;margin:10px 0}.range label{font-size:12px;font-weight:700}.range output{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}.range input{grid-column:span 2;accent-color:var(--blue);width:100%;margin:2px 0 0}details{margin-top:12px}summary{font-weight:750;cursor:pointer;padding:5px 0}.secret{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px!important}.btn{border-radius:9px;padding:10px 13px;border:1px solid #cbd4e4;background:white;color:var(--ink);font-weight:700}.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}.btn.primary:hover:not(:disabled){background:var(--blue-deep)}.btn.soft{background:#eff3ff;color:#2e46ad;border-color:#dce4fd}.btn.small{padding:8px 10px;font-size:12px}.btn.full{width:100%}.actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}.divider{border:0;border-top:1px solid var(--line);margin:16px 0}.preview-card{padding:16px;position:sticky;top:14px}.preview-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}.preview-head h2{margin:0}.preview-area{background:#e4e9f1;min-height:340px;max-height:calc(100vh - 210px);overflow:auto;display:flex;justify-content:center;align-items:center;border-radius:11px;border:1px solid #d4dce9;background-image:linear-gradient(45deg,#eef0f6 25%,transparent 25%),linear-gradient(-45deg,#eef0f6 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#eef0f6 75%),linear-gradient(-45deg,transparent 75%,#eef0f6 75%);background-size:26px 26px;background-position:0 0,0 13px,13px -13px,-13px 0}.preview-area canvas{display:block;max-width:100%;height:auto;box-shadow:0 4px 20px #1b264633}.empty{padding:95px 25px;text-align:center;color:#707a91}.empty .big{font-size:42px;margin-bottom:8px}.meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:var(--sub);font-size:12px;margin-top:9px}.notice{border-radius:10px;background:#fff6e8;border:1px solid #f2d8ad;color:#765014;padding:12px 13px;font-size:12px;margin-top:12px}.status{color:var(--sub);font-size:12px;min-height:20px;margin-top:9px}.status.error{color:#b42318}.status.ok{color:var(--green)}.verify-result{white-space:pre-line;background:#f1f5fc;border:1px solid var(--line);padding:13px;border-radius:9px;color:#324463;font-size:13px;margin-top:12px;line-height:1.6}.verify-result.good{background:#e7f7ed;border-color:#b8e7c7;color:#135536}.verify-result.bad{background:#fff0ee;border-color:#f4c9c3;color:#8b2620}.two{display:grid;grid-template-columns:1fr 1fr;gap:9px}.muted{font-size:12px;color:var(--sub)}a{color:var(--blue-deep)}@media(max-width:1000px){.layout{grid-template-columns:minmax(290px,380px) minmax(0,1fr)}.shell{padding:18px}.preview-area{max-height:65vh}}@media(max-width:750px){.layout{display:flex;flex-direction:column}.stack{width:100%}.preview-card{position:static;width:100%;order:-1}header{flex-direction:column;gap:10px}.preview-area{min-height:220px;max-height:55vh}h1{font-size:24px}.panel{padding:15px}.controls-grid{grid-template-columns:1fr 1fr}}
+  </style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div><h1>Document Watermark Studio</h1><p>Protect the purpose of shared document copies · Nothing leaves your browser</p></div>
+    <span class="pill">● 100% local &amp; offline</span>
+  </header>
+  <div class="layout">
+    <div class="stack">
+      <section class="panel" aria-labelledby="source-title">
+        <h2 id="source-title">1. Add document photos</h2>
+        <div class="drop" id="dropZone" role="button" tabindex="0" aria-label="Choose or drop document image files">
+          <span class="upload-icon" aria-hidden="true">↥</span><strong>Drop photos here or <span class="browse">browse</span></strong>
+          <small>PNG, JPEG, WebP, BMP, GIF · Multiple images · Paste image with Ctrl/Cmd+V</small>
+        </div>
+        <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif" multiple hidden>
+        <div id="fileList" class="file-list" aria-label="Loaded images"></div>
+        <button class="btn small" id="removeSelected" disabled>Remove selected image</button>
+        <div class="status" id="loadStatus" role="status"></div>
+      </section>
+      <section class="panel" aria-labelledby="watermark-title">
+        <h2 id="watermark-title">2. Watermark message</h2>
+        <div class="field"><label for="watermarkText">Text to repeat across the document</label><textarea id="watermarkText" spellcheck="false">FOR APPLICATION USE ONLY</textarea></div>
+        <div class="two">
+          <div class="field"><label for="recipient">Recipient / institution (optional)</label><input id="recipient" type="text" placeholder="e.g. ABC Bank"></div>
+          <div class="field"><label for="reference">Private verification reference</label><input id="reference" type="text" maxlength="120" placeholder="Load an image first"></div>
+        </div>
+        <p class="hint">Use <code>{recipient}</code>, <code>{date}</code>, and <code>{filename}</code> in the watermark text. Each image receives its own reference.</p>
+        <h3>Protection preset</h3>
+        <div class="chips" id="presets">
+          <button type="button" class="choice" data-preset="light">Light</button>
+          <button type="button" class="choice active" data-preset="balanced">Balanced ✓</button>
+          <button type="button" class="choice" data-preset="strong">Strong</button>
+        </div>
+        <p class="hint" id="presetHint">Recommended: distributed diagonal text, edge notice, fine lines and a keyed texture.</p>
+        <details id="advanced"><summary>Advanced visual settings</summary>
+          <div class="controls-grid">
+            <div class="range"><label for="opacity">Text opacity</label><output id="opacityValue"></output><input id="opacity" type="range" min="8" max="56" value="23"></div>
+            <div class="range"><label for="density">Text density</label><output id="densityValue"></output><input id="density" type="range" min="35" max="100" value="75"></div>
+            <div class="range"><label for="textSize">Text size</label><output id="textSizeValue"></output><input id="textSize" type="range" min="14" max="60" value="32"></div>
+            <div class="range"><label for="angle">Diagonal angle</label><output id="angleValue"></output><input id="angle" type="range" min="-55" max="55" value="-28"></div>
+            <div class="range"><label for="texture">Keyed texture</label><output id="textureValue"></output><input id="texture" type="range" min="0" max="7" value="3"></div>
+            <div class="field"><label for="ink">Ink color</label><input id="ink" type="color" value="#244eac" style="height:38px;padding:3px"></div>
+          </div>
+          <label class="check"><input id="tiling" type="checkbox" checked> Repeated diagonal text over the content</label>
+          <label class="check"><input id="edge" type="checkbox" checked> Top and bottom use restriction</label>
+          <label class="check"><input id="mesh" type="checkbox" checked> Fine crossing microline mesh</label>
+          <label class="check"><input id="seal" type="checkbox"> Central translucent restriction seal</label>
+          <p class="hint">The keyed texture slightly adjusts pixel brightness. It does not warp document geometry. Setting it to 0 disables it.</p>
+        </details>
+        <hr class="divider">
+        <h3>Private verification key</h3>
+        <div class="field"><label for="secret">Keep this secret outside the submitted file</label>
+          <div class="row"><input id="secret" type="password" class="secret grow" autocomplete="off" spellcheck="false"><button type="button" id="showKey" class="btn small">Show</button><button type="button" id="copyKey" class="btn small">Copy</button></div>
+        </div>
+        <p class="hint">A random key is generated locally. Save it and the per-image reference if you want to verify the subtle keyed mark later. Never give the key to the recipient.</p>
+      </section>
+      <section class="panel" aria-labelledby="export-title">
+        <h2 id="export-title">3. Export</h2>
+        <div class="two"><div class="field"><label for="format">Output format</label><select id="format"><option value="png">PNG · lossless (recommended)</option><option value="jpeg">JPEG · smaller</option><option value="webp">WebP · smaller</option></select></div><div class="field"><label for="quality">JPEG / WebP quality</label><select id="quality"><option value="0.95">High · 95%</option><option value="0.90" selected>Good · 90%</option><option value="0.80">Smaller · 80%</option></select></div></div>
+        <div class="actions"><button class="btn primary" id="exportOne" disabled>Download selected image</button><button class="btn soft" id="exportAll" disabled>Download all as ZIP</button><button class="btn" id="exportReceipt" disabled>Receipt JSON</button></div>
+        <p class="hint">Full original pixel dimensions are preserved. The receipt is an exact SHA-256 file hash, not a guarantee of official acceptance.</p>
+        <div class="status" id="exportStatus" role="status"></div>
+      </section>
+      <section class="panel" aria-labelledby="verify-title">
+        <h2 id="verify-title">Verify an exported copy</h2>
+        <p class="hint">Check a keyed mark, or compare its exact bytes against an optional receipt. Verification needs the same image dimensions, private key and reference.</p>
+        <div class="field"><label for="verifyFile">Submitted / returned image</label><input type="file" id="verifyFile" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif"></div>
+        <div class="field"><label for="receiptFile">Saved receipt JSON (optional)</label><input type="file" id="receiptFile" accept=".json,application/json"></div>
+        <div class="field"><label for="verifyRef">Reference used for this image</label><input type="text" id="verifyRef" placeholder="Paste from receipt or original"></div>
+        <div class="field"><label for="verifyKey">Private verification key</label><input type="password" id="verifyKey" class="secret" autocomplete="off" placeholder="Paste your saved secret"></div>
+        <div class="actions"><button class="btn soft" id="verifyButton">Check watermark / integrity</button><button class="btn small" id="useCurrent">Use current key + reference</button></div>
+        <div id="verifyResult" class="verify-result" hidden role="status"></div>
+      </section>
+    </div>
+    <section class="panel preview-card" aria-labelledby="preview-title">
+      <div class="preview-head"><h2 id="preview-title">Live preview</h2><label class="check" style="margin:0"><input id="showOriginal" type="checkbox"> Compare original</label></div>
+      <div class="preview-area" id="previewArea"><div class="empty" id="empty"><div class="big">▧</div><strong>Your watermarked document appears here</strong><p>Choose a photo to begin</p></div><canvas id="preview" hidden></canvas></div>
+      <div class="meta"><span id="dimensions">No image loaded</span><span id="previewNote">Preview scaled for display · Export uses original resolution</span></div>
+      <div class="notice"><strong>For official submissions:</strong> Some institutions prohibit any changes to identity documents. Verify the recipient's rules and check that all names, numbers, faces, signatures, machine-readable zones and QR codes remain legible. No watermark can guarantee protection against deliberate AI removal.</div>
+      <p class="status" id="previewStatus" role="status"></p>
+    </section>
+  </div>
+</div>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const state = {files:[],selected:-1,preset:'balanced',generation:0,seedCache:new Map(),lastExport:null,verifyReceipt:null};
+  const MAX_PIXELS = 24000000;
+  const PRESETS = {
+    light:{opacity:15,density:52,textSize:28,angle:-28,texture:2,tiling:true,edge:true,mesh:false,seal:false,hint:'Reduced coverage and intensity, for recipients sensitive to overlays.'},
+    balanced:{opacity:23,density:75,textSize:32,angle:-28,texture:3,tiling:true,edge:true,mesh:true,seal:false,hint:'Recommended: distributed diagonal text, edge notice, fine lines and a keyed texture.'},
+    strong:{opacity:38,density:91,textSize:39,angle:-32,texture:5,tiling:true,edge:true,mesh:true,seal:true,hint:'Heavier overlay with a central seal. Recheck legibility and acceptance carefully.'}
+  };
+  const controls = ['watermarkText','recipient','reference','secret','opacity','density','textSize','angle','texture','ink','tiling','edge','mesh','seal'];
+  const rangeUnits = {opacity:'%',density:'%',textSize:'px @ 1000px',angle:'°',texture:'/ 7'};
+  const validTypes = new Set(['image/png','image/jpeg','image/webp','image/bmp','image/gif']);
+  const encoder = new TextEncoder();
+
+  function message(id,text,isError=false){const e=$(id);e.textContent=text;e.classList.toggle('error',isError);e.classList.toggle('ok',!isError&&!!text);}
+  function randomHex(n=14){const bytes=new Uint8Array(n);if(crypto?.getRandomValues)crypto.getRandomValues(bytes);else for(let i=0;i<n;i++)bytes[i]=Math.floor(Math.random()*256);return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');}
+  function selected(){return state.files[state.selected]||null;}
+  function refFor(file){return file ? file.ref : '';}
+  function safeName(name){return name.replace(/\.[^.]*$/,'').replace(/[^a-zA-Z0-9._-]+/g,'_').slice(0,70)||'document';}
+  function hasCrypto(){return !!(globalThis.crypto&&crypto.subtle&&crypto.getRandomValues);}
+  function seededNumber(seed){let x=seed>>>0;return ()=>{x^=x<<13;x^=x>>>17;x^=x<<5;return (x>>>0)/4294967296;};}
+  function hash32(s){let x=2166136261;for(let i=0;i<s.length;i++){x^=s.charCodeAt(i);x=Math.imul(x,16777619);}return x>>>0;}
+  function settings(){return {text:$('watermarkText').value,recipient:$('recipient').value,opacity:+$('opacity').value,density:+$('density').value,textSize:+$('textSize').value,angle:+$('angle').value,texture:+$('texture').value,ink:$('ink').value,tiling:$('tiling').checked,edge:$('edge').checked,mesh:$('mesh').checked,seal:$('seal').checked,secret:$('secret').value};}
+  function template(text,file,opts){const now=new Date();const date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');return text.replace(/\{(recipient|date|filename)\}/gi,(_,part)=>({recipient:opts.recipient||'UNSPECIFIED RECIPIENT',date,filename:file.name})[part.toLowerCase()]).trim();}
+  function applyPreset(which){state.preset=which;const config=PRESETS[which];for(const [key,val] of Object.entries(config)){const e=$(key);if(e){if(e.type==='checkbox')e.checked=val;else e.value=val;}}$('presetHint').textContent=config.hint;document.querySelectorAll('[data-preset]').forEach(e=>{const active=e.dataset.preset===which;e.classList.toggle('active',active);e.setAttribute('aria-pressed',String(active));});updateRanges();schedulePreview();}
+  function updateRanges(){Object.keys(rangeUnits).forEach(k=>{$(k+'Value').textContent=$(k).value+rangeUnits[k];});}
+  function markCustom(){state.preset='custom';document.querySelectorAll('[data-preset]').forEach(e=>{e.classList.remove('active');e.setAttribute('aria-pressed','false');});$('presetHint').textContent='Custom settings. Review the preview before submitting your document.';}
+  async function loadImage(file){if(typeof createImageBitmap==='function')return await createImageBitmap(file,{imageOrientation:'from-image'});const url=URL.createObjectURL(file);try{const img=new Image();img.src=url;await img.decode();return img;}finally{URL.revokeObjectURL(url);}}
+  async function addFiles(files){const choices=Array.from(files).filter(file=>validTypes.has(file.type));if(!choices.length){message('loadStatus','Choose PNG, JPEG, WebP, BMP or GIF images (not PDF or SVG).',true);return;}let added=0;for(const file of choices){try{const bitmap=await loadImage(file);if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>MAX_PIXELS){bitmap.close();throw new Error('Unsupported size: max 24 megapixels per image, without automatic downscaling.');}state.files.push({file,name:file.name,bitmap,width:bitmap.width,height:bitmap.height,ref:randomHex(8)});added++;}catch(error){message('loadStatus',`${file.name}: ${error.message}`,true);}}
+    if(added){state.selected=state.files.length-1;refreshFiles();message('loadStatus',`${state.files.length} image${state.files.length===1?'':'s'} loaded locally.`);schedulePreview();}
+  }
+  function refreshFiles(){const box=$('fileList');box.replaceChildren();state.files.forEach((file,i)=>{const button=document.createElement('button');button.type='button';button.className='file-chip'+(i===state.selected?' active':'');button.textContent=file.name;button.title=`${file.width} × ${file.height}`;button.addEventListener('click',()=>{state.selected=i;refreshFiles();schedulePreview();});box.append(button);});$('reference').value=refFor(selected());$('removeSelected').disabled=!selected();$('exportOne').disabled=!selected();$('exportAll').disabled=!selected();$('exportReceipt').disabled=!state.lastExport;}
+  function drawMesh(ctx,w,h,opts,rand){if(!opts.mesh)return;const step=Math.max(32,Math.round(Math.min(w,h)*.066));ctx.save();ctx.strokeStyle=opts.ink;ctx.globalAlpha=opts.opacity/100*.18;ctx.lineWidth=Math.max(.55,Math.min(w,h)/1800);ctx.beginPath();for(let x=-h;x<w+h;x+=step){const jitter=(rand()-.5)*step*.3;ctx.moveTo(x+jitter,0);ctx.lineTo(x+h+jitter,h);}for(let x=0;x<w+h*2;x+=step){const jitter=(rand()-.5)*step*.3;ctx.moveTo(x+jitter,0);ctx.lineTo(x-h+jitter,h);}ctx.stroke();ctx.restore();}
+  function drawTiling(ctx,w,h,message,opts,rand){if(!opts.tiling||!message)return;ctx.save();ctx.translate(w/2,h/2);ctx.rotate(opts.angle*Math.PI/180);const scale=Math.min(w,h)/1000;const size=Math.max(9,opts.textSize*scale);ctx.font=`800 ${size}px system-ui,-apple-system,sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';const measured=ctx.measureText(message).width;const gapX=Math.max(size*3.2,measured+size*2.7)*(1.52-opts.density/100*.75);const gapY=size*3.45*(1.55-opts.density/100*.65);const diagonal=Math.hypot(w,h);const lines=Math.ceil(diagonal/gapY)+2,cols=Math.ceil(diagonal/gapX)+2;ctx.lineJoin='round';for(let row=-lines;row<=lines;row++){for(let col=-cols;col<=cols;col++){let x=col*gapX+((row&1)?gapX*.5:0)+(rand()-.5)*size*.65;let y=row*gapY+(rand()-.5)*size*.28;ctx.save();ctx.translate(x,y);ctx.rotate((rand()-.5)*.07);ctx.lineWidth=Math.max(1,size*.055);ctx.strokeStyle='#ffffff';ctx.globalAlpha=opts.opacity/100*.50;ctx.strokeText(message,0,0);ctx.globalAlpha=opts.opacity/100*(.85+rand()*.3);ctx.fillStyle=opts.ink;ctx.fillText(message,0,0);ctx.restore();}}ctx.restore();}
+  function drawEdge(ctx,w,h,message,opts){if(!opts.edge||!message)return;const size=Math.max(10,Math.min(w,h)*.018);const bar=Math.max(20,size*2);ctx.save();for(const y of [0,h-bar]){ctx.globalAlpha=.1;ctx.fillStyle=opts.ink;ctx.fillRect(0,y,w,bar);ctx.globalAlpha=Math.min(.56,opts.opacity/100*2);ctx.fillStyle=opts.ink;ctx.font=`800 ${size}px system-ui,sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.save();ctx.beginPath();ctx.rect(3,y,w-6,bar);ctx.clip();ctx.fillText(message+'  •  '+message,w/2,y+bar/2);ctx.restore();}ctx.restore();}
+  function drawSeal(ctx,w,h,message,opts){if(!opts.seal||!message)return;ctx.save();ctx.translate(w/2,h/2);ctx.rotate(-10*Math.PI/180);const width=Math.min(w*.82,Math.max(w*.48,ctx.measureText(message).width));const height=Math.max(28,Math.min(w,h)*.095);ctx.globalAlpha=Math.min(.2,opts.opacity/100*.48);ctx.fillStyle=opts.ink;ctx.fillRect(-width/2,-height/2,width,height);ctx.globalAlpha=Math.min(.7,opts.opacity/100*1.8);ctx.lineWidth=Math.max(1,height*.03);ctx.strokeStyle=opts.ink;ctx.strokeRect(-width/2,-height/2,width,height);ctx.fillStyle=opts.ink;ctx.font=`900 ${Math.max(10,height*.25)}px system-ui,sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(message,0,0,width*.92);ctx.restore();}
+  // A keyed, zero-average luminance difference across two small patches per cell.
+  // The browser does not keep or export an undistorted original when this is on.
+  async function seedFor(secret,reference,w,h){if(!hasCrypto()||!secret||!reference)return null;const salt=`DWS-v1:${reference}:${w}x${h}`;const cacheKey=secret+'|'+salt;if(state.seedCache.has(cacheKey))return state.seedCache.get(cacheKey);const task=(async()=>{const base=await crypto.subtle.importKey('raw',encoder.encode(secret),'PBKDF2',false,['deriveBits']);const bytes=await crypto.subtle.deriveBits({name:'PBKDF2',salt:encoder.encode(salt),iterations:120000,hash:'SHA-256'},base,128);const v=new DataView(bytes);return (v.getUint32(0)^v.getUint32(4)^v.getUint32(8)^v.getUint32(12))>>>0;})();state.seedCache.set(cacheKey,task);if(state.seedCache.size>20)state.seedCache.delete(state.seedCache.keys().next().value);return task;}
+  function signalPairs(w,h,seed,fn){const rand=seededNumber(seed);let count=0;for(let y=0;y+24<=h;y+=24){for(let x=0;x+24<=w;x+=24){const sign=rand()<.5?-1:1;const jx=Math.floor(rand()*3),jy=Math.floor(rand()*5);const ax=x+3+jx,ay=y+8+jy,bx=x+15+jx,by=ay;fn(ax,ay,bx,by,sign);count++;}}return count;}
+  function adjustPatch(data,w,x,y,delta){for(let py=y;py<y+4;py++){for(let px=x;px<x+4;px++){const i=(py*w+px)*4;for(let c=0;c<3;c++)data[i+c]=Math.max(0,Math.min(255,Math.round(data[i+c]+delta)));}}}
+  function patchMean(data,w,x,y){let sum=0;for(let py=y;py<y+4;py++)for(let px=x;px<x+4;px++){const i=(py*w+px)*4;sum+=data[i]*.2126+data[i+1]*.7152+data[i+2]*.0722;}return sum/16;}
+  function embedSignal(ctx,w,h,seed,strength){if(seed===null||strength<=0)return 0;const image=ctx.getImageData(0,0,w,h);const data=image.data;const count=signalPairs(w,h,seed,(ax,ay,bx,by,sign)=>{adjustPatch(data,w,ax,ay,sign*strength);adjustPatch(data,w,bx,by,-sign*strength);});ctx.putImageData(image,0,0);return count;}
+  async function checkSignal(ctx,w,h,seed){const pixels=ctx.getImageData(0,0,w,h).data;let n=0,sum=0,sumSq=0;signalPairs(w,h,seed,(ax,ay,bx,by,sign)=>{const v=sign*(patchMean(pixels,w,ax,ay)-patchMean(pixels,w,bx,by));sum+=v;sumSq+=v*v;n++;});if(n<65)return {n,z:0,mean:0};const mean=sum/n;const spread=Math.sqrt(Math.max(1e-6,sumSq/n-mean*mean));return {n,mean,z:mean/(spread/Math.sqrt(n))};}
+  function baseCanvas(file,opts,w,h){const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)throw new Error('Cannot create a canvas at this size.');ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.drawImage(file.bitmap,0,0,w,h);const message=template(opts.text,file,opts);const rand=seededNumber(hash32(file.ref+'\0'+message));drawMesh(ctx,w,h,opts,rand);drawTiling(ctx,w,h,message,opts,rand);drawSeal(ctx,w,h,message,opts);drawEdge(ctx,w,h,message,opts);return {canvas,ctx};}
+  async function render(file,opts,w,h,original=false){if(original){const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Cannot create the image canvas.');ctx.drawImage(file.bitmap,0,0,w,h);return canvas;}const {canvas,ctx}=baseCanvas(file,opts,w,h);if(opts.texture&&opts.secret){const seed=await seedFor(opts.secret,file.ref,w,h);embedSignal(ctx,w,h,seed,opts.texture);}return canvas;}
+  let previewTimer=0;
+  function schedulePreview(){state.lastExport=null;$('exportReceipt').disabled=true;const request=++state.generation;clearTimeout(previewTimer);previewTimer=setTimeout(()=>{void updatePreview(request);},130);}
+  async function updatePreview(request){const file=selected();if(!file){$('preview').hidden=true;$('empty').hidden=false;$('dimensions').textContent='No image loaded';return;}$('previewStatus').textContent='Rendering preview…';try{const w=Math.max(1,Math.round(file.width*Math.min(1,1024/file.width,1200/file.height)));const h=Math.max(1,Math.round(file.height*w/file.width));const canvas=await render(file,settings(),w,h,$('showOriginal').checked);if(request!==state.generation)return;const target=$('preview');target.width=w;target.height=h;target.getContext('2d').drawImage(canvas,0,0);target.hidden=false;$('empty').hidden=true;$('dimensions').textContent=`${file.width.toLocaleString()} × ${file.height.toLocaleString()} px · ${file.name}`;$('previewStatus').textContent=$('showOriginal').checked?'Original, without overlays':'Preview is scaled; tiny pixel-level details may differ from full-size output.';}catch(err){if(request===state.generation)message('previewStatus',err.message,true);}}
+  function blobFromCanvas(canvas,type,quality){return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Image encoding failed. Try PNG.')),type,quality));}
+  async function sha256(blob){const digest=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());return Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');}
+  async function hmacTag(secret,hash,ref,w,h){const key=await crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);const digest=await crypto.subtle.sign('HMAC',key,encoder.encode(`DWS-v1\n${hash}\n${ref}\n${w}x${h}`));return Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');}
+  async function makeExport(file,opts){const canvas=await render(file,opts,file.width,file.height);const format=$('format').value;const mime={png:'image/png',jpeg:'image/jpeg',webp:'image/webp'}[format];const image=await blobFromCanvas(canvas,mime,+$('quality').value);if(image.type!==mime)throw new Error('This browser cannot encode '+format.toUpperCase()+'. Choose PNG.');const name=safeName(file.name)+'_watermarked.'+(format==='jpeg'?'jpg':format);const hash=hasCrypto()?await sha256(image):null;const auth=opts.secret&&hash?await hmacTag(opts.secret,hash,file.ref,file.width,file.height):null;const receipt={tool:'Document Watermark Studio',version:1,output:name,source_name:file.name,reference:file.ref,width:file.width,height:file.height,sha256:hash,auth_tag:auth,has_keyed_signal:!!(opts.texture&&opts.secret&&hasCrypto()),texture_strength:opts.texture,created_utc:new Date().toISOString(),note:'SHA-256 checks exact bytes; the keyed HMAC authenticates this receipt to a secret holder. Pixel-pattern detection is statistical and does not establish document authenticity. Keep the secret separately.'};return {image,name,receipt};}
+  function download(blob,name){const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+  function receiptBlob(receipt){return new Blob([JSON.stringify(receipt,null,2)+'\n'],{type:'application/json'});}
+  async function exportSelected(){const file=selected();if(!file)return;$('exportOne').disabled=true;message('exportStatus','Generating full-resolution image…');try{const out=await makeExport(file,settings());download(out.image,out.name);state.lastExport=out;$('exportReceipt').disabled=false;message('exportStatus',`Saved ${out.name}. Save its receipt as well for exact-file verification.`);}catch(err){message('exportStatus',err.message,true);}finally{$('exportOne').disabled=false;}}
+  // ZIP store mode (no compression): image formats are already compressed.
+  const crcTable=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+  function crc32(bytes){let c=0xffffffff;for(const b of bytes)c=crcTable[(c^b)&255]^(c>>>8);return(c^0xffffffff)>>>0;}
+  function packZip(items){const chunks=[],directory=[];let offset=0;for(const item of items){const name=encoder.encode(item.name);const bytes=item.bytes;const crc=crc32(bytes);const header=new Uint8Array(30+name.length);const h=new DataView(header.buffer);h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(8,0,true);h.setUint32(14,crc,true);h.setUint32(18,bytes.length,true);h.setUint32(22,bytes.length,true);h.setUint16(26,name.length,true);header.set(name,30);chunks.push(header,bytes);const central=new Uint8Array(46+name.length);const d=new DataView(central.buffer);d.setUint32(0,0x02014b50,true);d.setUint16(4,20,true);d.setUint16(6,20,true);d.setUint16(8,0x0800,true);d.setUint32(16,crc,true);d.setUint32(20,bytes.length,true);d.setUint32(24,bytes.length,true);d.setUint16(28,name.length,true);d.setUint32(42,offset,true);central.set(name,46);directory.push(central);offset+=header.length+bytes.length;}const centralOffset=offset;for(const entry of directory){chunks.push(entry);offset+=entry.length;}const end=new Uint8Array(22);const e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,items.length,true);e.setUint16(10,items.length,true);e.setUint32(12,offset-centralOffset,true);e.setUint32(16,centralOffset,true);chunks.push(end);return new Blob(chunks,{type:'application/zip'});}
+  async function exportBatch(){if(!state.files.length)return;$('exportAll').disabled=true;$('exportOne').disabled=true;const opts=settings();const items=[],receipts=[];let total=0;try{for(let i=0;i<state.files.length;i++){const f=state.files[i];message('exportStatus',`Processing ${i+1}/${state.files.length}: ${f.name}`);await new Promise(r=>setTimeout(r,0));const result=await makeExport(f,opts);const bytes=new Uint8Array(await result.image.arrayBuffer());total+=bytes.length;if(total>450000000)throw new Error('Batch exceeds 450 MB; export smaller groups.');items.push({name:`${String(i+1).padStart(3,'0')}_${result.name}`,bytes});receipts.push({...result.receipt,output:`${String(i+1).padStart(3,'0')}_${result.name}`});}items.push({name:'verification_receipts.json',bytes:encoder.encode(JSON.stringify({version:1,receipts},null,2)+'\n')});const zip=packZip(items);download(zip,'document_watermarks.zip');message('exportStatus',`Downloaded ${state.files.length} images and verification_receipts.json in one ZIP.`);}catch(err){message('exportStatus',err.message,true);}finally{$('exportAll').disabled=false;$('exportOne').disabled=false;}}
+  async function verify(){
+    const file=$('verifyFile').files[0];
+    if(!file){showVerify('Choose an exported image to inspect.',false);return;}
+    const key=$('verifyKey').value.trim(),reference=$('verifyRef').value.trim();
+    const receipt=state.verifyReceipt,bits=[];
+    let verifiedAuth=false,matchedHash=false;
+    try{
+      $('verifyButton').disabled=true;
+      showVerify('Checking image…');
+      if(receipt?.sha256){
+        const actual=await sha256(file);
+        matchedHash=actual.toLowerCase()===String(receipt.sha256).toLowerCase();
+        bits.push(matchedHash?'✓ File hash matches the saved receipt.':'✕ File bytes differ from the receipt (edited or re-encoded).');
+        if(receipt.auth_tag&&key){
+          const tag=await hmacTag(key,actual,receipt.reference,receipt.width,receipt.height);
+          verifiedAuth=matchedHash&&tag===receipt.auth_tag;
+          bits.push(verifiedAuth?'✓ Receipt authenticated using the private key.':'✕ Receipt could not be authenticated with this file and key.');
+        }else if(receipt.auth_tag){
+          bits.push('Private key needed to authenticate the receipt.');
+        }
+      }
+      if(!key||!reference){
+        bits.push('Enter both the private key and reference to test the keyed pixel pattern.');
+        showVerify(bits.join('\n'),verifiedAuth?true:null);return;
+      }
+      const bitmap=await loadImage(file);
+      try{
+        const w=bitmap.width,h=bitmap.height;
+        if(w*h>MAX_PIXELS)throw new Error('Verification limited to 24 megapixels.');
+        const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+        const ctx=canvas.getContext('2d',{willReadFrequently:true});
+        if(!ctx)throw new Error('Cannot read the image pixels.');
+        ctx.drawImage(bitmap,0,0);
+        const seed=await seedFor(key,reference,w,h);
+        const score=await checkSignal(ctx,w,h,seed);
+        if(score.n<65){bits.push('Image too small to evaluate the pixel pattern reliably.');showVerify(bits.join('\n'),verifiedAuth?true:null);return;}
+        const status=score.z>=5?'✓ Keyed pixel pattern detected':score.z>=3?'? Weak / inconclusive pixel pattern':'✕ No convincing keyed pixel pattern detected';
+        bits.push(`${status} (score ${score.z.toFixed(1)}σ; ${score.n.toLocaleString()} patches).`);
+        bits.push(score.z>=5?'Statistical evidence of this key/reference, not proof the document is genuine.':'Possible causes: wrong key/reference, resizing, aggressive editing/compression, or an unmarked image.');
+        showVerify(bits.join('\n'),verifiedAuth||score.z>=5?true:score.z<3?false:null);
+      }finally{bitmap.close?.();}
+    }catch(err){showVerify('Verification failed: '+err.message,false);}
+    finally{$('verifyButton').disabled=false;}
+  }
+  function showVerify(text,good){const e=$('verifyResult');e.hidden=false;e.textContent=text;e.className='verify-result'+(good===true?' good':good===false?' bad':'');}
+  function bind(){if(!hasCrypto()){$('secret').value='';$('texture').value='0';$('verifyButton').disabled=true;message('loadStatus','Web Crypto unavailable: use HTTPS, localhost, or a modern browser to enable key verification.',true);}else $('secret').value=randomHex(18);$('verifyKey').value=$('secret').value;
+    $('dropZone').addEventListener('click',()=>$('fileInput').click());$('dropZone').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('fileInput').click();}});$('fileInput').addEventListener('change',e=>{void addFiles(e.target.files);e.target.value='';});for(const evt of ['dragenter','dragover'])$('dropZone').addEventListener(evt,e=>{e.preventDefault();$('dropZone').classList.add('drag');});for(const evt of ['dragleave','drop'])$('dropZone').addEventListener(evt,e=>{e.preventDefault();$('dropZone').classList.remove('drag');});$('dropZone').addEventListener('drop',e=>{void addFiles(e.dataTransfer.files);});window.addEventListener('paste',e=>{if(e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement)return;const files=Array.from(e.clipboardData?.items||[]).filter(item=>item.kind==='file').map(item=>item.getAsFile()).filter(Boolean);if(files.length){e.preventDefault();void addFiles(files);}});
+    $('removeSelected').addEventListener('click',()=>{const file=selected();if(!file)return;file.bitmap.close?.();state.files.splice(state.selected,1);state.selected=Math.min(state.selected,state.files.length-1);refreshFiles();schedulePreview();message('loadStatus',`${state.files.length} image${state.files.length===1?'':'s'} loaded locally.`);});
+    document.querySelectorAll('[data-preset]').forEach(button=>button.addEventListener('click',()=>applyPreset(button.dataset.preset)));
+    controls.forEach(id=>{$(id).addEventListener(['watermarkText','recipient','reference','secret'].includes(id)?'input':'change',()=>{if(id==='reference'&&selected())selected().ref=$('reference').value;if(!['reference','recipient','watermarkText','secret'].includes(id))markCustom();updateRanges();schedulePreview();});if(['opacity','density','textSize','angle','texture','ink'].includes(id))$(id).addEventListener('input',()=>{updateRanges();schedulePreview();});});$('showOriginal').addEventListener('change',schedulePreview);
+    $('showKey').addEventListener('click',()=>{const e=$('secret');e.type=e.type==='password'?'text':'password';$('showKey').textContent=e.type==='password'?'Show':'Hide';});$('copyKey').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('secret').value);$('copyKey').textContent='Copied';setTimeout(()=>$('copyKey').textContent='Copy',1800);}catch{window.prompt('Copy your private key:', $('secret').value);}});
+    $('exportOne').addEventListener('click',()=>{void exportSelected();});$('exportAll').addEventListener('click',()=>{void exportBatch();});$('exportReceipt').addEventListener('click',()=>{if(state.lastExport){const r=state.lastExport.receipt;download(receiptBlob(r),safeName(r.output)+'.receipt.json');}});
+    function selectReceipt(){const records=state.receiptRecords;if(!records?.length)return;const image=$('verifyFile').files[0];const record=records.find(r=>r.output===image?.name)||records[0];state.verifyReceipt=record;$('verifyRef').value=record.reference;showVerify(records.length>1&&!records.some(r=>r.output===image?.name)?'Batch receipt loaded. Select its matching exported image to use the correct reference.':'Receipt selected. Check the image hash and keyed mark.');}
+    $('verifyFile').addEventListener('change',selectReceipt);
+    $('useCurrent').addEventListener('click',()=>{$('verifyKey').value=$('secret').value;$('verifyRef').value=refFor(selected());showVerify('Current image reference and key copied into the verifier.');});
+    $('receiptFile').addEventListener('change',async()=>{const file=$('receiptFile').files[0];if(!file)return;try{const json=JSON.parse(await file.text());const records=Array.isArray(json.receipts)?json.receipts:[json];if(!records.length||records.some(r=>typeof r.reference!=='string'||typeof r.sha256!=='string'))throw new Error('Missing receipt reference or hash.');state.receiptRecords=records;selectReceipt();}catch(err){state.receiptRecords=null;state.verifyReceipt=null;showVerify('Invalid receipt: '+err.message,false);}});$('verifyButton').addEventListener('click',()=>{void verify();});updateRanges();}
+  bind();
+})();
+</script>
+</body>
+</html>
