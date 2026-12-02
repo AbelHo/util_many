@@ -64,6 +64,7 @@ Maintenance Notes:
   </style>
 <style>
 #aiStudio{max-width:1400px;margin:14px 0 18px;padding:14px;border:1px solid #b7c9d5;border-radius:12px;background:#f4f8fb;color:#142b3b;box-sizing:border-box}
+#aiDevicePanel{min-width:min(100%,220px);max-width:380px;text-align:right}#aiLoading{text-align:left;width:min(330px,100%)}#aiLoadStage{font-size:13px;font-weight:650}#aiLoadDetail{font-size:11px;overflow-wrap:anywhere;min-height:1.2em}#aiLoadProgress{display:block;margin:5px 0;width:100%}#aiLoadError{border:1px solid #e2a3a3;background:#fff3f3;color:#8d2222;padding:9px;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}#aiDevice[data-state="error"]{background:#fce4e4;color:#922}#aiDevice[data-state="ready"]{background:#d9f2e7;color:#17684a}
 #aiStudio *{box-sizing:border-box} .ai-title{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px}.ai-title strong{font-size:19px}#aiDevice{background:#dce9f1;border-radius:20px;padding:5px 10px;font-size:12px}
 .ai-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ai-grid>div{display:flex;flex-direction:column;gap:6px;background:white;border:1px solid #e1e9ef;border-radius:9px;padding:12px;min-width:0}
 #aiStudio label{font-size:13px;font-weight:600}#aiStudio input:not([type=checkbox]),#aiStudio select,#aiStudio button{max-width:100%;border:1px solid #a9bdca;border-radius:6px;padding:7px;background:white;color:#142b3b;font:inherit;font-size:13px}#aiStudio button{cursor:pointer;font-weight:600}#aiStudio button.ai-primary{background:#075d75;color:white;border-color:#075d75}#aiStudio button:disabled{opacity:.5;cursor:default}#aiStudio [hidden]{display:none!important}#aiStudio progress{width:100%;height:12px;accent-color:#078b8b}#aiStatus{font-size:13px;min-height:2.5em;overflow-wrap:anywhere}#aiVocabulary{max-height:4em;overflow:auto}#aiTimeline{width:100%;max-width:none;height:16px;margin:10px 0 4px;display:block;background:#e2e8ed;border:0;border-radius:4px;cursor:crosshair}#aiObjects{max-height:100px;overflow:auto;white-space:pre-line}#aiStudio details{margin-top:12px}#aiStudio summary{cursor:pointer;font-weight:600;font-size:13px}.ai-advanced{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}.ai-advanced label{display:flex;flex-direction:column}#aiCommand{font-size:11px;overflow:auto;white-space:pre-wrap}#player{flex-wrap:wrap}.row{flex-wrap:wrap}@media(max-width:780px){.ai-grid{grid-template-columns:1fr}body{margin:10px}#aiStudio{padding:8px}}
@@ -79,11 +80,11 @@ Maintenance Notes:
     <label title="Detected FPS (editable)"><strong>FPS:</strong> <input id="fpsInput" type="number" min="0.1" max="1000" step="any" style="width:100px"> <span id="fpsWarn" role="status" aria-live="polite" style="margin-left:6px; visibility:hidden;" title="FPS detection status"></span></label>
   </div>
 <section id="aiStudio" aria-label="YOLOE-26 automatic annotation">
-  <div class="ai-title"><div><strong>AI object tracking</strong><div class="hint">YOLOE-26 · boxes, instance masks and persistent object IDs</div></div><span id="aiDevice">Model not loaded</span></div>
+  <div class="ai-title"><div><strong>AI object tracking</strong><div class="hint">YOLOE-26 · boxes, instance masks and persistent object IDs</div></div><div id="aiDevicePanel" aria-live="polite"><span id="aiDevice">Model not loaded</span><div id="aiLoading" hidden><div id="aiLoadStage">Starting engine…</div><progress id="aiLoadProgress" max="100" aria-label="Model loading progress"></progress><div id="aiLoadDetail" class="hint"></div></div></div></div>
   <div class="ai-grid">
     <div><label for="aiSize">1 · Model size</label><select id="aiSize"><option value="n">Nano — fastest</option><option value="s" selected>Small — balanced</option><option value="m">Medium — more detail</option><option value="l">Large — high accuracy</option><option value="x">Extra large — powerful GPU</option></select>
     <label for="aiSource">Model source</label><select id="aiSource"><option value="broad">Broad vocabulary · 4,585 classes (Nano/Small/Medium)</option><option value="demo" selected>Ready-to-download · person, bus (Small)</option><option value="grasp">Ready-to-download · seven grasp objects (Small)</option><option value="local">My YOLOE ONNX / ZIP file</option><option value="url">My ONNX download URL</option></select>
-    <a id="aiModelDownload" target="_blank" rel="noopener" hidden>Download model package manually</a><input id="aiModelFile" type="file" accept=".onnx,.zip" hidden><input id="aiModelUrl" type="url" placeholder="https://…/model.onnx" hidden>
+    <a id="aiModelDownload" target="_blank" rel="noopener" hidden>Download model manually</a><button id="aiUseLocal" hidden type="button">Open downloaded ONNX / ZIP…</button><div id="aiLoadError" role="alert" hidden></div><input id="aiModelFile" type="file" accept=".onnx,.zip" hidden><input id="aiModelUrl" type="url" placeholder="https://…/model.onnx" hidden>
     <label for="aiEngine">Compute engine</label><select id="aiEngine"><option value="auto">Auto · WebGPU then CPU</option><option value="webgpu">Prefer WebGPU (CPU ops allowed)</option><option value="wasm">CPU · WebAssembly</option></select>
     <button id="aiLoad" class="ai-primary">Load model</button><button id="aiUnload">Unload / cancel load</button></div>
     <div><label for="aiFilter">2 · Objects to track (optional filter)</label><input id="aiFilter" placeholder="All model classes; or dolphin, person"><div id="aiVocabulary" class="hint">Load a model to see its vocabulary. Filters do not create new classes. For wildlife, try the broad model with a dolphin filter.</div>
@@ -2263,15 +2264,79 @@ function yoloCore(){
   return {iou,nms,decode,makeMask,Tracker,metadata,namesFrom};
 }
 function yoloWorker(){
-  const core=yoloCore(),tracker=new core.Tracker(),cdn="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
+  const core=yoloCore(),tracker=new core.Tracker(),cdns=["https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/","https://cdnjs.cloudflare.com/ajax/libs/onnxruntime-web/1.31.1/","https://unpkg.com/onnxruntime-web@1.31.1/dist/"];
+  const MAX_MODEL_BYTES=536870912;
   let ort,session,backend,source,modelConfig,shape,labels={},scratch,context,buffer;
   const status=message=>postMessage({status:message});
-  async function bytesFor(src){
-    if(src.file)return new Uint8Array(await src.file.arrayBuffer());
-    let cache;try{cache=await caches.open("util-many-yoloe-model-v1");}catch(_){}
-    let res=cache&&await cache.match(src.url);if(res)status("Reading cached model…");
-    else{status("Downloading model (no video is sent)…");res=await fetch(src.url,{credentials:"omit",referrerPolicy:"no-referrer"});if(!res.ok)throw Error("Model download failed: HTTP "+res.status);if(cache)try{await cache.put(src.url,res.clone());}catch(_){}}
-    return new Uint8Array(await res.arrayBuffer());
+  const progress=(stage,detail="",percent=null)=>postMessage({progress:{stage,detail,percent}});
+  const message=e=>String(e?.message||e);
+  const miB=n=>(n/1048576).toFixed(1)+" MiB";
+  async function readBytes(stream,total,stage,controller){
+    if(total>MAX_MODEL_BYTES)throw Error("Model exceeds the 512 MiB download limit.");
+    const reader=stream.getReader(),started=performance.now();let received=0,last=-Infinity,buffer=total>0?new Uint8Array(total):null,chunks=[],stall;
+    const arm=()=>{clearTimeout(stall);if(controller)stall=setTimeout(()=>controller.abort("No download data for 45 seconds"),45000);};
+    try{
+      arm();
+      while(true){
+        const {value,done}=await reader.read();if(done)break;arm();
+        if(!value?.length)continue;
+        if(received+value.length>MAX_MODEL_BYTES)throw Error("Model exceeds the 512 MiB download limit.");
+        if(buffer&&received+value.length>buffer.length){chunks.push(buffer.subarray(0,received));buffer=null;total=0;}
+        if(buffer)buffer.set(value,received);else chunks.push(value);
+        received+=value.length;
+        const now=performance.now();
+        if(now-last>=150){last=now;progress(stage,miB(received)+(total?" / "+miB(total):"")+" · "+miB(received/Math.max(.1,(now-started)/1000))+"/s",total?Math.min(100,received/total*100):null);}
+      }
+      if(total&&received!==total)throw Error("Incomplete model: received "+miB(received)+" of "+miB(total));
+      if(!received)throw Error("Model file is empty.");
+      if(!buffer){buffer=new Uint8Array(received);let pos=0;for(const c of chunks){buffer.set(c,pos);pos+=c.length;}}
+      progress(stage,miB(received)+" received",100);return buffer;
+    }finally{clearTimeout(stall);await reader.cancel().catch(()=>{});reader.releaseLock();}
+  }
+  async function modelCache(){try{return await caches.open("util-many-yoloe-model-v2");}catch(_){return null;}}
+  async function bytesFor(src,bypassCache=false){
+    if(src.file){progress("Reading local model",src.file.name,0);return {bytes:await readBytes(src.file.stream(),src.file.size,"Reading local model"),cache:null};}
+    const cache=await modelCache();let res;
+    if(cache&&!bypassCache){
+      try{res=await cache.match(src.url);if(res){progress("Reading cached model","No network download needed",0);const n=Number(res.headers.get("content-length"))||0;return {bytes:await readBytes(res.body,n,"Reading cached model"),cache,hit:true};}}
+      catch(_){try{await cache.delete(src.url);}catch(_){}}
+    }
+    let last;
+    for(let attempt=1;attempt<=2;attempt++){
+      const controller=new AbortController();let headerTimer;
+      try{
+        progress("Downloading model","Connecting"+(attempt===2?" · retry 2/2":"")+"…");
+        headerTimer=setTimeout(()=>controller.abort("Connection timed out"),30000);
+        res=await fetch(src.url,{credentials:"omit",referrerPolicy:"no-referrer",signal:controller.signal,cache:bypassCache?"reload":"default"});
+        clearTimeout(headerTimer);
+        if(!res.ok){const e=Error("Model server returned HTTP "+res.status);e.noRetry=res.status>=400&&res.status<500&&res.status!==408&&res.status!==429;throw e;}
+        if(!res.body||/text\/html/i.test(res.headers.get("content-type")||"")){const e=Error("URL returned a web page instead of a model. Use the direct ONNX or ZIP download URL.");e.noRetry=true;throw e;}
+        const header=Number(res.headers.get("content-length"))||0;
+        // Compressed HTTP response lengths may refer to encoded rather than decoded bytes.
+        const total=!res.headers.get("content-encoding")?(header||src.bytes||0):0;
+        return {bytes:await readBytes(res.body,total,"Downloading model",controller),cache,hit:false};
+      }catch(e){last=e;if(e.noRetry)break;if(attempt===1){progress("Download interrupted","Retrying once: "+message(e));await new Promise(r=>setTimeout(r,700));}}
+      finally{clearTimeout(headerTimer);controller.abort();}
+    }
+    throw Error("Model download failed: "+message(last)+". Network, CORS or browser restrictions may block direct downloads. Use Download model manually, then Open downloaded ONNX / ZIP.");
+  }
+  function cacheValidated(cache,src,bytes,hit){
+    if(!cache||hit||!src.url)return;
+    // Do not await storage writes or tee a network stream before consuming it.
+    try{const response=new Response(new Blob([bytes]),{headers:{"content-type":"application/octet-stream","content-length":String(bytes.length)}});cache.put(src.url,response).catch(()=>{});}catch(_){}
+  }
+  async function loadRuntime(){
+    if(ort)return;
+    const errors=[];
+    for(let i=0;i<cdns.length;i++){
+      const cdn=cdns[i];progress("Loading inference runtime","ONNX Runtime Web · CDN "+(i+1)+"/"+cdns.length);
+      try{
+        const mod=await import(cdn+"ort.webgpu.min.mjs"),candidate=mod.InferenceSession?mod:mod.default;
+        if(!candidate?.InferenceSession||!candidate?.env)throw Error("Invalid runtime module");
+        candidate.env.wasm.wasmPaths=cdn;candidate.env.wasm.numThreads=self.crossOriginIsolated?Math.min(4,navigator.hardwareConcurrency||2):1;candidate.env.wasm.proxy=false;ort=candidate;return;
+      }catch(e){errors.push(message(e));}
+    }
+    throw Error("Could not load ONNX Runtime from any CDN: "+errors.join(" | "));
   }
   // Read a normal ZIP with a single ONNX and optional classes.names. No filesystem extraction.
   async function unpack(bytes){
@@ -2305,17 +2370,29 @@ function yoloWorker(){
   }
   async function initialize(src,cfg,forceCPU=false){
     if(session){await session.release();session=null;}
-    if(!ort){status("Loading ONNX Runtime…");ort=await import(cdn+"ort.webgpu.min.mjs");ort.env.wasm.wasmPaths=cdn;ort.env.wasm.numThreads=self.crossOriginIsolated?Math.min(4,navigator.hardwareConcurrency||2):1;ort.env.wasm.proxy=false;}
-    let packed=await bytesFor(src);
-    if(src.sha&&self.crypto?.subtle){const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",packed)),x=>x.toString(16).padStart(2,"0")).join("");if(hash!==src.sha)throw Error("Model package checksum mismatch; use a fresh local download.");}
-    const unpacked=await unpack(packed);packed=null;
+    await loadRuntime();
+    let downloaded=await bytesFor(src);
+    async function verifyPackage(){
+      if(!src.sha||!self.crypto?.subtle)return true;
+      progress("Verifying model package","Checking SHA-256");
+      const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",downloaded.bytes)),x=>x.toString(16).padStart(2,"0")).join("");return hash===src.sha;
+    }
+    if(!await verifyPackage()){
+      if(downloaded.hit){try{await downloaded.cache.delete(src.url);}catch(_){}downloaded=await bytesFor(src,true);}
+      if(!await verifyPackage())throw Error("Model package checksum mismatch; use a fresh local download.");
+    }
+    progress("Preparing model","Reading ONNX metadata / unpacking ZIP");
+    let unpacked;
+    try{unpacked=await unpack(downloaded.bytes);}
+    catch(e){if(downloaded.hit){try{await downloaded.cache.delete(src.url);}catch(_){}downloaded=await bytesFor(src,true);if(!await verifyPackage())throw Error("Model package checksum mismatch.");unpacked=await unpack(downloaded.bytes);}else throw e;}
     const bytes=unpacked.bytes,meta=core.metadata(bytes);
     labels=Object.assign({},core.namesFrom(meta.names),unpacked.labels,src.labels||{});
+    const cached=downloaded;downloaded=null;
     const providers=forceCPU||cfg.engine==="wasm"?["wasm"]:cfg.engine==="webgpu"?["webgpu"]:navigator.gpu?["webgpu","wasm"]:["wasm"];
-    let last;
+    const errors=[];
     for(const ep of providers){
       try{
-        status("Initializing "+ep+" and warming up…");
+        progress("Initializing "+(ep==="webgpu"?"WebGPU":"WebAssembly"),errors.length?"GPU initialization failed; trying CPU fallback":"Creating inference session");
         session=await ort.InferenceSession.create(bytes,{executionProviders:ep==="webgpu"?["webgpu","wasm"]:["wasm"],graphOptimizationLevel:"all"});
         if(session.inputNames.length!==1)throw Error("This model requires extra inputs. Export a fused, image-only YOLOE model.");
         const input=session.inputMetadata[0],dims=input.shape||input.dimensions;
@@ -2323,13 +2400,19 @@ function yoloWorker(){
         const h=typeof dims[2]==="number"?dims[2]:cfg.size,w=typeof dims[3]==="number"?dims[3]:cfg.size;
         if(!Number.isInteger(h)||!Number.isInteger(w)||h<32||w<32||h>1536||w>1536)throw Error("Unsupported model input dimensions.");
         shape=[w,h];scratch=new OffscreenCanvas(w,h);context=scratch.getContext("2d",{willReadFrequently:true});buffer=new Float32Array(3*w*h);
-        const warm=await forward();
-        if(!warm.det||warm.det.type!=="float32"||warm.proto&&warm.proto.type!=="float32")throw Error("Unsupported output types; use float32 YOLO detection/segmentation.");
-        try{core.decode(warm.det,warm.proto,{layout:cfg.layout,conf:1,iou:.5,max:1,masks:false,filter:[]},{x:0,y:0,sx:1,sy:1,ow:w,oh:h,iw:w,ih:h});}finally{warm.dispose();}
-        backend=ep;source=src;modelConfig=cfg;tracker.reset();return {backend,shape,labels,segmentation:!!warm.proto,metadata:{task:meta.task||"",description:meta.description||""}};
-      }catch(e){last=e;if(session){try{await session.release();}catch(_){}session=null;}}
+        progress("Warming up model","Running a test inference on "+ep.toUpperCase());
+        const warm=await forward();let segmentation;
+        try{
+          if(!warm.det||warm.det.type!=="float32"||warm.proto&&warm.proto.type!=="float32")throw Error("Unsupported output types; use float32 YOLO detection/segmentation.");
+          // Validate layout without scanning every class and anchor of a broad model.
+          core.decode(warm.det,warm.proto,{layout:cfg.layout,conf:1,iou:.5,max:1,masks:false,filter:[0]},{x:0,y:0,sx:1,sy:1,ow:w,oh:h,iw:w,ih:h});segmentation=!!warm.proto;
+        }finally{warm.dispose();}
+        cacheValidated(cached.cache,src,cached.bytes,cached.hit);
+        backend=ep;source=src;modelConfig=cfg;tracker.reset();return {backend,shape,labels,segmentation,metadata:{task:meta.task||"",description:meta.description||""}};
+      }catch(e){errors.push(ep+": "+message(e));if(session){try{await session.release();}catch(_){}session=null;}}
     }
-    throw last||Error("No compatible inference provider");
+    if(cached.hit)try{await cached.cache.delete(src.url);}catch(_){}
+    throw Error("Model initialization failed: "+errors.join(" | "));
   }
   async function forward(){
     const [w,h]=shape,tensor=new ort.Tensor("float32",buffer,[1,3,h,w]);let out;
@@ -2361,6 +2444,7 @@ function yoloWorker(){
     }catch(e){postMessage({id:m.id,error:String(e.message||e)});}
     finally{if(m.bitmap)m.bitmap.close();}
   };
+  postMessage({ready:true});
 }
 (function yoloUI(){
   "use strict";
@@ -2368,8 +2452,16 @@ function yoloWorker(){
   const broadHashes={n:"c6affd0bf54f2c421285fceda2f3c986cbf1c85b59bee11bc2634578bea01fa5",s:"708889f2bc292db9dceed485ecd390fd2ed336a248ddd23b532144efc42ae054",m:"fbdd0d775e86bb55d53aa3db7c605d9c02b6c3b5f24f9a5ff1966c5dceedc4b1"};
   const broadURL=size=>"https://github.com/OpenShot/openshot-onnx/releases/download/v0.2.0/yoloe-26"+size+"-seg.zip";
   const presets={demo:{url:"https://huggingface.co/harvestsu/yoloe-26s-seg-onnx/resolve/main/yoloe-26s-seg.onnx",labels:{0:"person",1:"bus"}},grasp:{url:"https://huggingface.co/harvestsu/yoloe-26s-seg-onnx/resolve/main/yoloe-26s-seg-grasp7.onnx",labels:Object.fromEntries(["yellow banana","water bottle","light blue coffee cup","cup","green object","red object","tool"].map((s,i)=>[i,s]))}};
-  let worker=null,serial=0,pending=new Map(),model=null,mode="",generation=0,busy=false,loadBusy=false,runConfig=null,runMeta=null,decoder=null,callback=null,timer=null,records=new Map(),times=[],cost=0,totalDet=0,lastTime=-Infinity,resetTrack=true,paintKey=null,paintMasks=[],timelineDirty=false,lastMs=0,skipped=0,loadVersion=0,timelineBins=null,timelineDuration=0,batch=null;
+  let worker=null,workerURL=null,loadError="",loadStage=null,serial=0,pending=new Map(),model=null,mode="",generation=0,busy=false,loadBusy=false,runConfig=null,runMeta=null,decoder=null,callback=null,timer=null,records=new Map(),times=[],cost=0,totalDet=0,lastTime=-Infinity,resetTrack=true,paintKey=null,paintMasks=[],timelineDirty=false,lastMs=0,skipped=0,loadVersion=0,timelineBins=null,timelineDuration=0,batch=null;
   const status=s=>{$("Status").textContent=s;};
+  function setLoadError(s){
+    loadError=s||"";$("LoadError").hidden=!loadError;$("LoadError").textContent=loadError;
+    if(loadError)status(loadError);
+  }
+  function showLoadProgress(p){
+    loadStage=p;$("LoadStage").textContent=p.stage;$("LoadDetail").textContent=p.detail||"";
+    if(Number.isFinite(p.percent))$("LoadProgress").value=Math.max(0,Math.min(100,p.percent));else $("LoadProgress").removeAttribute("value");
+  }
   const number=(id,a,b,d)=>{const v=Number($(id).value);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d;};
   const split=s=>s.split(",").map(x=>x.trim()).filter(Boolean);
   const label=d=>runMeta?.labels?.[d.cls]||model?.labels?.[d.cls]||"class "+d.cls;
@@ -2387,19 +2479,25 @@ function yoloWorker(){
     $("Resume").disabled=locked||!batch||batch.model!==model||batch.index>=batch.count||video.readyState<2;
     $("Save").disabled=!times.length;
     $("Clear").disabled=locked||!times.length;
-    $("Device").textContent=loadBusy?"Loading…":model?model.backend.toUpperCase()+" · "+model.shape.join("×")+(model.segmentation?" · masks":" · boxes"):"Model not loaded";
+    $("Device").hidden=loadBusy;$("Loading").hidden=!loadBusy;
+    $("Device").dataset.state=loadError?"error":model?"ready":"idle";
+    $("Device").textContent=loadError?"Model load failed · retry":model?model.backend.toUpperCase()+" · "+model.shape.join("×")+(model.segmentation?" · masks":" · boxes"):"Model not loaded";
+    $("Unload").textContent=loadBusy?"Cancel model loading":"Unload model";
+    $("Load").textContent=loadBusy?"Loading…":loadError?"Retry loading model":$("Source").value==="local"||$("Source").value==="url"?"Load model":"Download & load model";
     $("Stats").textContent=times.length.toLocaleString()+" samples · "+totalDet.toLocaleString()+" detections · ~"+(cost/1048576).toFixed(1)+" MiB result memory"+(lastMs?" · "+Math.round(lastMs)+" ms/inference":"")+(skipped?" · "+skipped+" busy samples skipped":"");
   }
   function selectSource(){
     const v=$("Source").value;$("ModelFile").hidden=v!=="local";$("ModelUrl").hidden=v!=="url";
-    const link=$("ModelDownload");link.hidden=v!=="broad";if(v==="broad")link.href=broadURL($("Size").value);
+    const link=$("ModelDownload"),url=v==="broad"?broadURL($("Size").value):presets[v]?.url||null;
+    link.hidden=!url;$("UseLocal").hidden=!url;if(url)link.href=url;else link.removeAttribute("href");
     $("Load").textContent=v==="demo"||v==="grasp"||v==="broad"?"Download & load model":"Load model";
     updateCommand();
   }
   function invalidateModel(){
     if(model||worker){stop("Model configuration changed. Reload the model.");killWorker();}
-    refresh();
+    setLoadError("");refresh();
   }
+  $("UseLocal").onclick=()=>{$("Source").value="local";invalidateModel();selectSource();$("ModelFile").click();};
   $("Size").onchange=()=>{const size=$("Size").value,src=$("Source").value;if(size!=="s"&&presets[src])$("Source").value=broadHashes[size]?"broad":"local";if(src==="broad"&&!broadHashes[size])$("Source").value="local";invalidateModel();selectSource();};
   $("Source").onchange=()=>{if(presets[$("Source").value])$("Size").value="s";if($("Source").value==="broad"&&!broadHashes[$("Size").value])$("Size").value="n";invalidateModel();selectSource();};
   controls.filter(x=>!["Size","Source"].includes(x)).forEach(k=>$(k).addEventListener("change",invalidateModel));
@@ -2413,47 +2511,63 @@ function yoloWorker(){
   $("Prompt").oninput=updateCommand;$("InputSize").addEventListener("change",updateCommand);
   $("Copy").onclick=async()=>{try{await navigator.clipboard.writeText($("Command").textContent);status("Model preparation command copied.");}catch(_){status("Select and copy the command shown below.");}};
   function killWorker(){
-    loadVersion++;if(worker)worker.terminate();worker=null;model=null;loadBusy=false;
+    loadVersion++;if(worker)worker.terminate();worker=null;if(workerURL){URL.revokeObjectURL(workerURL);workerURL=null;}model=null;loadBusy=false;
     for(const p of pending.values()){clearTimeout(p.timeout);p.reject(Error("Engine stopped"));}
     pending.clear();
   }
   function startWorker(){
-    const code=yoloCore.toString()+"\n("+yoloWorker.toString()+")();",url=URL.createObjectURL(new Blob([code],{type:"text/javascript"}));
-    try{worker=new Worker(url,{type:"module"});}finally{URL.revokeObjectURL(url);}
-    worker.onmessage=({data:m})=>{
-      if(m.status){status(m.status);return;}
-      const p=pending.get(m.id);if(!p)return;pending.delete(m.id);clearTimeout(p.timeout);
-      if(m.error)p.reject(Error(m.error));else p.resolve(m.value);
-    };
-    worker.onerror=e=>{stop("AI worker failed: "+(e.message||"check browser support"));killWorker();refresh();};
-    worker.onmessageerror=()=>{stop("AI worker message could not be decoded.");killWorker();refresh();};
+    // Keep the blob alive through startup and until termination. A ready handshake
+    // detects blocked/unsupported workers before a model download is attempted.
+    const code=yoloCore.toString()+"\n("+yoloWorker.toString()+")();";
+    workerURL=URL.createObjectURL(new Blob([code],{type:"text/javascript"}));
+    worker=new Worker(workerURL,{type:"module",name:"YOLOE inference"});
+    const current=worker;
+    return new Promise((resolve,reject)=>{
+      let settled=false;
+      const bootTimeout=setTimeout(()=>fail("Worker startup timed out. Try opening the page in Chrome/Edge over localhost or HTTPS."),15000);
+      const finish=()=>{settled=true;clearTimeout(bootTimeout);pending.delete("boot");};
+      const fail=reason=>{const error=Error(reason);if(!settled){finish();reject(error);}else if(worker===current){const loading=loadBusy;stop(reason);killWorker();if(loading)setLoadError(reason);refresh();}};
+      pending.set("boot",{timeout:bootTimeout,reject:e=>{if(!settled){finish();reject(e);}}});
+      current.onmessage=({data:m})=>{
+        if(worker!==current)return;
+        if(m.ready){if(!settled){finish();resolve(current);}return;}
+        if(m.progress){if(loadBusy)showLoadProgress(m.progress);else status(m.progress.stage+" · "+m.progress.detail);return;}
+        if(m.status){status(m.status);return;}
+        const p=pending.get(m.id);if(!p)return;pending.delete(m.id);clearTimeout(p.timeout);
+        if(m.error)p.reject(Error(m.error));else p.resolve(m.value);
+      };
+      current.onerror=e=>{e.preventDefault?.();fail("AI worker failed: "+(e.message||"browser blocked worker startup or runtime execution. Try Chrome/Edge on localhost or HTTPS."));};
+      current.onmessageerror=()=>fail("AI worker message could not be decoded.");
+    });
   }
   function request(type,data={},transfer=[]){
     return new Promise((resolve,reject)=>{
       if(!worker){reject(Error("Load a model first"));return;}
-      const id=++serial,timeout=setTimeout(()=>{stop("AI engine timed out; reload the model. Partial results kept.");killWorker();refresh();},type==="load"?600000:120000);
+      const id=++serial,timeout=setTimeout(()=>{const reason=type==="load"?"Model loading timed out during "+(loadStage?.stage||"startup")+". Retry, use the CPU engine, or load a downloaded model.":"AI inference timed out; reload the model. Partial results kept.";if(type==="load"){pending.delete(id);reject(Error(reason));}else{stop(reason);killWorker();refresh();}},type==="load"?600000:120000);
       pending.set(id,{resolve,reject,timeout});
       try{worker.postMessage({type,id,...data},transfer);}catch(e){pending.delete(id);clearTimeout(timeout);reject(e);}
     });
   }
   $("Load").onclick=async()=>{
     if(loadBusy||busy||mode)return;
-    let src=presets[$("Source").value],version=loadVersion;
+    let src=presets[$("Source").value],version=loadVersion;setLoadError("");
     try{
-      if($("Source").value==="broad")src={url:broadURL($("Size").value),sha:broadHashes[$("Size").value]};
+      if($("Source").value==="broad"){const size=$("Size").value;src={url:broadURL(size),sha:broadHashes[size],bytes:{n:13836110,s:42569475,m:92050454}[size]};}
       if(!src&&$("Source").value==="local"){const file=$("ModelFile").files[0];if(!file)throw Error("Choose your YOLOE ONNX file first.");src={file};}
       if(!src){const u=new URL($("ModelUrl").value);if(u.protocol!=="https:"&&!(u.protocol==="http:"&&["localhost","127.0.0.1"].includes(u.hostname)))throw Error("Use HTTPS or localhost model URL.");src={url:u.href};}
       src={...src,labels:{...src.labels,...Object.fromEntries(split($("Names").value).map((x,i)=>[i,x]))}};
-      killWorker();version=loadVersion;startWorker();loadBusy=true;const current=worker;refresh();status("Preparing local inference engine…");
+      killWorker();version=loadVersion;loadBusy=true;showLoadProgress({stage:"Starting AI worker",detail:"Preparing the local inference engine"});refresh();status("Preparing local inference engine…");
+      const current=await startWorker();
+      if(worker!==current||version!==loadVersion)return;
       const value=await request("load",{source:src,cfg:{engine:$("Engine").value,size:Number($("InputSize").value),layout:$("Layout").value}});
       if(worker!==current)return;
       model={...value,source:src.file?.name||src.url,size:$("Size").value};
       const names=Object.values(model.labels);$("Vocabulary").textContent=names.length?names.length+" classes: "+names.slice(0,80).join(", ")+(names.length>80?" …":""):"No class metadata; use numeric IDs or class names override.";
       status("Model ready. Open a video, then choose current frame, live or whole video.");
-    }catch(e){if(version===loadVersion){killWorker();status("Could not load model: "+e.message+($("Source").value==="broad"?" — use Download model package manually, then choose My YOLOE ONNX / ZIP file.":""));}}
+    }catch(e){if(version===loadVersion){const stage=loadStage?.stage||"model selection";killWorker();setLoadError("Could not load model ("+stage+"): "+String(e?.message||e));}}
     finally{if(version===loadVersion)loadBusy=false;refresh();}
   };
-  $("Unload").onclick=()=>{stop("Model unloaded. Existing results kept.");killWorker();refresh();};
+  $("Unload").onclick=()=>{const loading=loadBusy;stop(loading?"Model loading cancelled. Click Load model to try again.":"Model unloaded. Existing results kept.");killWorker();setLoadError("");refresh();};
   function config(){
     const f=split($("Filter").value),filter=[];
     for(const term of f){let ids=Object.entries(model.labels).filter(([,v])=>String(v).toLowerCase()===term.toLowerCase()).map(([k])=>Number(k));if(/^\d+$/.test(term))ids.push(Number(term));if(!ids.length)throw Error("Class not in this model: "+term+". Load a prompted export for new classes.");filter.push(...ids);}
