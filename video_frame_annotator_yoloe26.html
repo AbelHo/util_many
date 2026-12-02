@@ -1,0 +1,2575 @@
+<!--
+Programmer Reference Summary
+---------------------------
+Video Frame Annotator: A browser-based tool for annotating video frames with points, bounding boxes, circles, squares, and triangles.
+
+Key Features:
+- Upload video via file input or drag & drop (no server, all client-side)
+- Frame navigation: step, jump, play/pause, go to frame
+- Annotation modes: Point (click), Bounding Box (click-drag), Circle (click-drag), Square (click-drag)
+- Markers are stored per-frame, with undo/redo support for all actions
+- Remove markers with shift+click or keyboard shortcut (Backspace)
+- Tagging: hold any alphanumeric key (case-sensitive) while clicking to assign a tag to a marker
+- Tag mapping UI: click "Tags" to show a list of all tags; each row has a color picker (leftmost), tag key, editable tag name, and alpha input
+- Edit tag color and alpha: changing these updates all markers with that tag (RGB and alpha fields)
+- Tag names (tag_name) are editable and exported/imported in both JSON and CSV; tag keys are case-sensitive
+- Export annotations as JSON (with metadata and all marker types) or CSV (one row per marker, type, coordinates, color, tag, tag_name)
+- Import annotations from JSON or CSV files, with option to merge or replace existing; tag_name and color are preserved if present
+- FPS is read from MP4/MOV, WebM/MKV or AVI timing metadata when possible; otherwise sampled from decoded frame presentation timestamps. User override and VFR warnings are supported
+- Minimal CSS, no dependencies, no build step
+
+Usage Instructions:
+- Open the HTML file in a browser
+- Load a video; FPS is detected automatically where possible, and can be overridden manually
+- Select annotation mode, annotate frames as needed
+- Use Undo/Redo, clear, and export as required
+- Use the Tags UI to edit tag names, colors, and alpha; changes apply to all markers with that tag
+
+Maintenance Notes:
+- All logic is in this file (no external JS)
+- Markers data structure: { [frameNumber]: [ {type, ...coords, r,g,b,a,tag,tag_name?} ] }
+- Undo/redo stacks store operation objects for all marker types
+- TagMap: { [tag]: { tag_name, color: {r,g,b,a} } } — updated on import/export and via UI
+- UI and instructions are updated to reflect all annotation modes and tag features
+- See README.md for project-wide conventions
+-->
+<!-- YOLOE-26 extension: original manual annotation retained. Worker-based local inference, bounded sampled results, class-aware multi-object tracking, masks and exports. See Advanced model help. -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="description" content="Video Frame Annotator - A browser-based tool for annotating video frames with points, bounding boxes, circles, squares, and triangles. Navigate frame-by-frame, draw annotations with drag-and-drop, and export to JSON or CSV. Perfect for video analysis, object tracking, and dataset creation. No installation required." />
+  <meta name="keywords" content="video annotation, frame annotator, bounding box, video labeling, object detection, computer vision, video analysis, dataset creation, frame-by-frame annotation, point annotation, circle annotation" />
+  <title>YOLOE-26 Video Frame Annotator &amp; Tracker</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial; margin: 20px; }
+    #player { display:flex; gap:20px; align-items:flex-start; }
+    video, canvas { background: #111; max-width: 80vw; border: 1px solid #ccc; }
+    .controls { display:flex; gap:8px; flex-direction:column; }
+    .row { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
+    button { padding:6px 10px; }
+    #pointsList { max-height:200px; overflow:auto; border:1px solid #eee; padding:8px; }
+    .point-item { font-size:13px; }
+    .hint { color:#666; font-size:13px; }
+    .scrub-stack { flex:1; min-width:0; max-width:1300px; }
+    #scrubSlider { box-sizing:border-box; width:100%; margin:2px 0 5px; }
+    .timeline-track { position:relative; margin:0 8px; }
+    #markerTimeline { display:block; width:100%; height:18px; max-width:none; border:0; border-radius:3px; background:#f0f2f6; box-shadow:inset 0 0 0 1px #cbd5e1; cursor:crosshair; }
+    #timelineCursor { display:none; position:absolute; top:0; bottom:0; width:2px; background:#1f2937; box-shadow:0 0 0 1px #fff; transform:translateX(-1px); pointer-events:none; }
+    #timelineTip { display:none; position:absolute; bottom:calc(100% + 8px); z-index:5; left:0; max-width:min(355px,90vw); min-width:200px; max-height:300px; overflow:hidden; border:1px solid #cbd5e1; border-radius:5px; padding:8px 10px; background:#fff; box-shadow:0 4px 14px #0002; color:#111827; font-size:12px; line-height:1.5; pointer-events:none; }
+    .timeline-swatch { display:inline-block; flex:none; width:12px; height:12px; border:1px solid #94a3b8; vertical-align:middle; }
+    .timeline-color-row { display:flex; align-items:center; gap:6px; }
+
+  </style>
+<style>
+#aiStudio{max-width:1400px;margin:14px 0 18px;padding:14px;border:1px solid #b7c9d5;border-radius:12px;background:#f4f8fb;color:#142b3b;box-sizing:border-box}
+#aiStudio *{box-sizing:border-box} .ai-title{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px}.ai-title strong{font-size:19px}#aiDevice{background:#dce9f1;border-radius:20px;padding:5px 10px;font-size:12px}
+.ai-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ai-grid>div{display:flex;flex-direction:column;gap:6px;background:white;border:1px solid #e1e9ef;border-radius:9px;padding:12px;min-width:0}
+#aiStudio label{font-size:13px;font-weight:600}#aiStudio input:not([type=checkbox]),#aiStudio select,#aiStudio button{max-width:100%;border:1px solid #a9bdca;border-radius:6px;padding:7px;background:white;color:#142b3b;font:inherit;font-size:13px}#aiStudio button{cursor:pointer;font-weight:600}#aiStudio button.ai-primary{background:#075d75;color:white;border-color:#075d75}#aiStudio button:disabled{opacity:.5;cursor:default}#aiStudio [hidden]{display:none!important}#aiStudio progress{width:100%;height:12px;accent-color:#078b8b}#aiStatus{font-size:13px;min-height:2.5em;overflow-wrap:anywhere}#aiVocabulary{max-height:4em;overflow:auto}#aiTimeline{width:100%;max-width:none;height:16px;margin:10px 0 4px;display:block;background:#e2e8ed;border:0;border-radius:4px;cursor:crosshair}#aiObjects{max-height:100px;overflow:auto;white-space:pre-line}#aiStudio details{margin-top:12px}#aiStudio summary{cursor:pointer;font-weight:600;font-size:13px}.ai-advanced{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}.ai-advanced label{display:flex;flex-direction:column}#aiCommand{font-size:11px;overflow:auto;white-space:pre-wrap}#player{flex-wrap:wrap}.row{flex-wrap:wrap}@media(max-width:780px){.ai-grid{grid-template-columns:1fr}body{margin:10px}#aiStudio{padding:8px}}
+</style></head>
+<body>
+  <h2>YOLOE-26 Video Frame Annotator &amp; Tracker</h2>
+  <p class="hint">Upload a video, navigate frames, and annotate with points, bounding boxes, circles, squares, or triangles. Click/drag to add markers (shift+click to remove nearest). Export as JSON or CSV.</p>
+
+<section id="aiStudio" aria-label="YOLOE-26 automatic annotation">
+  <div class="ai-title"><div><strong>AI object tracking</strong><div class="hint">YOLOE-26 · boxes, instance masks and persistent object IDs</div></div><span id="aiDevice">Model not loaded</span></div>
+  <div class="ai-grid">
+    <div><label for="aiSize">1 · Model size</label><select id="aiSize"><option value="n">Nano — fastest</option><option value="s" selected>Small — balanced</option><option value="m">Medium — more detail</option><option value="l">Large — high accuracy</option><option value="x">Extra large — powerful GPU</option></select>
+    <label for="aiSource">Model source</label><select id="aiSource"><option value="demo">Ready-to-download · person, bus (Small)</option><option value="grasp">Ready-to-download · seven grasp objects (Small)</option><option value="local">My YOLOE ONNX file</option><option value="url">My ONNX download URL</option></select>
+    <input id="aiModelFile" type="file" accept=".onnx" hidden><input id="aiModelUrl" type="url" placeholder="https://…/model.onnx" hidden>
+    <label for="aiEngine">Compute engine</label><select id="aiEngine"><option value="auto">Auto · WebGPU then CPU</option><option value="webgpu">Prefer WebGPU (CPU ops allowed)</option><option value="wasm">CPU · WebAssembly</option></select>
+    <button id="aiLoad" class="ai-primary">Load model</button><button id="aiUnload">Unload / cancel load</button></div>
+    <div><label for="aiFilter">2 · Objects to track (optional filter)</label><input id="aiFilter" placeholder="All model classes; or dolphin, person"><div id="aiVocabulary" class="hint">Load a model to see its vocabulary. Filters do not create new classes.</div>
+    <label for="aiConf">Confidence <output id="aiConfOut">0.30</output></label><input id="aiConf" type="range" min=".05" max=".95" step=".05" value=".3">
+    <label for="aiRate">Analysis sampling</label><select id="aiRate"><option value="2">2 FPS · low power</option><option value="5" selected>5 FPS · balanced</option><option value="10">10 FPS · smoother IDs</option><option value="15">15 FPS</option><option value="30">30 FPS</option><option value="native">Nominal video FPS (batch)</option></select>
+    <label class="ai-inline"><input type="checkbox" id="aiMasks" checked> Compute instance masks</label>
+    <label class="ai-inline"><input type="checkbox" id="aiShowMask" checked> Show masks</label><label class="ai-inline"><input type="checkbox" id="aiShowBox" checked> Show boxes and IDs</label></div>
+    <div><label>3 · Analyze your video</label><button id="aiFrame" disabled>Analyze current frame</button><button id="aiLive" disabled>Track during playback</button><button id="aiBatch" class="ai-primary" disabled>Process whole video</button>
+    <label class="ai-inline"><input type="checkbox" id="aiFromHere"> Batch from current position</label>
+    <button id="aiStop" disabled>Stop · keep results</button><progress id="aiProgress" max="1" value="0"></progress>
+    <div id="aiStatus" role="status" aria-live="polite">Choose a video and load a model. Video never leaves this device.</div><div id="aiStats" class="hint"></div>
+    <label for="aiExport">4 · Export AI results</label><select id="aiExport"><option value="json">JSON · boxes, masks, tracks, timestamps</option><option value="csv">CSV · detection/track rows</option><option value="markers">JSON · compatible manual-annotator boxes</option><option value="mot">MOTChallenge-style TXT · boxes/IDs</option></select>
+    <button id="aiSave" disabled>Download results</button><button id="aiClear" disabled>Clear AI results</button></div>
+  </div>
+  <canvas id="aiTimeline" height="16" width="600" aria-label="AI analysis coverage: teal detection, gray empty" title="Click to seek; teal = detections, gray = analyzed with none"></canvas>
+  <div id="aiObjects" class="hint">No AI observations yet.</div>
+  <details><summary>Advanced model, tracking &amp; custom classes</summary>
+    <div class="ai-advanced"><label>Dynamic input size <select id="aiInputSize"><option>320</option><option>416</option><option>512</option><option selected>640</option><option>960</option></select></label>
+    <label>Output layout <select id="aiLayout"><option value="auto">Auto (YOLO standard)</option><option value="end">End-to-end [1,N,6+mask]</option><option value="raw">Raw [1,4+classes+mask,N]</option></select></label>
+    <label>Class names override (index order) <input id="aiNames" placeholder="dolphin, swimmer"></label>
+    <label>Max detections/frame <input id="aiMax" type="number" min="1" max="300" value="40"></label>
+    <label>Raw NMS IoU <input id="aiNms" type="number" min=".1" max=".95" step=".05" value=".45"></label>
+    <label>Track match IoU <input id="aiMatch" type="number" min=".05" max=".9" step=".05" value=".2"></label>
+    <label>Keep lost IDs (seconds) <input id="aiLost" type="number" min=".1" max="10" step=".1" value="1"></label>
+    <label>Result memory budget (MiB) <select id="aiBudget"><option>32</option><option>64</option><option selected>128</option><option>256</option></select></label></div>
+    <p class="hint">For arbitrary text or visual prompts, use an image-only YOLOE export with prompts baked into the graph. The browser does not contain the MobileCLIP/SAVPE encoders. Choose a size, enter the classes below, then copy the optional local export command; load the resulting ONNX file here. The standard app requires no Python or server.</p>
+    <label>Custom export classes <input id="aiPrompt" value="dolphin, person, fish"></label><button id="aiCopy">Copy optional model-preparation command</button><pre id="aiCommand"></pre>
+    <p class="hint">Static models keep their exported resolution. Dynamic models use the chosen input size. FP32 input/output, batch 1, image-only ONNX supported. Prompt-free exports depend on graph/operator compatibility and metadata. The bundled Small presets are third-party AGPL-3.0 models (<a href="https://huggingface.co/harvestsu/yoloe-26s-seg-onnx" target="_blank" rel="noopener">model card</a>). ORT is MIT; <a href="https://docs.ultralytics.com/models/yoloe/" target="_blank" rel="noopener">YOLOE docs</a>. Models/runtime are downloaded only when requested and URL weights may be cached. Video and results stay local. For WebGPU use HTTPS or localhost with a compatible browser; CPU fallback is slower. No guarantee of identity through occlusion. Batch uses timestamp sampling rather than frame-exact decoding, especially for VFR. Stop and export before memory limit; no silent eviction.</p>
+  </details>
+</section>
+  <div class="row">
+    <input id="fileInput" type="file" accept="video/*,.mkv,.avi,.mov,.mxf,.wmv,.flv,.mts,.m2ts,.ts,.vob" />
+    <label><input id="frameStepInput" type="number" value="1" min="1" style="width:80px"> frames per step</label>
+    <label title="Detected FPS (editable)"><strong>FPS:</strong> <input id="fpsInput" type="number" min="0.1" max="1000" step="any" style="width:100px"> <span id="fpsWarn" role="status" aria-live="polite" style="margin-left:6px; visibility:hidden;" title="FPS detection status"></span></label>
+  </div>
+  <div class="row">
+    <strong>Annotation Mode:</strong>
+    <label><input id="modePoint" type="radio" name="annotationMode" value="point" checked> Point</label>
+    <label><input id="modeBox" type="radio" name="annotationMode" value="box"> Bounding Box</label>
+  <label><input id="modeCircle" type="radio" name="annotationMode" value="circle"> Circle</label>
+  <label><input id="modeSquare" type="radio" name="annotationMode" value="square"> Square</label>
+  <label><input id="modeTriangle" type="radio" name="annotationMode" value="triangle"> Triangle</label>
+  </div>
+  <div class="row">
+    <strong>Export Format:</strong>
+    <label><input id="exportFormat" type="radio" name="format" value="json"> JSON</label>
+    <label><input id="exportFormatCsv" type="radio" name="format" value="csv" checked> CSV</label>
+    <button id="exportBtn">Export</button>
+    <button id="undoBtn">Undo</button>
+    <button id="redoBtn">Redo</button>
+    <button id="clearBtn">Clear All Markers</button>
+  </div>
+  <div class="row">
+    <label>Import annotations: <input id="importInput" type="file" accept=".json,.csv" /></label>
+    <button id="importBtn">Import</button>
+    <span class="hint">(You can also drop a JSON/CSV file anywhere to import)</span>
+  </div>
+  <div class="row">
+    <label>Go to frame: <input id="gotoFrameInput" type="number" min="0" style="width:120px"></label>
+    <button id="gotoFrameBtn">Go</button>
+    <button id="firstFrameBtn">First Frame</button>
+  </div>
+  <div class="row">
+    <div class="scrub-stack">
+      <input id="scrubSlider" type="range" min="0" value="0" step="1" disabled aria-label="Scrub frames">
+      <div class="timeline-track" id="timelineTrack">
+        <canvas id="markerTimeline" width="1" height="18" role="img" aria-label="Marker timeline. Hover for frame, time and color counts; click to seek."></canvas>
+        <div id="timelineCursor" aria-hidden="true"></div>
+        <div id="timelineTip" role="tooltip"></div>
+      </div>
+    </div>
+    <label>Time: <span id="currentTime">0:00.000</span> / <span id="totalTime">0:00.000</span></label>
+  </div>
+
+  <div id="player">
+    <div>
+  <video id="video" crossorigin="anonymous" playsinline style="display:none; width:0; height:0;"></video>
+  <canvas id="canvas"></canvas>
+      <div class="row">
+        <button id="prevBtn">◀ Prev</button>
+        <button id="nextBtn">Next ▶</button>
+        <button id="playPauseBtn">Play</button>
+        <label>Frame: <span id="frameIndex">0</span>/<span id="frameCount">0</span></label>
+      </div>
+      <div class="row">
+        <label>Current frame markers: <span id="markerCount">0</span></label>
+        <span class="hint">(use slider or mouse wheel to scrub; click/drag to add, shift+click to remove nearest)</span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div><strong>Markers per frame</strong></div>
+      <div id="pointsList">No frame loaded.</div>
+      <div id="tagMappingContainer" style="margin-top:10px;">
+        <button id="toggleTagMap" style="padding:6px 8px;">Tags ▼</button>
+        <div id="tagMapList" style="display:none; margin-top:8px; border:1px solid #eee; padding:8px; background:#fff;"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  // Minimal, standalone video frame annotator tool.
+  const fileInput = document.getElementById('fileInput');
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  const prevBtn = document.getElementById('prevBtn');
+  const nextBtn = document.getElementById('nextBtn');
+  const playPauseBtn = document.getElementById('playPauseBtn');
+  const frameIndexLabel = document.getElementById('frameIndex');
+  const frameCountLabel = document.getElementById('frameCount');
+  const markerCountLabel = document.getElementById('markerCount');
+  const pointsList = document.getElementById('pointsList');
+  const exportBtn = document.getElementById('exportBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const frameStepInput = document.getElementById('frameStepInput');
+  const exportFormat = document.getElementById('exportFormat');
+  const exportFormatCsv = document.getElementById('exportFormatCsv');
+  const fpsInput = document.getElementById('fpsInput');
+  const fpsWarn = document.getElementById('fpsWarn');
+  const undoBtn = document.getElementById('undoBtn');
+  const redoBtn = document.getElementById('redoBtn');
+  const gotoFrameInput = document.getElementById('gotoFrameInput');
+  const gotoFrameBtn = document.getElementById('gotoFrameBtn');
+  const firstFrameBtn = document.getElementById('firstFrameBtn');
+  const modePoint = document.getElementById('modePoint');
+  const modeBox = document.getElementById('modeBox');
+  const modeCircle = document.getElementById('modeCircle');
+  const importInput = document.getElementById('importInput');
+  const importBtn = document.getElementById('importBtn');
+  const scrubSlider = document.getElementById('scrubSlider');
+  const currentTimeLabel = document.getElementById('currentTime');
+  const totalTimeLabel = document.getElementById('totalTime');
+  const markerTimeline = document.getElementById('markerTimeline');
+  const timelineCtx = markerTimeline.getContext('2d');
+  const timelineTrack = document.getElementById('timelineTrack');
+  const timelineCursor = document.getElementById('timelineCursor');
+  const timelineTip = document.getElementById('timelineTip');
+
+  // Data structure: map frameNumber -> array of markers
+  // Each marker: {type:'point', x, y} OR {type:'box', x1, y1, x2, y2} OR {type:'circle', cx, cy, radius} OR {type:'square', cx, cy, radius} OR {type:'triangle', cx, cy, radius}
+  const markers = {};
+  let detectedFPS = null; // will hold detected fps when available
+  let uploadedFilename = null;
+
+  // Undo/redo stacks: store simple operations {type:'add'|'remove'|'clear-frame'|'clear-all', frame, point, prevState}
+  const undoStack = [];
+  const redoStack = [];
+
+  // Tagging and color support
+  // tagMap: { [tag]: { tag_name: string, color: {r,g,b,a} } }
+  const tagMap = {};
+  let tagCounter = 0;
+  let lastKeyPressed = null; // stores last alnum key while mouse down
+  const DEFAULT_ALPHA = 0.7;
+
+  function hashStringToHue(s) {
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+    return h;
+  }
+
+  function hslToRgb(h, s, l) {
+    // h in [0,360], s,l in [0,1]
+    h /= 360;
+    let r, g, b;
+    if (s === 0) r = g = b = l;
+    else {
+      const hue2rgb = (p, q, t) => {
+        if (t < 0) t += 1;
+        if (t > 1) t -= 1;
+        if (t < 1/6) return p + (q - p) * 6 * t;
+        if (t < 1/2) return q;
+        if (t < 2/3) return p + (q - p) * (2/3 - t) * 6;
+        return p;
+      };
+      const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+      const p = 2 * l - q;
+      r = hue2rgb(p, q, h + 1/3);
+      g = hue2rgb(p, q, h);
+      b = hue2rgb(p, q, h - 1/3);
+    }
+    return { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255) };
+  }
+
+  function rgbToHex(r,g,b){
+    const toHex = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2,'0');
+    return '#'+toHex(r)+toHex(g)+toHex(b);
+  }
+
+  function hexToRgb(hex){
+    if (!hex) return null;
+    hex = String(hex).replace('#','');
+    if (hex.length === 3) hex = hex.split('').map(c=>c+c).join('');
+    const v = parseInt(hex,16);
+    if (!isFinite(v)) return null;
+    return { r: (v>>16)&255, g: (v>>8)&255, b: v&255 };
+  }
+
+  function assignColorForTag(tag) {
+    // Use golden-angle spacing to pick distinct hues for successive tags,
+    // then add a small offset based on the tag hash so the mapping is deterministic
+    const GOLDEN_ANGLE = 137.508; // degrees
+    const base = (tagCounter * GOLDEN_ANGLE) % 360;
+    const offset = hashStringToHue(tag) % 25; // small deterministic perturbation
+    const hue = (base + offset) % 360;
+    tagCounter = (tagCounter + 1) % 3600;
+    const rgb = hslToRgb(hue, 0.85, 0.45);
+    return { r: rgb.r, g: rgb.g, b: rgb.b, a: DEFAULT_ALPHA };
+  }
+
+  function attachTagAndColor(marker) {
+    if (!marker) return;
+    if (lastKeyPressed && /^[A-Za-z0-9]$/.test(lastKeyPressed)) {
+      const tag = String(lastKeyPressed); // preserve case sensitivity for tag keys
+      marker.tag = tag;
+      if (!tagMap[tag]) tagMap[tag] = { tag_name: tag, color: assignColorForTag(tag) };
+      const c = tagMap[tag].color;
+      marker.r = Number.isFinite(marker.r) ? marker.r : c.r;
+      marker.g = Number.isFinite(marker.g) ? marker.g : c.g;
+      marker.b = Number.isFinite(marker.b) ? marker.b : c.b;
+      marker.a = Number.isFinite(marker.a) ? marker.a : c.a;
+    } else {
+      // default green
+      marker.r = Number.isFinite(marker.r) ? marker.r : 0;
+      marker.g = Number.isFinite(marker.g) ? marker.g : 255;
+      marker.b = Number.isFinite(marker.b) ? marker.b : 0;
+      marker.a = Number.isFinite(marker.a) ? marker.a : DEFAULT_ALPHA;
+    }
+    updateTagMappingUI();
+  }
+
+  let rafId = null;
+  let playing = false;
+  let isScrubbing = false;
+  let wasPlayingOnScrub = false;
+
+  // Drawing state for drag operations
+  let isDragging = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragCurrentX = 0;
+  let dragCurrentY = 0;
+
+  function resetCanvasSize() {
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    if (!w || !h) return;
+    canvas.width = w;
+    canvas.height = h;
+    canvas.style.width = Math.min(w, window.innerWidth*0.75) + 'px';
+    canvas.style.height = (canvas.height * (parseInt(canvas.style.width)/canvas.width)) + 'px';
+  }
+
+  function drawFrameOverlay() {
+    if (!video.videoWidth) return;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    // draw current video frame into canvas
+    try {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    } catch(e) {
+      // drawImage may fail if video not ready
+    }
+
+    if (window.drawYOLEOverlay) window.drawYOLEOverlay();
+    // draw markers for current frame
+    const frame = getCurrentFrameIndex();
+    const arr = markers[frame] || [];
+    for (let i = 0; i < arr.length; i++) {
+      const m = arr[i];
+      drawMarker(m, i+1);
+    }
+
+    // draw drag preview if dragging
+    if (isDragging) {
+      drawDragPreview();
+    }
+
+    markerCountLabel.textContent = arr.length;
+    renderPointsList(frame, arr);
+  }
+
+  // Equilateral triangle centered at (cx, cy), with upward vertex and circumradius.
+  function traceTriangle(cx, cy, radius) {
+    ctx.beginPath();
+    for (let i = 0; i < 3; i++) {
+      const angle = -Math.PI / 2 + i * 2 * Math.PI / 3;
+      const x = cx + radius * Math.cos(angle), y = cy + radius * Math.sin(angle);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+  }
+
+  function drawMarker(marker, index) {
+    ctx.save();
+    ctx.lineWidth = 2;
+    // color from marker or defaults
+    const mr = (marker && Number.isFinite(marker.r)) ? marker.r : 0;
+    const mg = (marker && Number.isFinite(marker.g)) ? marker.g : 255;
+    const mb = (marker && Number.isFinite(marker.b)) ? marker.b : 0;
+    const ma = (marker && Number.isFinite(marker.a)) ? marker.a : DEFAULT_ALPHA;
+    const strokeCss = `rgba(${mr},${mg},${mb},${ma})`;
+    const fillCss = `rgba(${mr},${mg},${mb},${Math.max(0.12, ma*0.35)})`;
+
+    ctx.strokeStyle = strokeCss;
+    ctx.fillStyle = fillCss;
+
+    if (!marker.type || marker.type === 'point') {
+      // Draw point marker
+      ctx.beginPath();
+      ctx.arc(marker.x, marker.y, 6, 0, Math.PI*2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'black';
+      ctx.font = '12px sans-serif';
+      ctx.fillText(String(index), marker.x+8, marker.y+4);
+    } else if (marker.type === 'box') {
+      // Draw bounding box
+      const x = Math.min(marker.x1, marker.x2);
+      const y = Math.min(marker.y1, marker.y2);
+      const w = Math.abs(marker.x2 - marker.x1);
+      const h = Math.abs(marker.y2 - marker.y1);
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+      ctx.fillStyle = strokeCss;
+      ctx.font = '12px sans-serif';
+      ctx.fillText(String(index), x+4, y+14);
+    } else if (marker.type === 'circle') {
+      // Draw circle
+      ctx.beginPath();
+      ctx.arc(marker.cx, marker.cy, marker.radius, 0, Math.PI*2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = strokeCss;
+      ctx.font = '12px sans-serif';
+      ctx.fillText(String(index), marker.cx+marker.radius+4, marker.cy);
+    } else if (marker.type === 'triangle') {
+      const cx = marker.cx !== undefined ? marker.cx : marker.x;
+      const cy = marker.cy !== undefined ? marker.cy : marker.y;
+      traceTriangle(cx, cy, Number(marker.radius) || 0);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = strokeCss;
+      ctx.font = '12px sans-serif';
+      ctx.fillText(String(index), cx + Number(marker.radius) + 4, cy);
+    } else if (marker.type === 'square') {
+      // Draw centered square: radius is half-side
+      const r = Number(marker.radius) || 0;
+      const x = (marker.cx || marker.x) - r;
+      const y = (marker.cy || marker.y) - r;
+      const side = r * 2;
+      ctx.fillRect(x, y, side, side);
+      ctx.strokeRect(x, y, side, side);
+      ctx.fillStyle = strokeCss;
+      ctx.font = '12px sans-serif';
+      ctx.fillText(String(index), (marker.cx || marker.x) + r + 4, (marker.cy || marker.y));
+    }
+
+    ctx.restore();
+  }
+
+  function drawDragPreview() {
+    ctx.save();
+    ctx.strokeStyle = 'yellow';
+    ctx.fillStyle = 'rgba(255,255,0,0.2)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 5]);
+
+    const mode = document.querySelector('input[name="annotationMode"]:checked').value;
+    if (mode === 'box') {
+      const x = Math.min(dragStartX, dragCurrentX);
+      const y = Math.min(dragStartY, dragCurrentY);
+      const w = Math.abs(dragCurrentX - dragStartX);
+      const h = Math.abs(dragCurrentY - dragStartY);
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+    } else if (mode === 'circle') {
+      const radius = Math.hypot(dragCurrentX - dragStartX, dragCurrentY - dragStartY);
+      ctx.beginPath();
+      ctx.arc(dragStartX, dragStartY, radius, 0, Math.PI*2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (mode === 'triangle') {
+      const radius = Math.hypot(dragCurrentX - dragStartX, dragCurrentY - dragStartY);
+      traceTriangle(dragStartX, dragStartY, radius);
+      ctx.fill(); ctx.stroke();
+    } else if (mode === 'square') {
+      const radius = Math.hypot(dragCurrentX - dragStartX, dragCurrentY - dragStartY);
+      const side = radius * 2;
+      const x = dragStartX - radius;
+      const y = dragStartY - radius;
+      ctx.fillRect(x, y, side, side);
+      ctx.strokeRect(x, y, side, side);
+    }
+
+    ctx.restore();
+  }
+
+  function renderPointsList(frame, arr) {
+    pointsList.innerHTML = '';
+    const title = document.createElement('div');
+    title.textContent = 'Frame ' + frame + ' — ' + arr.length + ' marker(s)';
+    title.style.fontWeight = '600';
+    title.style.marginBottom = '6px';
+    pointsList.appendChild(title);
+    if (arr.length === 0) {
+      const note = document.createElement('div');
+      note.textContent = 'No markers for this frame.';
+      pointsList.appendChild(note);
+      return;
+    }
+    arr.forEach((m, i) => {
+      const d = document.createElement('div');
+      d.className = 'point-item';
+      // show color swatch and tag name if present
+      const sw = document.createElement('span');
+      const rr = Number.isFinite(m.r) ? m.r : 0;
+      const gg = Number.isFinite(m.g) ? m.g : 255;
+      const bb = Number.isFinite(m.b) ? m.b : 0;
+      sw.style.display = 'inline-block';
+      sw.style.width = '12px'; sw.style.height = '12px';
+      sw.style.marginRight = '8px';
+      sw.style.verticalAlign = 'middle';
+      sw.style.background = `rgba(${rr},${gg},${bb},${Number.isFinite(m.a)?m.a:DEFAULT_ALPHA})`;
+      d.appendChild(sw);
+      if (!m.type || m.type === 'point') {
+        d.appendChild(document.createTextNode(`${i+1}: Point (${Math.round(m.x)}, ${Math.round(m.y)})`));
+      } else if (m.type === 'box') {
+        d.appendChild(document.createTextNode(`${i+1}: Box (${Math.round(m.x1)}, ${Math.round(m.y1)}) to (${Math.round(m.x2)}, ${Math.round(m.y2)})`));
+      } else if (m.type === 'circle') {
+        d.appendChild(document.createTextNode(`${i+1}: Circle center (${Math.round(m.cx)}, ${Math.round(m.cy)}) radius ${Math.round(m.radius)}`));
+      } else if (m.type === 'triangle') {
+        d.appendChild(document.createTextNode(`${i+1}: Triangle center (${Math.round(m.cx ?? m.x)}, ${Math.round(m.cy ?? m.y)}) radius ${Math.round(m.radius)}`));
+      } else if (m.type === 'square') {
+        d.appendChild(document.createTextNode(`${i+1}: Square center (${Math.round(m.cx||m.x)}, ${Math.round(m.cy||m.y)}) half-side ${Math.round(m.radius)}`));
+      }
+      if (m.tag) {
+        const tn = (tagMap[m.tag] && tagMap[m.tag].tag_name) ? tagMap[m.tag].tag_name : m.tag;
+        const tagSpan = document.createElement('span');
+        tagSpan.style.marginLeft = '8px';
+        tagSpan.style.fontWeight = '600';
+        tagSpan.textContent = `[${m.tag}: ${tn}]`;
+        d.appendChild(tagSpan);
+      }
+      pointsList.appendChild(d);
+    });
+  }
+
+  // Convert video currentTime to frame index (integer)
+  function getCurrentFrameIndex() {
+    const fps = estimateFPS();
+    const frame = Math.round(video.currentTime * fps);
+    return frame;
+  }
+
+  // User edits take priority over the file's timing metadata.
+  function estimateFPS() {
+    const user = parseFloat(fpsInput.value);
+    if (Number.isFinite(user) && user >= 0.1 && user <= 1000) return user;
+    return Number.isFinite(detectedFPS) && detectedFPS > 0 ? detectedFPS : 25;
+  }
+
+  // Seek to a specific frame index
+  function seekToFrame(frameIndex) {
+    const fps = estimateFPS();
+    video.currentTime = frameIndex / fps;
+  }
+
+  function updateFrameLabels() {
+    const fps = estimateFPS();
+    const totalFrames = Number.isFinite(video.duration) && video.duration >= 0 ? Math.max(0, Math.round(video.duration * fps)) : 0;
+    frameCountLabel.textContent = totalFrames;
+    frameIndexLabel.textContent = getCurrentFrameIndex();
+    // Update scrub slider and time labels
+    if (Number.isFinite(video.duration)) {
+      totalTimeLabel.textContent = formatTime(video.duration);
+    } else {
+      totalTimeLabel.textContent = '0:00.000';
+    }
+    currentTimeLabel.textContent = formatTime(video.currentTime || 0);
+    const maxFrame = Math.max(0, totalFrames - 1);
+    if (scrubSlider) {
+      scrubSlider.max = String(maxFrame);
+      scrubSlider.step = '1';
+      scrubSlider.disabled = !(video.readyState >= 1);
+      if (!isScrubbing) {
+        const cf = getCurrentFrameIndex();
+        scrubSlider.value = String(Math.min(Math.max(0, cf), maxFrame));
+      }
+    }
+    updateTimelineCursor();
+  }
+
+  function formatTime(sec) {
+    if (!Number.isFinite(sec) || sec < 0) sec = 0;
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    const ms = Math.floor((sec - Math.floor(sec)) * 1000);
+    return `${m}:${String(s).padStart(2,'0')}.${String(ms).padStart(3,'0')}`;
+  }
+
+
+  // Aggregate markers only when annotations, geometry, FPS or duration change.
+  // Each pixel column represents a block of frames; translucent RGBA layers
+  // are composited source-over in ascending frame order.
+  let timelineBins = [], timelineFrames = 0, timelineScheduled = false;
+  function scheduleTimeline() {
+    if (timelineScheduled) return;
+    timelineScheduled = true;
+    requestAnimationFrame(() => { timelineScheduled = false; renderTimeline(); });
+  }
+  function updateTimelineCursor() {
+    if (!Number.isFinite(video.duration) || video.duration <= 0 || video.readyState < 1) {
+      timelineCursor.style.display = 'none'; return;
+    }
+    const max = Math.max(0, Math.round(video.duration * estimateFPS()) - 1);
+    timelineCursor.style.left = (max ? 100 * Math.max(0, Math.min(max, getCurrentFrameIndex())) / max : 0) + '%';
+    timelineCursor.style.display = 'block';
+  }
+  function renderTimeline() {
+    const rect = markerTimeline.getBoundingClientRect();
+    if (!rect.width) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(rect.width * dpr)), h = Math.max(1, Math.round(18 * dpr));
+    if (markerTimeline.width !== w) markerTimeline.width = w;
+    if (markerTimeline.height !== h) markerTimeline.height = h;
+    timelineCtx.clearRect(0, 0, w, h);
+    timelineFrames = Number.isFinite(video.duration) && video.duration > 0
+      ? Math.max(0, Math.round(video.duration * estimateFPS())) : 0;
+    timelineBins = new Array(w).fill(null);
+    timelineTip.style.display = 'none';
+    if (!timelineFrames) return;
+
+    for (const key of Object.keys(markers).sort((a, b) => Number(a) - Number(b))) {
+      const frame = Number(key), arr = markers[key];
+      if (!Number.isInteger(frame) || frame < 0 || frame >= timelineFrames ||
+          !Array.isArray(arr) || !arr.length) continue;
+      const col = Math.min(w - 1, Math.floor(frame * w / timelineFrames));
+      const bin = timelineBins[col] || (timelineBins[col] = {
+        count:0, frames:0, a:0, pr:0, pg:0, pb:0, colors:new Map()
+      });
+      bin.frames++;
+      for (const m of arr) {
+        if (!m) continue;
+        const r = Math.round(Math.max(0, Math.min(255, Number.isFinite(m.r) ? m.r : 0)));
+        const g = Math.round(Math.max(0, Math.min(255, Number.isFinite(m.g) ? m.g : 255)));
+        const b = Math.round(Math.max(0, Math.min(255, Number.isFinite(m.b) ? m.b : 0)));
+        const a = Math.max(0, Math.min(1, Number.isFinite(m.a) ? m.a : DEFAULT_ALPHA));
+        const rgba = r + ',' + g + ',' + b + ',' + a;
+        const group = bin.colors.get(rgba);
+        if (group) group.count++;
+        else bin.colors.set(rgba, {r, g, b, a, count:1});
+        bin.count++;
+        bin.pr = r*a + bin.pr*(1-a);
+        bin.pg = g*a + bin.pg*(1-a);
+        bin.pb = b*a + bin.pb*(1-a);
+        bin.a = a + bin.a*(1-a);
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      const bin = timelineBins[x];
+      if (!bin || !bin.a) continue;
+      timelineCtx.fillStyle = 'rgba(' + Math.round(bin.pr/bin.a) + ',' +
+        Math.round(bin.pg/bin.a) + ',' + Math.round(bin.pb/bin.a) + ',' + bin.a + ')';
+      timelineCtx.fillRect(x, 0, 1, h);
+    }
+    updateTimelineCursor();
+  }
+  function timelineHit(e) {
+    const rect = markerTimeline.getBoundingClientRect();
+    if (!rect.width || !timelineFrames) return null;
+    const t = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    return { t, x:Math.min(markerTimeline.width-1, Math.floor(t * markerTimeline.width)) };
+  }
+  function hoverTimeline(e) {
+    const hit = timelineHit(e);
+    if (!hit) { timelineTip.style.display = 'none'; return; }
+    const w = markerTimeline.width, count = timelineFrames, fps = estimateFPS();
+    const start = Math.ceil(hit.x * count / w);
+    const end = Math.min(count-1, Math.ceil((hit.x+1)*count/w)-1);
+    const frame = Math.min(count-1, Math.floor(hit.t * count));
+    const bin = timelineBins[hit.x];
+    timelineTip.replaceChildren();
+    const addLine = (txt, bold=false) => {
+      const el = document.createElement('div');
+      el.textContent = txt;
+      if (bold) el.style.fontWeight = '600';
+      timelineTip.appendChild(el);
+    };
+    addLine('Time: ' + formatTime(frame/fps) +
+      (start <= end ? ' · block ' + formatTime(start/fps) + '–' +
+        formatTime(Math.min(video.duration, (end+1)/fps)) : ''));
+    addLine('Frame: ' + frame + (start <= end ? ' · block ' + start + '–' + end : ''));
+    addLine(bin ? bin.count + ' markers across ' + bin.frames + ' annotated frame(s)' :
+      'No markers in this block', true);
+    if (bin) {
+      const colors = Array.from(bin.colors.values()).sort((a,b)=>b.count-a.count);
+      for (const c of colors.slice(0, 24)) {
+        const row = document.createElement('div'); row.className = 'timeline-color-row';
+        const sw = document.createElement('span'); sw.className = 'timeline-swatch';
+        sw.style.backgroundColor = 'rgba(' + c.r + ',' + c.g + ',' + c.b + ',' + c.a + ')';
+        const label = document.createElement('span');
+        label.textContent = rgbToHex(c.r,c.g,c.b) + ' · α ' + c.a + ' × ' + c.count;
+        row.append(sw,label); timelineTip.appendChild(row);
+      }
+      if (colors.length > 24) addLine('+' + (colors.length-24) + ' more color/alpha groups');
+    }
+    timelineTip.style.display = 'block';
+    const width = timelineTrack.clientWidth, tipWidth = timelineTip.offsetWidth;
+    timelineTip.style.left = Math.max(0, Math.min(width-tipWidth, hit.t*width-tipWidth/2)) + 'px';
+  }
+  markerTimeline.addEventListener('mouseenter', hoverTimeline);
+  markerTimeline.addEventListener('mousemove', hoverTimeline);
+  markerTimeline.addEventListener('mouseleave', () => { timelineTip.style.display = 'none'; });
+  markerTimeline.addEventListener('click', e => {
+    if (video.readyState < 1) return;
+    const hit = timelineHit(e);
+    if (hit) seekToFrame(Math.min(timelineFrames-1, Math.floor(hit.t*timelineFrames)));
+  });
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(scheduleTimeline).observe(timelineTrack);
+  else window.addEventListener('resize', scheduleTimeline);
+
+  // Navigation
+  prevBtn.addEventListener('click', () => {
+    const step = parseInt(frameStepInput.value) || 1;
+    const idx = getCurrentFrameIndex() - step;
+    seekToFrame(Math.max(0, idx));
+  });
+  nextBtn.addEventListener('click', () => {
+    const step = parseInt(frameStepInput.value) || 1;
+    const idx = getCurrentFrameIndex() + step;
+    seekToFrame(Math.max(0, idx));
+  });
+
+  playPauseBtn.addEventListener('click', () => {
+    if (playing) { video.pause(); } else { video.play(); }
+  });
+
+  video.addEventListener('play', () => { playing = true; playPauseBtn.textContent = 'Pause'; tick(); });
+  video.addEventListener('pause', () => { playing = false; playPauseBtn.textContent = 'Play'; cancelAnimationFrame(rafId); });
+
+  let lastPaintTime = -1;
+  function tick() {
+    if (video.currentTime !== lastPaintTime) { lastPaintTime = video.currentTime; drawFrameOverlay(); updateFrameLabels(); }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  // When seeking completes, redraw overlay
+  video.addEventListener('seeked', () => {
+    drawFrameOverlay();
+    updateFrameLabels();
+  });
+
+  // Scrubbing interactions
+  if (scrubSlider) {
+    scrubSlider.addEventListener('pointerdown', () => {
+      wasPlayingOnScrub = playing;
+      if (playing) video.pause();
+      isScrubbing = true;
+    });
+    scrubSlider.addEventListener('input', () => {
+      const f = parseInt(scrubSlider.value) || 0;
+      seekToFrame(f);
+      drawFrameOverlay();
+      updateFrameLabels();
+    });
+    const endScrub = () => {
+      if (!isScrubbing) return;
+      isScrubbing = false;
+      if (wasPlayingOnScrub) video.play();
+    };
+    scrubSlider.addEventListener('pointerup', endScrub);
+    scrubSlider.addEventListener('pointercancel', endScrub);
+    scrubSlider.addEventListener('change', () => {
+      // Ensure final position applied
+      const f = parseInt(scrubSlider.value) || 0;
+      seekToFrame(f);
+      drawFrameOverlay();
+      updateFrameLabels();
+      endScrub();
+    });
+  }
+
+  // FPS detection reads the selected local File without uploading it.
+  // FPS probe for a local File. Reads bounded header ranges rather than decoding or uploading the video.
+async function inspectVideoFPS(file) {
+  const name = (file.name || '').toLowerCase();
+  const bytes = async (a, b) => new DataView(await file.slice(a, b).arrayBuffer());
+  const fourcc = (v, p) => String.fromCharCode(v.getUint8(p),v.getUint8(p+1),v.getUint8(p+2),v.getUint8(p+3));
+  const valid = fps => Number.isFinite(fps) && fps >= 0.1 && fps <= 1000;
+  const result = (fps, source, variable=false) => valid(fps) ? { fps, source, variable, reliable: !variable } : null;
+
+  async function* mp4Boxes(start, end) {
+    let p = start, n = 0;
+    while (p + 8 <= end && ++n < 100000) {
+      const h = await bytes(p, Math.min(end, p + 16));
+      if (h.byteLength < 8) break;
+      let size = h.getUint32(0), header = 8;
+      const type = fourcc(h, 4);
+      if (size === 1) {
+        if (h.byteLength < 16) break;
+        size = h.getUint32(8) * 4294967296 + h.getUint32(12);
+        header = 16;
+      } else if (size === 0) size = end - p;
+      if (!Number.isSafeInteger(size) || size < header || p + size > end) break;
+      yield { type, start: p, body: p + header, end: p + size };
+      p += size;
+    }
+  }
+  async function mp4() {
+    const matches = [];
+    for await (const root of mp4Boxes(0, file.size)) {
+      if (root.type !== 'moov') continue;
+      for await (const trak of mp4Boxes(root.body, root.end)) {
+        if (trak.type !== 'trak') continue;
+        let handler = '', timescale = 0, stts = null, width = 0;
+        for await (const t of mp4Boxes(trak.body, trak.end)) {
+          if (t.type === 'tkhd') {
+            const v = await bytes(t.body, Math.min(t.end, t.body + 96));
+            // Fixed 16.16 track display dimensions at end of tkhd (v0/v1).
+            const pos = v.byteLength >= 84 && v.getUint8(0) === 1 ? 88 : 76;
+            if (v.byteLength >= pos+4) width = v.getUint32(pos) / 65536;
+          }
+          if (t.type !== 'mdia') continue;
+          for await (const m of mp4Boxes(t.body, t.end)) {
+            if (m.type === 'hdlr') {
+              const v = await bytes(m.body, Math.min(m.end, m.body + 12));
+              if (v.byteLength >= 12) handler = fourcc(v, 8);
+            } else if (m.type === 'mdhd') {
+              const v = await bytes(m.body, Math.min(m.end, m.body + 28));
+              const off = v.byteLength && v.getUint8(0) === 1 ? 20 : 12;
+              if (v.byteLength >= off + 4) timescale = v.getUint32(off);
+            } else if (m.type === 'minf') {
+              for await (const minf of mp4Boxes(m.body, m.end)) {
+                if (minf.type !== 'stbl') continue;
+                for await (const atom of mp4Boxes(minf.body, minf.end)) {
+                  if (atom.type === 'stts') stts = atom;
+                }
+              }
+            }
+          }
+        }
+        if (handler !== 'vide' || !timescale || !stts) continue;
+        const head = await bytes(stts.body, Math.min(stts.end, stts.body+8));
+        if (head.byteLength < 8) continue;
+        const groups = head.getUint32(4);
+        if (!groups || stts.body + 8 + groups*8 > stts.end) continue;
+        let totalSamples = 0, totalTicks = 0, sumSq=0, entries = 0;
+        let cursor = stts.body + 8;
+        while (entries < groups) {
+          const take = Math.min(8192, groups - entries);
+          const chunk = await bytes(cursor, cursor+take*8);
+          for (let i=0; i<take; i++) {
+            const count=chunk.getUint32(i*8), delta=chunk.getUint32(i*8+4);
+            if (!count || !delta) continue;
+            totalSamples += count;
+            totalTicks += count*delta;
+            sumSq += count*delta*delta;
+          }
+          cursor += take*8;
+          entries += take;
+        }
+        if (totalSamples > 1 && totalTicks) {
+          const avg = totalTicks/totalSamples;
+          const cv = Math.sqrt(Math.max(0,sumSq/totalSamples-avg*avg))/avg;
+          const found = result(timescale/avg, 'MP4/MOV sample timing (stts)', cv > 0.02);
+          if (found) matches.push({...found, width, sampleCount:totalSamples});
+        }
+      }
+    }
+    matches.sort((a,b)=>b.sampleCount-a.sampleCount || (b.width||0)-(a.width||0));
+    return matches[0] || null;
+  }
+
+  function ebmlVint(v, at, preserveId=false) {
+    if (at >= v.byteLength) return null;
+    const first=v.getUint8(at);
+    if (!first) return null;
+    let len=1, bit=0x80;
+    while (!(first & bit) && len<=8) { bit>>=1; len++; }
+    if (len>8 || at+len>v.byteLength) return null;
+    let num = preserveId ? first : first & (bit-1);
+    for (let i=1;i<len;i++) num=num*256+v.getUint8(at+i);
+    return {value:num,length:len};
+  }
+  function ebmlUint(v,a,b) {
+    if (b-a > 6 || a>=b) return null;
+    let n=0; for (let i=a;i<b;i++) n=n*256+v.getUint8(i); return n;
+  }
+  function ebmlChildren(v, a, b, visit) {
+    let p=a, iterations=0;
+    while (p<b && ++iterations<500000) {
+      const id=ebmlVint(v,p,true); if(!id)break;
+      const sz=ebmlVint(v,p+id.length);if(!sz)break;
+      const body=p+id.length+sz.length, end=body+sz.value;
+      if (end > b || end <= p || !Number.isSafeInteger(end)) break;
+      visit(id.value,body,end);
+      p=end;
+    }
+  }
+  async function webm() {
+    const v=await bytes(0,Math.min(file.size, 8*1024*1024));
+    if (v.byteLength < 8 || v.getUint32(0)!==0x1A45DFA3) return null;
+    let scale=1000000, videoTrack=null, defaultDuration=null;
+    const times=[];
+    function inCluster(a,b) {
+      let clusterTime=0;
+      ebmlChildren(v,a,b,(id,x,y)=>{
+        if (id===0xE7) clusterTime=ebmlUint(v,x,y) || 0;
+      });
+      ebmlChildren(v,a,b,(id,x,y)=>{
+        if (id!==0xA3 && id!==0xA0) return;
+        const block=(aa,bb)=>{
+          const track=ebmlVint(v,aa); if(!track || aa+track.length+3>bb || track.value!==videoTrack) return;
+          const t=v.getInt16(aa+track.length);
+          times.push((clusterTime+t)*scale/1e9);
+        };
+        if(id===0xA3) block(x,y);
+        else ebmlChildren(v,x,y,(bid,bx,by)=>{if(bid===0xA1) block(bx,by);});
+      });
+    }
+    function segment(a,b) {
+      const clusters=[];
+      ebmlChildren(v,a,b,(id,x,y)=>{
+        if (id===0x1549A966) ebmlChildren(v,x,y,(k,l,r)=>{if(k===0x2AD7B1)scale=ebmlUint(v,l,r)||scale;});
+        else if (id===0x1654AE6B) ebmlChildren(v,x,y,(k,l,r)=>{
+          if (k!==0xAE) return;
+          let type=null, num=null, dur=null;
+          ebmlChildren(v,l,r,(k2,l2,r2)=>{
+            if(k2===0x83)type=ebmlUint(v,l2,r2);
+            else if(k2===0xD7)num=ebmlUint(v,l2,r2);
+            else if(k2===0x23E383)dur=ebmlUint(v,l2,r2);
+          });
+          if(type===1 && videoTrack===null) {videoTrack=num;defaultDuration=dur;}
+        });
+        else if (id===0x1F43B675 && clusters.length<8) clusters.push([x,y]);
+      });
+      if (!defaultDuration && videoTrack!==null) for (const [x,y] of clusters) inCluster(x,y);
+    }
+    // Unknown-size segment is common; handle it without assuming its length fits the byte prefix.
+    let p=0;
+    while (p+8<=v.byteLength) {
+      const id=ebmlVint(v,p,true), sz=id && ebmlVint(v,p+id.length);
+      if(!sz)break;
+      const a=p+id.length+sz.length;
+      const allOnes=sz.value===Math.pow(2,7*sz.length)-1;
+      const b=allOnes ? v.byteLength : Math.min(v.byteLength,a+sz.value);
+      if(id.value===0x18538067) {segment(a,b);break;}
+      if(b<=p)break;p=b;
+    }
+    if(defaultDuration) return result(1e9/defaultDuration,'WebM/MKV track duration');
+    const ds=[];
+    times.sort((a,b)=>a-b);
+    for(let i=1;i<times.length;i++) {const d=times[i]-times[i-1];if(d>0.001 && d<10)ds.push(d);}
+    if(ds.length<5) return null;
+    ds.sort((a,b)=>a-b);
+    // Decode / timestamp gaps can be multiples of the frame period; use shorter half.
+    const short=ds.slice(0,Math.max(3,Math.ceil(ds.length/2)));
+    const median=short[Math.floor(short.length/2)];
+    const variable = ds[ds.length-1]/median > 1.1;
+    // For VFR, report average frames/time, not its fastest instantaneous rate.
+    const average = (times[times.length-1]-times[0])/(times.length-1);
+    return result(1/(variable ? average : median),'WebM/MKV presentation timestamps',variable);
+  }
+  async function avi() {
+    const v=await bytes(0,Math.min(file.size,16*1024*1024));
+    if(v.byteLength<12 || fourcc(v,0)!=='RIFF' || fourcc(v,8)!=='AVI ')return null;
+    let detected=null;
+    function chunks(a,b,depth) {
+      if(depth>8)return;
+      let p=a;
+      while(p+8<=b) {
+        const kind=fourcc(v,p),len=v.getUint32(p+4,true);
+        const end=p+8+len;
+        if(!Number.isSafeInteger(end) || end>b || end<=p)break;
+        if ((kind==='RIFF'||kind==='LIST')&&len>=4) {
+          const label=fourcc(v,p+8);
+          if(label==='hdrl'||label==='strl')chunks(p+12,end,depth+1);
+        } else if(kind==='strh' && len>=28 && fourcc(v,p+8)==='vids') {
+          const scale=v.getUint32(p+8+20,true),rate=v.getUint32(p+8+24,true);
+          if(scale && !detected)detected=result(rate/scale,'AVI stream header');
+        }
+        p=end+(len&1);
+      }
+    }
+    chunks(12,v.byteLength,0);
+    return detected;
+  }
+
+  try {
+    const lead=await bytes(0,Math.min(12,file.size));
+    if(lead.byteLength>=8 && ['ftyp','moov','wide','free'].includes(fourcc(lead,4)))return await mp4();
+    if(lead.byteLength>=4 && lead.getUint32(0)===0x1A45DFA3)return await webm();
+    if(lead.byteLength>=12 && fourcc(lead,0)==='RIFF')return await avi();
+    // MOV sometimes begins with non-standard quicktime boxes, including 'skip'.
+    if(/\.(mov|mp4|m4v|3gp|heic)$/i.test(name))return await mp4();
+  } catch(err) { console.warn('FPS metadata read failed:',err); }
+  return null;
+}
+  let fpsFileUrl = null;
+  let fpsLoadSequence = 0;
+  let fpsUserEdited = false;
+
+  function showFPSResult(info) {
+    if (fpsUserEdited) return;
+    const fps = info && Number(info.fps);
+    const usable = Number.isFinite(fps) && fps >= 0.1 && fps <= 1000;
+    detectedFPS = usable ? fps : null;
+    // Keep fractional NTSC rates (e.g. 30000/1001), instead of rounding to an integer.
+    fpsInput.value = usable ? String(Number(fps.toFixed(6))) : '25';
+    const decoderProblem = Boolean(video.error);
+    const uncertain = !usable || !info.reliable || decoderProblem;
+    fpsWarn.textContent = uncertain ? '⚠' : '✓';
+    fpsWarn.style.visibility = 'visible';
+    fpsWarn.style.color = uncertain ? '#b45309' : '#047857';
+    const explanation = !usable
+      ? 'Cannot determine FPS from the file or decoded frames. 25 is a fallback, NOT a detected FPS. Edit FPS manually.'
+      : info.variable
+        ? `Variable frame rate: ${fps.toFixed(6)} is an average from ${info.source}. A single FPS cannot precisely map every frame. Manual FPS is available.`
+        : `${fps.toFixed(6)} FPS detected from ${info.source}${info.reliable ? '' : ' (estimated; verify if frame accuracy matters)'}. You can edit FPS manually.`;
+    const fullExplanation = explanation + (decoderProblem ? ' This browser cannot decode the video; try transcoding to a supported codec/container.' : '');
+    fpsWarn.title = fullExplanation;
+    fpsInput.title = fullExplanation;
+    fpsInput.placeholder = '';
+    updateFrameLabels();
+    scheduleTimeline();
+  }
+
+  // For formats without readable timing metadata, use *presentation timestamps* of
+  // decoded frames. Unlike playback frame counts / entire video duration, this
+  // measures the actual interval between adjacent presented video frames.
+  async function probeDecodedFPS(loadId) {
+    if (!video.requestVideoFrameCallback || loadId !== fpsLoadSequence) return null;
+    if (video.readyState < HTMLMediaElement.HAVE_METADATA) {
+      await Promise.race([
+        new Promise(resolve => {
+          video.addEventListener('loadedmetadata', resolve, { once: true });
+          video.addEventListener('error', resolve, { once: true });
+        }),
+        new Promise(resolve => setTimeout(resolve, 5000))
+      ]);
+    }
+    if (loadId !== fpsLoadSequence || video.error || video.readyState < 1) return null;
+    const startedTime = video.currentTime;
+    const wasPaused = video.paused;
+    const wasMuted = video.muted;
+    let intervened = false;
+    const markInteraction = () => { intervened = true; };
+    document.addEventListener('pointerdown', markInteraction, { capture: true });
+    document.addEventListener('keydown', markInteraction, { capture: true });
+    let frameCallbackId = null;
+    const seen = [];
+    try {
+      if (wasPaused) {
+        video.muted = true;
+        await video.play();
+      }
+      await new Promise(resolve => {
+        let timer = null;
+        const finish = () => {
+          clearTimeout(timer);
+          if (frameCallbackId !== null && video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(frameCallbackId);
+          frameCallbackId = null;
+          resolve();
+        };
+        const frame = (_now, metadata) => {
+          if (loadId !== fpsLoadSequence || intervened) { finish(); return; }
+          const timestamp = metadata && metadata.mediaTime;
+          if (Number.isFinite(timestamp) && (!seen.length || timestamp !== seen[seen.length-1])) seen.push(timestamp);
+          if (seen.length >= 65) finish();
+          else frameCallbackId = video.requestVideoFrameCallback(frame);
+        };
+        timer = setTimeout(finish, 2000);
+        frameCallbackId = video.requestVideoFrameCallback(frame);
+      });
+    } catch (_) {
+      // Browser may block autoplay or refuse to decode an unsupported container.
+    } finally {
+      document.removeEventListener('pointerdown', markInteraction, true);
+      document.removeEventListener('keydown', markInteraction, true);
+      if (loadId === fpsLoadSequence && wasPaused && !intervened) {
+        video.pause();
+        video.muted = wasMuted;
+        if (Number.isFinite(startedTime)) video.currentTime = startedTime;
+      } else if (loadId === fpsLoadSequence && wasPaused) {
+        // Don't undo a user's deliberate playback/seek interaction.
+        video.muted = wasMuted;
+      }
+    }
+    if (loadId !== fpsLoadSequence || seen.length < 8) return null;
+    const gaps = [];
+    for (let i = 1; i < seen.length; i++) {
+      const delta = seen[i] - seen[i-1];
+      if (delta > 0.001 && delta < 10) gaps.push(delta);
+    }
+    if (gaps.length < 7) return null;
+    gaps.sort((a,b)=>a-b);
+    // Drop long gaps caused by skipped rendering, then take the median.
+    const small = gaps.slice(0, Math.max(4, Math.ceil(gaps.length / 2)));
+    const delta = small[Math.floor(small.length/2)];
+    const fps = 1 / delta;
+    if (!Number.isFinite(fps) || fps < 0.1 || fps > 1000) return null;
+    return { fps, source: 'decoded presentation timestamps', reliable: false,
+      variable: gaps[Math.floor(gaps.length * 0.75)] > delta * 1.12 };
+  }
+
+  async function loadVideoFile(file) {
+    if (!file) return;
+    if (window.yoloVideoChanging) window.yoloVideoChanging();
+    const loadId = ++fpsLoadSequence;
+    video.pause();
+    if (fpsFileUrl) URL.revokeObjectURL(fpsFileUrl);
+    uploadedFilename = file.name;
+    detectedFPS = null;
+    fpsUserEdited = false;
+    fpsInput.value = '';
+    fpsInput.placeholder = 'Detecting…';
+    fpsWarn.textContent = '…';
+    fpsWarn.style.color = '#666';
+    fpsWarn.style.visibility = 'visible';
+    fpsWarn.title = 'Reading the video timing information…';
+    fpsFileUrl = URL.createObjectURL(file);
+    video.src = fpsFileUrl;
+    video.load();
+    scheduleTimeline();
+    let found = await inspectVideoFPS(file);
+    if (loadId !== fpsLoadSequence) return;
+    if (!found) found = await probeDecodedFPS(loadId);
+    if (loadId !== fpsLoadSequence) return;
+    showFPSResult(found);
+  }
+
+  video.addEventListener('loadedmetadata', () => {
+    resetCanvasSize();
+    drawFrameOverlay();
+    updateFrameLabels();
+    scheduleTimeline();
+  });
+  video.addEventListener('error', () => {
+    if (video.error) {
+      fpsWarn.style.visibility = 'visible';
+      fpsWarn.textContent = '⚠';
+      fpsWarn.style.color = '#b45309';
+      const explanation = 'The browser cannot decode this video. FPS metadata may still be readable. Convert the video to a browser-supported codec/container to annotate it.';
+      fpsWarn.title = explanation;
+      fpsInput.title = explanation;
+    }
+  });
+  fileInput.addEventListener('change', e => loadVideoFile(e.target.files && e.target.files[0]));
+
+  // Drag & drop support for the whole document
+  ['dragenter','dragover'].forEach(evt => document.addEventListener(evt, (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }));
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const files = Array.from(e.dataTransfer.files || []);
+    if (!files.length) return;
+
+    // Use exactly the same FPS-detection path as the file picker.
+    const videoFile = files.find(file => file.type.startsWith('video/') || /\.(mp4|mov|m4v|3gp|3g2|avi|webm|mkv|ogv|mpeg|mpg|ts|mts|m2t|m2ts|mxf|wmv|flv|vob)$/i.test(file.name));
+    if (videoFile) {
+      try {
+        const transfer = new DataTransfer();
+        transfer.items.add(videoFile);
+        fileInput.files = transfer.files;
+      } catch (_) { /* Some browsers disallow programmatic file-picker updates. */ }
+      loadVideoFile(videoFile);
+    }
+
+    // Handle annotation files (all .json/.csv)
+    const annoFiles = files.filter(file => /\.(json|csv)$/i.test(file.name) || /json|csv/.test(file.type));
+    if (annoFiles.length) {
+      const replace = confirm('Import annotations from dropped file(s). Replace existing annotations?\nOK = Replace, Cancel = Merge');
+      annoFiles.forEach(f => importAnnotationsFile(f, replace));
+    }
+  });
+
+  // Import controls
+  importBtn.addEventListener('click', () => {
+    if (importInput.files && importInput.files[0]) {
+      const file = importInput.files[0];
+      const replace = confirm('Replace existing annotations?\nOK = Replace, Cancel = Merge');
+      importAnnotationsFile(file, replace);
+    } else {
+      alert('Please choose a JSON or CSV file to import.');
+    }
+  });
+
+  function importAnnotationsFile(file, replace) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const name = file.name.toLowerCase();
+        if (name.endsWith('.json')) {
+          const text = reader.result;
+          loadAnnotationsFromJsonText(String(text), replace);
+        } else if (name.endsWith('.csv')) {
+          const text = reader.result;
+          loadAnnotationsFromCsvText(String(text), replace);
+        } else if (/json/.test(file.type)) {
+          const text = reader.result;
+          loadAnnotationsFromJsonText(String(text), replace);
+        } else if (/csv/.test(file.type) || name.includes('.csv')) {
+          const text = reader.result;
+          loadAnnotationsFromCsvText(String(text), replace);
+        } else {
+          alert('Unsupported annotation file: ' + file.name);
+        }
+      } catch(err) {
+        console.error('Import failed', err);
+        alert('Failed to import annotations: ' + err.message);
+      }
+    };
+    reader.onerror = () => alert('Failed to read file: ' + file.name);
+    reader.readAsText(file);
+  }
+
+  function loadAnnotationsFromJsonText(text, replace) {
+    const data = JSON.parse(text);
+    // Accept multiple shapes
+    // 1) { meta, markers: [ { frame, time, markers: [ {type,...} ] } ] }
+    // 2) [ { frame, time, points: [ {x,y} ] } ] -> convert to type 'point'
+    // 3) { [frame]: [ {x,y} ] } -> convert to type 'point'
+
+    const incoming = {};
+    if (Array.isArray(data)) {
+      data.forEach(fr => {
+        const frame = Math.round(Number(fr.frame));
+        if (!isFinite(frame)) return;
+        if (!incoming[frame]) incoming[frame] = [];
+        const arr = fr.markers || fr.points || [];
+        arr.forEach(m => {
+          incoming[frame].push(normalizeMarker(m));
+        });
+      });
+    } else if (data && Array.isArray(data.markers)) {
+      data.markers.forEach(fr => {
+        const frame = Math.round(Number(fr.frame));
+        if (!isFinite(frame)) return;
+        if (!incoming[frame]) incoming[frame] = [];
+        const arr = fr.markers || fr.points || [];
+        arr.forEach(m => {
+          incoming[frame].push(normalizeMarker(m));
+        });
+      });
+      // If FPS exists in meta, set it (hint only)
+      if (data.meta && data.meta.fps && isFinite(data.meta.fps)) {
+        fpsInput.value = Number(data.meta.fps);
+        fpsUserEdited = true;
+        fpsWarn.style.visibility = 'hidden';
+      }
+    } else if (data && typeof data === 'object') {
+      Object.keys(data).forEach(k => {
+        const frame = Math.round(Number(k));
+        if (!isFinite(frame)) return;
+        if (!incoming[frame]) incoming[frame] = [];
+        const arr = data[k] || [];
+        arr.forEach(m => incoming[frame].push(normalizeMarker(m)));
+      });
+    }
+
+    applyImportedMarkers(incoming, replace);
+  }
+
+  function loadAnnotationsFromCsvText(text, replace) {
+    const lines = String(text).split(/\r?\n/).filter(l => l.trim().length);
+    if (!lines.length) return;
+    const header = lines[0].split(',').map(s => s.trim());
+    const rows = lines.slice(1);
+    const incoming = {};
+
+    // Detect format: new has 'type' in header; old has 'point_index' without 'type'
+  const idx = (name) => header.indexOf(name);
+  const hasType = idx('type') !== -1;
+  // support alternative px/py column names when x/y are missing
+  const xIndexFallback = idx('x') !== -1 ? idx('x') : idx('px');
+  const yIndexFallback = idx('y') !== -1 ? idx('y') : idx('py');
+  // color and tag indices (available for both formats if present)
+  const rIdxAny = idx('r') !== -1 ? idx('r') : idx('red');
+  const gIdxAny = idx('g') !== -1 ? idx('g') : idx('green');
+  const bIdxAny = idx('b') !== -1 ? idx('b') : idx('blue');
+  const aIdxAny = idx('a') !== -1 ? idx('a') : idx('alpha');
+  const tagIdxAny = idx('tag') !== -1 ? idx('tag') : idx('label');
+  const tagNameIdxAny = idx('tag_name') !== -1 ? idx('tag_name') : -1;
+
+    if (hasType) {
+      const fi = idx('frame');
+      const ti = idx('time_seconds');
+      const mi = idx('marker_index');
+      const ty = idx('type');
+  const x = idx('x');
+  const y = idx('y');
+  const x1 = idx('x1');
+  const y1 = idx('y1');
+  const x2 = idx('x2');
+  const y2 = idx('y2');
+  const cx = idx('cx');
+  const cy = idx('cy');
+  const rad = idx('radius');
+      const rIdx = idx('r') !== -1 ? idx('r') : idx('red');
+      const gIdx = idx('g') !== -1 ? idx('g') : idx('green');
+      const bIdx = idx('b') !== -1 ? idx('b') : idx('blue');
+      const aIdx = idx('a') !== -1 ? idx('a') : idx('alpha');
+  const tagIdx = idx('tag') !== -1 ? idx('tag') : idx('label');
+  const tagNameIdx = idx('tag_name') !== -1 ? idx('tag_name') : -1;
+      rows.forEach(line => {
+        const cols = line.split(',');
+        const frame = Math.round(Number(cols[fi]));
+        if (!isFinite(frame)) return;
+        const type = (cols[ty] || 'point').trim();
+        if (!incoming[frame]) incoming[frame] = [];
+        if (type === 'point') {
+          const xi = (x !== -1) ? x : xIndexFallback;
+          const yi = (y !== -1) ? y : yIndexFallback;
+          const m = { type: 'point', x: num(cols[xi]), y: num(cols[yi]) };
+          if (rIdx !== -1) m.r = num(cols[rIdx]);
+          if (gIdx !== -1) m.g = num(cols[gIdx]);
+          if (bIdx !== -1) m.b = num(cols[bIdx]);
+          m.a = (aIdx !== -1 && cols[aIdx] !== undefined && cols[aIdx] !== '') ? Number(cols[aIdx]) : DEFAULT_ALPHA;
+          if (tagIdx !== -1 && cols[tagIdx]) m.tag = cols[tagIdx];
+          if (tagNameIdx !== -1 && cols[tagNameIdx]) m.tag_name = cols[tagNameIdx];
+          incoming[frame].push(m);
+        } else if (type === 'box') {
+          // Prefer explicit x1/y1 columns if present, fallback to x/y
+          const x1i = (x1 !== -1) ? x1 : x;
+          const y1i = (y1 !== -1) ? y1 : y;
+          const m = { type: 'box', x1: num(cols[x1i]), y1: num(cols[y1i]), x2: num(cols[x2]), y2: num(cols[y2]) };
+          if (rIdx !== -1) m.r = num(cols[rIdx]);
+          if (gIdx !== -1) m.g = num(cols[gIdx]);
+          if (bIdx !== -1) m.b = num(cols[bIdx]);
+          m.a = (aIdx !== -1 && cols[aIdx] !== undefined && cols[aIdx] !== '') ? Number(cols[aIdx]) : DEFAULT_ALPHA;
+          if (tagIdx !== -1 && cols[tagIdx]) m.tag = cols[tagIdx];
+          if (tagNameIdx !== -1 && cols[tagNameIdx]) m.tag_name = cols[tagNameIdx];
+          incoming[frame].push(m);
+        } else if (type === 'circle') {
+          // Circle centers may be exported into x,y (preferred) or cx,cy (legacy); also accept px/py
+          const centerXIndex = (x !== -1) ? x : ((cx !== -1) ? cx : xIndexFallback);
+          const centerYIndex = (y !== -1) ? y : ((cy !== -1) ? cy : yIndexFallback);
+          const m = { type: 'circle', cx: num(cols[centerXIndex]), cy: num(cols[centerYIndex]), radius: num(cols[rad]) };
+          if (rIdx !== -1) m.r = num(cols[rIdx]);
+          if (gIdx !== -1) m.g = num(cols[gIdx]);
+          if (bIdx !== -1) m.b = num(cols[bIdx]);
+          m.a = (aIdx !== -1 && cols[aIdx] !== undefined && cols[aIdx] !== '') ? Number(cols[aIdx]) : DEFAULT_ALPHA;
+          if (tagIdx !== -1 && cols[tagIdx]) m.tag = cols[tagIdx];
+          if (tagNameIdx !== -1 && cols[tagNameIdx]) m.tag_name = cols[tagNameIdx];
+          incoming[frame].push(m);
+        } else if (type === 'square' || type === 'triangle') {
+          // Square or triangle: center in x,y (or cx,cy) and radius is half-side
+          const centerXIndexS = (x !== -1) ? x : ((cx !== -1) ? cx : xIndexFallback);
+          const centerYIndexS = (y !== -1) ? y : ((cy !== -1) ? cy : yIndexFallback);
+          const ms = { type, cx: num(cols[centerXIndexS]), cy: num(cols[centerYIndexS]), radius: num(cols[rad]) };
+          if (rIdx !== -1) ms.r = num(cols[rIdx]);
+          if (gIdx !== -1) ms.g = num(cols[gIdx]);
+          if (bIdx !== -1) ms.b = num(cols[bIdx]);
+          ms.a = (aIdx !== -1 && cols[aIdx] !== undefined && cols[aIdx] !== '') ? Number(cols[aIdx]) : DEFAULT_ALPHA;
+          if (tagIdx !== -1 && cols[tagIdx]) ms.tag = cols[tagIdx];
+          if (tagNameIdx !== -1 && cols[tagNameIdx]) ms.tag_name = cols[tagNameIdx];
+          incoming[frame].push(ms);
+        }
+      });
+    } else {
+      // Old format: frame,time_seconds,point_index,x,y
+      const fi = idx('frame');
+      const x = idx('x') !== -1 ? idx('x') : idx('px');
+      const y = idx('y') !== -1 ? idx('y') : idx('py');
+      rows.forEach(line => {
+        const cols = line.split(',');
+        const frame = Math.round(Number(cols[fi]));
+        if (!isFinite(frame)) return;
+        if (!incoming[frame]) incoming[frame] = [];
+        const m = { type: 'point', x: num(cols[x]), y: num(cols[y]) };
+        if (rIdxAny !== -1) m.r = num(cols[rIdxAny]);
+        if (gIdxAny !== -1) m.g = num(cols[gIdxAny]);
+        if (bIdxAny !== -1) m.b = num(cols[bIdxAny]);
+        m.a = (aIdxAny !== -1 && cols[aIdxAny] !== undefined && cols[aIdxAny] !== '') ? Number(cols[aIdxAny]) : DEFAULT_ALPHA;
+        if (tagIdxAny !== -1 && cols[tagIdxAny]) m.tag = cols[tagIdxAny];
+        if (tagNameIdxAny !== -1 && cols[tagNameIdxAny]) m.tag_name = cols[tagNameIdxAny];
+        incoming[frame].push(m);
+      });
+    }
+
+    applyImportedMarkers(incoming, replace);
+  }
+
+  function num(v) { const n = Number(v); return isFinite(n) ? Math.round(n) : 0; }
+
+  function normalizeMarker(m) {
+    if (!m) return null;
+    if (!m.type) {
+      // accept alternative px/py fields when x/y missing
+      const xVal = (isFinite(m.x) ? m.x : (isFinite(m.px) ? m.px : undefined));
+      const yVal = (isFinite(m.y) ? m.y : (isFinite(m.py) ? m.py : undefined));
+      if (isFinite(xVal) && isFinite(yVal)) return { type: 'point', x: num(xVal), y: num(yVal) };
+      // otherwise ignore
+      return null;
+    }
+    if (m.type === 'point') {
+      const xVal = (isFinite(m.x) ? m.x : (isFinite(m.px) ? m.px : undefined));
+      const yVal = (isFinite(m.y) ? m.y : (isFinite(m.py) ? m.py : undefined));
+      const point = { type: 'point', x: num(xVal), y: num(yVal) };
+      // color and tag support
+      if (isFinite(m.r)) point.r = num(m.r);
+      if (isFinite(m.g)) point.g = num(m.g);
+      if (isFinite(m.b)) point.b = num(m.b);
+      point.a = isFinite(m.a) ? Number(m.a) : DEFAULT_ALPHA;
+      if (m.tag) point.tag = String(m.tag);
+      if (m.tag_name) point.tag_name = String(m.tag_name);
+      return point;
+    }
+    if (m.type === 'box') {
+      // Accept explicit x1/y1 or legacy x/y/px/py for the first corner
+      const x1v = (isFinite(m.x1) ? m.x1 : (isFinite(m.x) ? m.x : (isFinite(m.px) ? m.px : undefined)));
+      const y1v = (isFinite(m.y1) ? m.y1 : (isFinite(m.y) ? m.y : (isFinite(m.py) ? m.py : undefined)));
+      const box = { type: 'box', x1: num(x1v), y1: num(y1v), x2: num(m.x2), y2: num(m.y2) };
+      // preserve explicit color if present
+      if (isFinite(m.r)) box.r = num(m.r);
+      if (isFinite(m.g)) box.g = num(m.g);
+      if (isFinite(m.b)) box.b = num(m.b);
+      box.a = isFinite(m.a) ? Number(m.a) : DEFAULT_ALPHA;
+      if (m.tag) box.tag = String(m.tag);
+      if (m.tag_name) box.tag_name = String(m.tag_name);
+      return box;
+    }
+    if (m.type === 'circle') {
+      // accept either cx/cy or x/y (or px/py) in imported data
+      const cxv = (isFinite(m.cx) ? m.cx : (isFinite(m.x) ? m.x : (isFinite(m.px) ? m.px : undefined)));
+      const cyv = (isFinite(m.cy) ? m.cy : (isFinite(m.y) ? m.y : (isFinite(m.py) ? m.py : undefined)));
+      const c = { type: 'circle', cx: num(cxv), cy: num(cyv), radius: num(m.radius) };
+      if (isFinite(m.r)) c.r = num(m.r);
+      if (isFinite(m.g)) c.g = num(m.g);
+      if (isFinite(m.b)) c.b = num(m.b);
+      c.a = isFinite(m.a) ? Number(m.a) : DEFAULT_ALPHA;
+      if (m.tag) c.tag = String(m.tag);
+      if (m.tag_name) c.tag_name = String(m.tag_name);
+      return c;
+    }
+    if (m.type === 'square' || m.type === 'triangle') {
+      // accept either cx/cy or x/y (or px/py) in imported data
+      const cxv = (isFinite(m.cx) ? m.cx : (isFinite(m.x) ? m.x : (isFinite(m.px) ? m.px : undefined)));
+      const cyv = (isFinite(m.cy) ? m.cy : (isFinite(m.y) ? m.y : (isFinite(m.py) ? m.py : undefined)));
+      const s = { type: m.type, cx: num(cxv), cy: num(cyv), radius: num(m.radius) };
+      if (isFinite(m.r)) s.r = num(m.r);
+      if (isFinite(m.g)) s.g = num(m.g);
+      if (isFinite(m.b)) s.b = num(m.b);
+      s.a = isFinite(m.a) ? Number(m.a) : DEFAULT_ALPHA;
+      if (m.tag) s.tag = String(m.tag);
+      if (m.tag_name) s.tag_name = String(m.tag_name);
+      return s;
+    }
+    return null;
+  }
+
+  function applyImportedMarkers(incoming, replace) {
+    if (replace) {
+      for (const k in markers) delete markers[k];
+    }
+    Object.keys(incoming).forEach(k => {
+      const frame = Number(k);
+      if (!markers[frame]) markers[frame] = [];
+      incoming[frame].forEach(m => {
+        if (!m) return;
+        // ensure color and tag mapping
+        if (m.tag) {
+          const tag = String(m.tag);
+          if (!tagMap[tag]) {
+            tagMap[tag] = { tag_name: tag, color: assignColorForTag(tag) };
+          }
+          // If incoming marker provided a human-readable tag_name, preserve it
+          if (m.tag_name) tagMap[tag].tag_name = String(m.tag_name);
+          const c = tagMap[tag].color;
+          if (!Number.isFinite(m.r)) m.r = c.r;
+          if (!Number.isFinite(m.g)) m.g = c.g;
+          if (!Number.isFinite(m.b)) m.b = c.b;
+          m.a = Number.isFinite(m.a) ? m.a : c.a;
+        } else {
+          // assign default green color if none provided
+          if (!Number.isFinite(m.r)) m.r = 0;
+          if (!Number.isFinite(m.g)) m.g = 255;
+          if (!Number.isFinite(m.b)) m.b = 0;
+          m.a = Number.isFinite(m.a) ? m.a : DEFAULT_ALPHA;
+        }
+        markers[frame].push(m);
+      });
+    });
+    drawFrameOverlay();
+    updateFrameLabels();
+    updateTagMappingUI();
+    scheduleTimeline();
+  }
+
+  // Canvas mouse handlers for drawing markers
+  function getCanvasCoords(ev) {
+    const rect = canvas.getBoundingClientRect();
+    const cssX = ev.clientX - rect.left;
+    const cssY = ev.clientY - rect.top;
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    return { x: cssX * scaleX, y: cssY * scaleY };
+  }
+
+  canvas.addEventListener('mousedown', (ev) => {
+    if (!video.videoWidth || !video.videoHeight) return;
+    const coords = getCanvasCoords(ev);
+    const frame = getCurrentFrameIndex();
+
+    if (ev.shiftKey) {
+      // remove nearest marker within threshold
+      const arr = markers[frame] || [];
+      if (arr.length === 0) return;
+      let bestIdx = -1; let bestDist = Infinity;
+      for (let i=0; i<arr.length; i++){
+        const m = arr[i];
+        let d = Infinity;
+        if (!m.type || m.type === 'point') {
+          d = Math.hypot(m.x - coords.x, m.y - coords.y);
+        } else if (m.type === 'box') {
+          // distance to box center
+          const cx = (m.x1 + m.x2) / 2;
+          const cy = (m.y1 + m.y2) / 2;
+          d = Math.hypot(cx - coords.x, cy - coords.y);
+        } else if (m.type === 'circle' || m.type === 'square' || m.type === 'triangle') {
+          // For both circle and square use center distance for proximity tests
+          const cx = (m.cx !== undefined) ? m.cx : m.x;
+          const cy = (m.cy !== undefined) ? m.cy : m.y;
+          d = Math.hypot(cx - coords.x, cy - coords.y);
+        }
+        if (d < bestDist) { bestDist = d; bestIdx = i; }
+      }
+      if (bestDist < 30) {
+        const removed = arr.splice(bestIdx, 1)[0]; 
+        markers[frame] = arr;
+        undoStack.push({ type: 'remove', frame, point: removed }); 
+        redoStack.length = 0;
+        drawFrameOverlay();
+        scheduleTimeline();
+      }
+      return;
+    }
+
+    // Start drag
+    isDragging = true;
+    dragStartX = coords.x;
+    dragStartY = coords.y;
+    dragCurrentX = coords.x;
+    dragCurrentY = coords.y;
+  });
+
+  // Mouse wheel scrubbing over canvas: step frames up/down
+  canvas.addEventListener('wheel', (e) => {
+    if (!video.videoWidth) return;
+    e.preventDefault();
+    const step = parseInt(frameStepInput.value) || 1;
+    const delta = Math.sign(e.deltaY);
+    let idx = getCurrentFrameIndex() + (delta > 0 ? step : -step);
+    idx = Math.max(0, idx);
+    seekToFrame(idx);
+  }, { passive: false });
+
+  canvas.addEventListener('mousemove', (ev) => {
+    if (!isDragging) return;
+    const coords = getCanvasCoords(ev);
+    dragCurrentX = coords.x;
+    dragCurrentY = coords.y;
+    drawFrameOverlay();
+  });
+
+  canvas.addEventListener('mouseup', (ev) => {
+    if (!isDragging) return;
+    isDragging = false;
+
+    const coords = getCanvasCoords(ev);
+    const frame = getCurrentFrameIndex();
+    const mode = document.querySelector('input[name="annotationMode"]:checked').value;
+
+    if (!markers[frame]) markers[frame] = [];
+
+    const dragDist = Math.hypot(coords.x - dragStartX, coords.y - dragStartY);
+
+    if (mode === 'point') {
+      // Simple click adds a point
+      const pt = { type: 'point', x: Math.round(dragStartX), y: Math.round(dragStartY) };
+      attachTagAndColor(pt);
+      markers[frame].push(pt);
+      undoStack.push({ type: 'add', frame, point: pt });
+      redoStack.length = 0;
+    } else if (mode === 'box') {
+      // Only create box if dragged significantly (more than 5 pixels)
+      if (dragDist > 5) {
+        const box = { 
+          type: 'box', 
+          x1: Math.round(dragStartX), 
+          y1: Math.round(dragStartY), 
+          x2: Math.round(coords.x), 
+          y2: Math.round(coords.y) 
+        };
+        attachTagAndColor(box);
+        markers[frame].push(box);
+        undoStack.push({ type: 'add', frame, point: box });
+        redoStack.length = 0;
+      } else {
+        // Small drag, treat as point click
+        const pt = { type: 'point', x: Math.round(dragStartX), y: Math.round(dragStartY) };
+        attachTagAndColor(pt);
+        markers[frame].push(pt);
+        undoStack.push({ type: 'add', frame, point: pt });
+        redoStack.length = 0;
+      }
+    } else if (mode === 'circle') {
+      // Only create circle if dragged significantly
+      if (dragDist > 5) {
+        const circle = { 
+          type: 'circle', 
+          cx: Math.round(dragStartX), 
+          cy: Math.round(dragStartY), 
+          radius: Math.round(dragDist) 
+        };
+        attachTagAndColor(circle);
+        markers[frame].push(circle);
+        undoStack.push({ type: 'add', frame, point: circle });
+        redoStack.length = 0;
+      } else {
+        // Small drag, treat as point click
+        const pt = { type: 'point', x: Math.round(dragStartX), y: Math.round(dragStartY) };
+        attachTagAndColor(pt);
+        markers[frame].push(pt);
+        undoStack.push({ type: 'add', frame, point: pt });
+        redoStack.length = 0;
+      }
+    } else if (mode === 'square' || mode === 'triangle') {
+      // Only create square or triangle if dragged significantly
+      if (dragDist > 5) {
+        const square = {
+          type: mode,
+          cx: Math.round(dragStartX),
+          cy: Math.round(dragStartY),
+          radius: Math.round(dragDist)
+        };
+        attachTagAndColor(square);
+        markers[frame].push(square);
+        undoStack.push({ type: 'add', frame, point: square });
+        redoStack.length = 0;
+      } else {
+        // Small drag, treat as point click
+        const pt = { type: 'point', x: Math.round(dragStartX), y: Math.round(dragStartY) };
+        attachTagAndColor(pt);
+        markers[frame].push(pt);
+        undoStack.push({ type: 'add', frame, point: pt });
+        redoStack.length = 0;
+      }
+    }
+
+    drawFrameOverlay();
+    scheduleTimeline();
+  });
+
+  canvas.addEventListener('mouseleave', () => {
+    if (isDragging) {
+      isDragging = false;
+      drawFrameOverlay();
+    }
+  });
+
+  // Export JSON or CSV
+  exportBtn.addEventListener('click', () => {
+    const wantCsv = exportFormatCsv.checked;
+    const fps = estimateFPS();
+    const out = [];
+    
+    // Build array of {frame, time, markers:[...]}
+    for (const k of Object.keys(markers).sort((a,b)=>Number(a)-Number(b))) {
+      const markerArr = markers[k];
+      if (!markerArr || markerArr.length === 0) continue;
+      const frameNum = Number(k);
+      const timeSec = +(frameNum / fps).toFixed(4);
+      
+      // Keep full marker data with type information
+      out.push({ frame: frameNum, time: timeSec, markers: markerArr });
+    }
+    
+    // produce a safe filename base from uploaded filename or default
+    function safeBaseName(name) {
+      if (!name) return 'markers';
+      // strip extension and unsafe chars
+      const base = name.replace(/\.[^.]+$/, '');
+      return base.replace(/[^a-zA-Z0-9-_\.]/g, '_');
+    }
+    const base = safeBaseName(uploadedFilename);
+    // local YYYYMMDD_HHMMSS
+    const dt = new Date();
+    const pad = (n, z=2) => String(n).padStart(z,'0');
+    const tsForName = `${dt.getFullYear()}${pad(dt.getMonth()+1)}${pad(dt.getDate())}_${pad(dt.getHours())}${pad(dt.getMinutes())}${pad(dt.getSeconds())}`;
+    const outNameBase = `${base}_${tsForName}`;
+    
+    if (wantCsv) {
+  // CSV columns: frame,time_seconds,marker_index,type,x,y,x1,y1,x2,y2,radius,r,g,b,a,tag,tag_name
+  let rows = ['frame,time_seconds,marker_index,type,x,y,x1,y1,x2,y2,radius,r,g,b,a,tag,tag_name'];
+      out.forEach(item => {
+        item.markers.forEach((m, i) => {
+          const idx = i + 1;
+          const type = m.type || 'point';
+          const cxVal = (m.cx !== undefined) ? m.cx : m.x;
+          const cyVal = (m.cy !== undefined) ? m.cy : m.y;
+          const rVal = (m.r !== undefined) ? m.r : 0;
+          const gVal = (m.g !== undefined) ? m.g : 255;
+          const bVal = (m.b !== undefined) ? m.b : 0;
+          const aVal = (m.a !== undefined) ? m.a : DEFAULT_ALPHA;
+          const tagVal = m.tag || '';
+          const cols = [];
+          cols.push(item.frame);
+          cols.push(item.time);
+          cols.push(idx);
+          cols.push(type);
+          if (type === 'point') {
+            // point: x,y
+            cols.push(m.x);
+            cols.push(m.y);
+            // x1,y1,x2,y2,radius empty
+            cols.push(''); cols.push(''); cols.push(''); cols.push(''); cols.push('');
+          } else if (type === 'box') {
+            // box: x1,y1,x2,y2 (place them in x1,y1,x2,y2 columns)
+            // leave x,y empty for box
+            cols.push(''); cols.push('');
+            cols.push(m.x1); cols.push(m.y1); cols.push(m.x2); cols.push(m.y2);
+            cols.push(''); // radius
+          } else if (type === 'circle') {
+            // circle: center in x,y, radius in radius col
+            cols.push(cxVal); cols.push(cyVal);
+            // x1,y1,x2,y2 empty
+            cols.push(''); cols.push(''); cols.push(''); cols.push('');
+            cols.push(m.radius || '');
+          } else if (type === 'square' || type === 'triangle') {
+            // square: center in x,y, radius is half-side
+            cols.push(cxVal); cols.push(cyVal);
+            // x1,y1,x2,y2 empty
+            cols.push(''); cols.push(''); cols.push(''); cols.push('');
+            cols.push(m.radius || '');
+          } else {
+            // unknown type: leave geometry fields empty
+            cols.push(''); cols.push(''); cols.push(''); cols.push(''); cols.push(''); cols.push(''); cols.push('');
+          }
+          // append color and tag fields
+          cols.push(rVal); cols.push(gVal); cols.push(bVal); cols.push(aVal); cols.push(tagVal);
+          // include tag_name if available (user-editable); leave empty if not edited
+          const tagNameVal = (tagVal && tagMap[tagVal] && tagMap[tagVal].tag_name && tagMap[tagVal].tag_name !== String(tagVal)) ? tagMap[tagVal].tag_name : '';
+          cols.push(tagNameVal);
+          rows.push(cols.join(','));
+        });
+      });
+      const blob = new Blob([rows.join('\n')], { type: 'text/csv' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = outNameBase + '.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } else {
+      // JSON: include metadata and full marker data
+      const exportMeta = {
+        filename: uploadedFilename || null,
+        exported_at: new Date().toISOString(),
+        fps: estimateFPS()
+      };
+      // Normalize markers so circle uses x,y center (not cx/cy) and box uses x1,y1,x2,y2
+      const normalized = out.map(item => ({
+        frame: item.frame,
+        time: item.time,
+        markers: (item.markers || []).map(m => {
+          const type = m.type || 'point';
+          if (type === 'point') {
+            const obj = { type: 'point', x: m.x, y: m.y, r: m.r, g: m.g, b: m.b, a: m.a, tag: m.tag };
+            if (m.tag && tagMap[m.tag] && tagMap[m.tag].tag_name && tagMap[m.tag].tag_name !== String(m.tag)) obj.tag_name = tagMap[m.tag].tag_name;
+            return obj;
+          } else if (type === 'box') {
+            const obj = { type: 'box', x1: m.x1, y1: m.y1, x2: m.x2, y2: m.y2, r: m.r, g: m.g, b: m.b, a: m.a, tag: m.tag };
+            if (m.tag && tagMap[m.tag] && tagMap[m.tag].tag_name && tagMap[m.tag].tag_name !== String(m.tag)) obj.tag_name = tagMap[m.tag].tag_name;
+            return obj;
+          } else if (type === 'circle') {
+            // use x,y for center in exports
+            const cx = (m.cx !== undefined) ? m.cx : m.x;
+            const cy = (m.cy !== undefined) ? m.cy : m.y;
+            const obj = { type: 'circle', x: cx, y: cy, radius: m.radius, r: m.r, g: m.g, b: m.b, a: m.a, tag: m.tag };
+            if (m.tag && tagMap[m.tag] && tagMap[m.tag].tag_name && tagMap[m.tag].tag_name !== String(m.tag)) obj.tag_name = tagMap[m.tag].tag_name;
+            return obj;
+          } else if (type === 'square' || type === 'triangle') {
+            const cx = (m.cx !== undefined) ? m.cx : m.x;
+            const cy = (m.cy !== undefined) ? m.cy : m.y;
+            const obj = { type, x: cx, y: cy, radius: m.radius, r: m.r, g: m.g, b: m.b, a: m.a, tag: m.tag };
+            if (m.tag && tagMap[m.tag] && tagMap[m.tag].tag_name && tagMap[m.tag].tag_name !== String(m.tag)) obj.tag_name = tagMap[m.tag].tag_name;
+            return obj;
+          }
+          return m;
+        })
+      }));
+      const blob = new Blob([JSON.stringify({ meta: exportMeta, markers: normalized }, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = outNameBase + '.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+  });
+
+  // Undo / Redo logic
+  undoBtn.addEventListener('click', () => { performUndo(); });
+  redoBtn.addEventListener('click', () => { performRedo(); });
+
+  function performUndo() {
+    const op = undoStack.pop(); if (!op) return;
+    // helper to compare markers by type/props when reference match fails
+    const markersEqual = (a, b) => {
+      if (!a || !b) return false;
+      if ((a.type || 'point') !== (b.type || 'point')) return false;
+      const t = a.type || 'point';
+      const tagEq = String(a.tag || '') === String(b.tag || '');
+      const colorEq = (Number(a.r||0) === Number(b.r||0)) && (Number(a.g||0) === Number(b.g||0)) && (Number(a.b||0) === Number(b.b||0)) && (Number((a.a!==undefined?a.a:DEFAULT_ALPHA)) === Number((b.a!==undefined?b.a:DEFAULT_ALPHA)));
+  if (t === 'point') return Number(a.x) === Number(b.x) && Number(a.y) === Number(b.y) && tagEq && colorEq;
+  if (t === 'box') return Number(a.x1) === Number(b.x1) && Number(a.y1) === Number(b.y1) && Number(a.x2) === Number(b.x2) && Number(a.y2) === Number(b.y2) && tagEq && colorEq;
+  if (t === 'circle') return Number(a.cx) === Number(b.cx) && Number(a.cy) === Number(b.cy) && Number(a.radius) === Number(b.radius) && tagEq && colorEq;
+  if (t === 'square' || t === 'triangle') return Number(a.cx) === Number(b.cx) && Number(a.cy) === Number(b.cy) && Number(a.radius) === Number(b.radius) && tagEq && colorEq;
+      return false;
+    };
+
+    if (op.type === 'add') {
+      const arr = markers[op.frame] || [];
+      // prefer reference equality (exact object), fallback to property match
+      let idx = arr.indexOf(op.point);
+      if (idx === -1) idx = arr.findIndex(p => markersEqual(p, op.point));
+      if (idx >= 0) arr.splice(idx,1);
+      redoStack.push(op);
+    } else if (op.type === 'remove') {
+      if (!markers[op.frame]) markers[op.frame] = [];
+      // restore at end of array to preserve original ordering roughly
+      markers[op.frame].push(op.point);
+      redoStack.push(op);
+    } else if (op.type === 'clear-frame') {
+      markers[op.frame] = op.prevState || [];
+      redoStack.push(op);
+    } else if (op.type === 'clear-all') {
+      // restore prevState which is a shallow copy
+      for (const k in markers) delete markers[k];
+      Object.assign(markers, op.prevState || {});
+      redoStack.push(op);
+    }
+    drawFrameOverlay();
+    scheduleTimeline();
+  }
+
+  function performRedo() {
+    const op = redoStack.pop(); if (!op) return;
+    const markersEqual = (a, b) => {
+      if (!a || !b) return false;
+      if ((a.type || 'point') !== (b.type || 'point')) return false;
+      const t = a.type || 'point';
+      const tagEq = String(a.tag || '') === String(b.tag || '');
+      const colorEq = (Number(a.r||0) === Number(b.r||0)) && (Number(a.g||0) === Number(b.g||0)) && (Number(a.b||0) === Number(b.b||0)) && (Number((a.a!==undefined?a.a:DEFAULT_ALPHA)) === Number((b.a!==undefined?b.a:DEFAULT_ALPHA)));
+  if (t === 'point') return Number(a.x) === Number(b.x) && Number(a.y) === Number(b.y) && tagEq && colorEq;
+  if (t === 'box') return Number(a.x1) === Number(b.x1) && Number(a.y1) === Number(b.y1) && Number(a.x2) === Number(b.x2) && Number(a.y2) === Number(b.y2) && tagEq && colorEq;
+  if (t === 'circle') return Number(a.cx) === Number(b.cx) && Number(a.cy) === Number(b.cy) && Number(a.radius) === Number(b.radius) && tagEq && colorEq;
+  if (t === 'square' || t === 'triangle') return Number(a.cx) === Number(b.cx) && Number(a.cy) === Number(b.cy) && Number(a.radius) === Number(b.radius) && tagEq && colorEq;
+      return false;
+    };
+
+    if (op.type === 'add') {
+      if (!markers[op.frame]) markers[op.frame] = [];
+      markers[op.frame].push(op.point);
+      undoStack.push(op);
+    } else if (op.type === 'remove') {
+      const arr = markers[op.frame] || [];
+      let idx = arr.indexOf(op.point);
+      if (idx === -1) idx = arr.findIndex(p => markersEqual(p, op.point));
+      if (idx >= 0) arr.splice(idx,1);
+      undoStack.push(op);
+    } else if (op.type === 'clear-frame') {
+      const prev = markers[op.frame];
+      op.prevState = prev;
+      delete markers[op.frame];
+      undoStack.push(op);
+    } else if (op.type === 'clear-all') {
+      const prev = {};
+      for (const k in markers) prev[k] = markers[k];
+      for (const k in markers) delete markers[k];
+      undoStack.push(op);
+    }
+    drawFrameOverlay();
+    scheduleTimeline();
+  }
+
+  // Keyboard shortcuts
+  // Left/Right: prev/next frame, Space: play/pause, Backspace: delete nearest, Escape: clear markers for current frame
+  document.addEventListener('keydown', (e) => {
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return; // don't hijack typing
+
+    // track alnum keys for tagging while clicking
+    if (/^[A-Za-z0-9]$/.test(e.key)) {
+      lastKeyPressed = e.key;
+      return;
+    }
+
+    if (e.key === 'ArrowLeft') { e.preventDefault(); prevBtn.click(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); nextBtn.click(); }
+    else if (e.key === ' ') { e.preventDefault(); playPauseBtn.click(); }
+    else if (e.key === 'Backspace') { e.preventDefault(); // delete nearest marker to mouse (or center)
+      const rect = canvas.getBoundingClientRect();
+      const mx = (lastMousePos.x !== undefined) ? lastMousePos.x : rect.left + rect.width/2;
+      const my = (lastMousePos.y !== undefined) ? lastMousePos.y : rect.top + rect.height/2;
+      const cssX = mx - rect.left; const cssY = my - rect.top;
+      const scaleX = canvas.width / rect.width; const scaleY = canvas.height / rect.height;
+      const x = cssX * scaleX; const y = cssY * scaleY;
+      const frame = getCurrentFrameIndex();
+      const arr = markers[frame] || [];
+      if (arr.length === 0) return;
+      let bestIdx = -1; let bestDist = Infinity;
+      for (let i=0; i<arr.length; i++){
+        const m = arr[i];
+        let d = Infinity;
+        if (!m.type || m.type === 'point') {
+          d = Math.hypot(m.x - x, m.y - y);
+        } else if (m.type === 'box') {
+          const cx = (m.x1 + m.x2) / 2;
+          const cy = (m.y1 + m.y2) / 2;
+          d = Math.hypot(cx - x, cy - y);
+        } else if (m.type === 'circle' || m.type === 'square' || m.type === 'triangle') {
+          const cx = (m.cx !== undefined) ? m.cx : m.x;
+          const cy = (m.cy !== undefined) ? m.cy : m.y;
+          d = Math.hypot(cx - x, cy - y);
+        }
+        if (d < bestDist) { bestDist = d; bestIdx = i; }
+      }
+      if (bestDist < 40) {
+        const removed = arr.splice(bestIdx, 1)[0];
+        markers[frame] = arr;
+        undoStack.push({ type: 'remove', frame, point: removed });
+        redoStack.length = 0;
+        drawFrameOverlay();
+        scheduleTimeline();
+      }
+    }
+    else if (e.key === 'Escape') { e.preventDefault(); // clear current frame markers
+      const f = getCurrentFrameIndex();
+      if (markers[f]) {
+        const prev = markers[f].slice();
+        undoStack.push({ type:'clear-frame', frame:f, prevState: prev });
+        redoStack.length = 0;
+        delete markers[f];
+        drawFrameOverlay();
+        scheduleTimeline();
+      }
+    }
+  });
+
+  // clear lastKeyPressed on keyup
+  document.addEventListener('keyup', (e) => {
+    if (/^[A-Za-z0-9]$/.test(e.key)) lastKeyPressed = null;
+  });
+
+  // track last mouse pos over canvas for keyboard delete
+  let lastMousePos = {};
+  canvas.addEventListener('mousemove', (ev) => { lastMousePos.x = ev.clientX; lastMousePos.y = ev.clientY; });
+
+  clearBtn.addEventListener('click', () => {
+    const prev = {};
+    for (const k in markers) prev[k] = markers[k];
+    undoStack.push({ type: 'clear-all', prevState: prev });
+    for (const k in markers) delete markers[k];
+    drawFrameOverlay();
+    scheduleTimeline();
+  });
+
+  // goto frame
+  gotoFrameBtn.addEventListener('click', () => {
+    const v = parseInt(gotoFrameInput.value);
+    if (!isFinite(v) || v < 0) return;
+    seekToFrame(v);
+  });
+  firstFrameBtn.addEventListener('click', () => { seekToFrame(0); });
+
+  // Manual changes must never be overwritten by an in-flight metadata probe.
+  fpsWarn.addEventListener('dblclick', () => fpsInput.focus());
+  fpsInput.addEventListener('input', () => {
+    fpsUserEdited = true;
+    const fps = Number(fpsInput.value);
+    const valid = fpsInput.value.trim() !== '' && Number.isFinite(fps) && fps >= 0.1 && fps <= 1000;
+    fpsWarn.style.visibility = valid ? 'hidden' : 'visible';
+    if (!valid) {
+      fpsWarn.textContent = '⚠';
+      fpsWarn.style.color = '#b45309';
+      fpsWarn.title = 'Enter a valid FPS between 0.1 and 1000. Until then, detection or fallback FPS is used.';
+    }
+    updateFrameLabels();
+    scheduleTimeline();
+  });
+
+  // small UI update loop to keep labels updated when video playing or seeking
+  setInterval(() => {
+    if (video.readyState >= 2) {
+      updateFrameLabels();
+    }
+  }, 250);
+
+  // Tag mapping UI
+  const toggleTagMapBtn = document.getElementById('toggleTagMap');
+  const tagMapList = document.getElementById('tagMapList');
+  function updateTagMappingUI() {
+    const keys = Object.keys(tagMap);
+    if (!keys.length) {
+      document.getElementById('tagMappingContainer').style.display = 'none';
+      return;
+    }
+    document.getElementById('tagMappingContainer').style.display = 'block';
+    tagMapList.innerHTML = '';
+    keys.forEach(tag => {
+      const row = document.createElement('div');
+      row.style.display = 'flex';
+      row.style.alignItems = 'center';
+      row.style.gap = '8px';
+      const c = tagMap[tag].color;
+      const keySpan = document.createElement('div'); keySpan.textContent = tag; keySpan.style.width = '24px';
+      const nameInput = document.createElement('input');
+      nameInput.value = tagMap[tag].tag_name || tag;
+      nameInput.style.flex = '1';
+      nameInput.addEventListener('input', () => { tagMap[tag].tag_name = nameInput.value; drawFrameOverlay(); renderPointsList(getCurrentFrameIndex(), markers[getCurrentFrameIndex()] || []); });
+      // color input (hex) and alpha input — use color input as the swatch
+      const colorInput = document.createElement('input');
+      colorInput.type = 'color';
+      colorInput.value = rgbToHex(c.r,c.g,c.b);
+      colorInput.title = 'Edit tag color';
+      colorInput.style.width = '24px'; colorInput.style.height = '24px'; colorInput.style.padding = '0'; colorInput.style.border = '1px solid #ccc'; colorInput.style.marginRight = '6px';
+      colorInput.style.verticalAlign = 'middle';
+      // reflect alpha by adjusting opacity of the control (color input can't carry alpha)
+      colorInput.style.opacity = String(typeof c.a === 'number' ? c.a : DEFAULT_ALPHA);
+      colorInput.addEventListener('input', () => {
+        const rgb = hexToRgb(colorInput.value);
+        if (!rgb) return;
+        tagMap[tag].color.r = rgb.r; tagMap[tag].color.g = rgb.g; tagMap[tag].color.b = rgb.b;
+        // update markers with this tag to new color
+        for (const f in markers) {
+          (markers[f] || []).forEach(m => { if (m.tag === tag) { m.r = rgb.r; m.g = rgb.g; m.b = rgb.b; } });
+        }
+        drawFrameOverlay(); renderPointsList(getCurrentFrameIndex(), markers[getCurrentFrameIndex()] || []);
+        scheduleTimeline();
+      });
+
+      const alphaInput = document.createElement('input');
+      alphaInput.type = 'number'; alphaInput.step = '0.01'; alphaInput.min = '0'; alphaInput.max = '1'; alphaInput.value = String(typeof c.a === 'number' ? c.a : DEFAULT_ALPHA);
+      alphaInput.style.width = '64px'; alphaInput.title = 'Alpha (0-1)';
+      alphaInput.addEventListener('input', () => {
+        const v = parseFloat(alphaInput.value);
+        if (!isFinite(v)) return;
+        tagMap[tag].color.a = v;
+        for (const f in markers) {
+          (markers[f] || []).forEach(m => { if (m.tag === tag) { m.a = v; } });
+        }
+        drawFrameOverlay(); renderPointsList(getCurrentFrameIndex(), markers[getCurrentFrameIndex()] || []);
+        scheduleTimeline();
+        // reflect alpha in color input opacity
+        colorInput.style.opacity = String(v);
+      });
+
+      row.appendChild(colorInput); row.appendChild(keySpan); row.appendChild(nameInput); row.appendChild(alphaInput);
+      tagMapList.appendChild(row);
+    });
+  }
+  toggleTagMapBtn.addEventListener('click', () => {
+    if (tagMapList.style.display === 'none' || tagMapList.style.display === '') {
+      tagMapList.style.display = 'block';
+      toggleTagMapBtn.textContent = 'Tags ▲';
+    } else {
+      tagMapList.style.display = 'none';
+      toggleTagMapBtn.textContent = 'Tags ▼';
+    }
+  });
+
+  // Initial placeholder canvas size
+  canvas.width = 640; canvas.height = 360;
+  ctx.fillStyle = '#222'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle = '#999'; ctx.font = '14px sans-serif'; ctx.fillText('Load a video to start, drag and drop a video file here', 10, 30);
+  </script>
+
+  <!-- Teach Me collapsible tutorial -->
+  <div style="margin-top:18px; border-top:1px solid #eee; padding-top:12px;">
+    <button id="teachBtn" style="padding:8px 12px; background:#c00; color:#fff; border:1px solid #900; border-radius:4px;">Teach Me!</button>
+    <div id="teachSection" style="display:none; margin-top:12px; background:#fafafa; border:1px solid #eee; padding:12px;">
+      <h3>Quick start</h3>
+      <ol>
+        <li>Click "Choose file" or drag & drop a video onto the page.</li>
+        <li>Optionally import existing annotations (JSON/CSV) using the Import control or by dropping the file anywhere. You'll be asked to Replace or Merge.</li>
+        <li><span style="color:red">FPS is auto-detected from container frame timings where supported, or sampled from decoded frames. Check the warning for variable-frame-rate, estimated or unsupported videos, and override FPS manually if necessary.</span></li>
+        <li>Scrub the video with the timeline slider (pauses while dragging, resumes on release) or use the mouse wheel over the canvas to step frames by the configured step size.</li>
+        <li>Choose your annotation mode: <strong>Point</strong>, <strong>Bounding Box</strong>, <strong>Circle</strong>, or <strong>Square</strong>, or <strong>Triangle</strong>.</li>
+        <li>Use Prev / Next or Arrow keys to step frames (adjust "frames per step" if you need larger jumps).</li>
+        <li>Click or click-and-drag on the canvas to add markers. Shift+Click removes the nearest marker on that frame.</li>
+        <li><strong>Tagging:</strong> Hold any alphanumeric key (case-sensitive) while clicking to assign a tag to a marker. Tags are case-sensitive.</li>
+        <li><strong>Tag mapping:</strong> Click "Tags" to open the tag mapping UI. For each tag, you can edit the color (leftmost color picker), alpha, and tag name. The color picker acts as the swatch and reflects alpha via opacity. Changes update all markers with that tag. Tag names and colors are exported/imported in both JSON and CSV.</li>
+        <li>Use Undo / Redo to revert changes. Click Export (choose JSON or CSV).</li>
+      </ol>
+
+      <h3>Detailed instructions</h3>
+  <p><strong>Uploading:</strong> Use the file picker or drag & drop your video file. The tool reads FPS from video frame timing metadata when available and falls back to decoded-frame timestamp sampling. A ⚠ indicates variable-rate, estimated, or unavailable FPS. The FPS field can always be edited; for variable-frame-rate files a single FPS cannot exactly identify all frames.</p>
+    <p><strong>Importing annotations:</strong> You can import annotations from JSON or CSV either via the Import control (next to Export) or by dropping the file anywhere on the page. You'll be prompted to <em>Replace</em> existing annotations or <em>Merge</em> into them. Supported formats:
+  <br>• JSON (this tool's export): { meta, markers: [ { frame, time, markers: [ {type:'point'|'box'|'circle'|'square'|'triangle', ...coords, r,g,b,a,tag,tag_name?} ] } ] }
+  <br>• Legacy JSON: [ { frame, time, points: [ {x,y} ] } ] or { [frame]: [ {x,y} ] }
+  <br>• CSV (this tool's export): frame,time_seconds,marker_index,type,x,y,x1,y1,x2,y2,radius,r,g,b,a,tag,tag_name
+  <br>• Legacy CSV: frame,time_seconds,point_index,x,y (points only)</p>
+      <p><strong>Navigating frames:</strong> Click "Prev" / "Next" or use the Left/Right arrow keys. The "frames per step" input controls how many frames are skipped when stepping. You can also jump to a specific frame number using the "Go to frame" input and button, or return to the first frame with "First Frame".</p>
+      <p><strong>Annotation Modes:</strong></p>
+      <ul>
+        <li><strong>Point:</strong> Click to place a single point marker at that location.</li>
+        <li><strong>Bounding Box:</strong> Click and drag to draw a rectangular box. If you only click (drag less than 5 pixels), a point will be added instead.</li>
+        <li><strong>Circle:</strong> Click and drag to draw a circle. The click location becomes the center, and the drag distance becomes the radius. Small drags (less than 5 pixels) create a point instead.</li>
+        <li><strong>Square:</strong> Click and drag to draw a square centered at the click location. The drag distance defines the half-side (stored as <code>radius</code>), so the full side length is 2×radius. Small drags (less than 5 pixels) create a point instead.</li>
+        <li><strong>Triangle:</strong> Click and drag to draw an upward-pointing equilateral triangle. The click is its center and the drag distance is the circumradius (distance to each vertex). Small drags create a point. JSON/CSV store type <code>triangle</code>, center x/y and radius.</li>
+      </ul>
+      <p><strong>Tagging and Tag Mapping:</strong></p>
+      <ul>
+        <li><strong>Assign tags:</strong> Hold any alphanumeric key (case-sensitive) while clicking to assign a tag to a marker. Tags are case-sensitive and can be any single letter or digit.</li>
+        <li><strong>Tag mapping UI:</strong> Click "Tags" to open the tag mapping panel. Each tag row shows: color picker (leftmost), tag key, editable tag name, and alpha input (0–1). The color picker acts as the swatch and reflects alpha via opacity.</li>
+        <li><strong>Edit tag color/alpha:</strong> Changing these updates all markers with that tag. Editing the tag name updates the human-readable name for that tag (exported as tag_name).</li>
+        <li><strong>Export/import:</strong> Tag color and tag_name are preserved in both JSON and CSV import/export. Tag keys are case-sensitive.</li>
+      </ul>
+  <p><strong>Removing markers:</strong> Shift+Click near a marker to remove it. Press <kbd>Backspace</kbd> to delete the nearest marker to the mouse cursor (or center if cursor is not over the canvas). Press <kbd>Esc</kbd> to clear all markers on the current frame.</p>
+      <p><strong>Undo / Redo:</strong> Use the Undo and Redo buttons to step through recent add/remove/clear actions. Clearing the current frame or all markers is also undoable.</p>
+  <p><strong>Exporting:</strong> Choose JSON or CSV format. JSON exports include metadata (filename, export timestamp, fps) plus markers grouped by frame with time in seconds and full marker data (type, coordinates, color, tag, tag_name). CSV exports one row per marker with columns: frame, time_seconds, marker_index, type, x, y, x1, y1, x2, y2, radius, r, g, b, a, tag, tag_name (with empty fields for inapplicable coordinates). Filenames are based on the original filename plus a local timestamp.</p>
+
+      <h3>Features (at a glance)</h3>
+      <ul>
+        <li>Video upload via file picker or drag & drop</li>
+        <li>Import annotations from JSON/CSV (replace or merge)</li>
+        <li>Elegant scrubbing with a timeline slider and mouse wheel stepping</li>
+        <li>Annotation modes: Point, Bounding Box, Circle, Square, and Triangle</li>
+        <li>Per-frame marking with pixel coordinates</li>
+        <li>Visual preview while dragging boxes, circles, squares, and triangles</li>
+        <li>Automatic container FPS detection with timestamp fallback, explicit VFR warning, editable FPS override</li>
+        <li>Frame navigation (Prev/Next, keyboard arrows, jump to frame, first frame)</li>
+        <li>Undo / Redo for all marker operations</li>
+        <li>Export JSON (with metadata and full marker data) or CSV (with type column and all coordinate fields)</li>
+  <li>Keyboard shortcuts: ← → (frame), Space (play/pause), Esc (clear frame), Backspace (delete nearest)</li>
+      </ul>
+      <p class="hint">Click "Teach Me!" again to hide this tutorial.</p>
+    </div>
+  </div>
+
+  <script>
+    // Teach Me toggle
+    const teachBtn = document.getElementById('teachBtn');
+    const teachSection = document.getElementById('teachSection');
+    teachBtn.addEventListener('click', () => {
+      if (teachSection.style.display === 'none') {
+        teachSection.style.display = 'block';
+        teachBtn.textContent = 'Hide Tutorial';
+      } else {
+        teachSection.style.display = 'none';
+        teachBtn.textContent = 'Teach Me!';
+      }
+    });
+  </script>
+<script>
+function yoloCore(){
+  const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+  function iou(a,b){
+    const z=Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1]));
+    return z/Math.max(1e-9,(a[2]-a[0])*(a[3]-a[1])+(b[2]-b[0])*(b[3]-b[1])-z);
+  }
+  function nms(items,threshold,max){
+    const kept=[];
+    for(const d of items.sort((a,b)=>b.score-a.score)){
+      if(!kept.some(k=>k.cls===d.cls&&iou(k.box,d.box)>threshold))kept.push(d);
+      if(kept.length>=max)break;
+    }
+    return kept;
+  }
+  function decode(t,p,cfg,geo){
+    const [batch,a,b]=t.dims,nm=p?p.dims[1]:0;
+    if(t.dims.length!==3||batch!==1||!Number.isInteger(a)||!Number.isInteger(b))throw Error("Expected a batch-one YOLO output [1,N,C] or [1,C,N].");
+    const e2e=cfg.layout==="end"||(cfg.layout==="auto"&&b===6+nm);
+    const classes=e2e?0:a-4-nm;
+    if(e2e&&b!==6+nm||!e2e&&(classes<1||classes>50000))throw Error("Unexpected YOLO output layout. Use a YOLOE detect/seg ONNX export and check Advanced settings.");
+    const data=t.data, list=[], low=Math.min(cfg.conf,0.1);
+    for(let j=0;j<(e2e?a:b);j++){
+      let score,cls,box,offset;
+      if(e2e){
+        offset=j*b;score=data[offset+4];cls=data[offset+5];
+        if(!(score>=low&&score<=1&&Number.isInteger(cls)&&cls>=0))continue;
+        box=Array.from(data.subarray(offset,offset+4));
+      }else{
+        score=-1;cls=-1;
+        for(let c=0;c<classes;c++){const v=data[(4+c)*b+j];if(v>score){score=v;cls=c;}}
+        if(!(score>=low&&score<=1))continue;
+        const x=data[j],y=data[b+j],w=data[2*b+j],h=data[3*b+j];box=[x-w/2,y-h/2,x+w/2,y+h/2];
+      }
+      if(cfg.filter&&cfg.filter.length&&!cfg.filter.includes(cls))continue;
+      if(!box.every(Number.isFinite))continue;
+      const orig=[clamp((box[0]-geo.x)/geo.sx,0,geo.ow),clamp((box[1]-geo.y)/geo.sy,0,geo.oh),clamp((box[2]-geo.x)/geo.sx,0,geo.ow),clamp((box[3]-geo.y)/geo.sy,0,geo.oh)];
+      if(orig[2]<=orig[0]||orig[3]<=orig[1])continue;
+      list.push({box:orig,modelBox:box,score,cls,j,offset});
+    }
+    const sorted=list.sort((a,b)=>b.score-a.score).slice(0,Math.max(1000,cfg.max*4));
+    const chosen=e2e?sorted.slice(0,cfg.max):nms(sorted,cfg.iou,cfg.max);
+    for(const d of chosen){
+      if(nm&&cfg.masks&&d.score>=cfg.conf){
+        const coeff=Array.from({length:nm},(_,k)=>e2e?data[d.offset+6+k]:data[(4+classes+k)*b+d.j]);
+        d.mask=makeMask(p,coeff,d.modelBox,geo);
+      }
+      delete d.modelBox;delete d.j;delete d.offset;
+    }
+    return chosen;
+  }
+  // Cropped prototype-resolution binary mask, row-major alternating zero/one runs.
+  function makeMask(p,coeff,box,g){
+    const [batch,n,h,w]=p.dims;
+    if(batch!==1||n!==coeff.length||w*h>1048576)return null;
+    const ax=clamp(Math.floor(Math.max(box[0],g.x)*w/g.iw),0,w),ay=clamp(Math.floor(Math.max(box[1],g.y)*h/g.ih),0,h);
+    const bx=clamp(Math.ceil(Math.min(box[2],g.x+g.ow*g.sx)*w/g.iw),0,w),by=clamp(Math.ceil(Math.min(box[3],g.y+g.oh*g.sy)*h/g.ih),0,h);
+    if(bx<=ax||by<=ay)return null;
+    const runs=[];let prev=0,len=0;
+    for(let y=ay;y<by;y++)for(let x=ax;x<bx;x++){
+      let v=0;const pos=y*w+x;
+      for(let k=0;k<n;k++)v+=coeff[k]*p.data[k*w*h+pos];
+      const bit=Number(v>0&&((x+.5)*g.iw/w)>=box[0]&&((x+.5)*g.iw/w)<box[2]&&((y+.5)*g.ih/h)>=box[1]&&((y+.5)*g.ih/h)<box[3]);
+      if(bit===prev)len++;else{runs.push(len);len=1;prev=bit;}
+    }
+    runs.push(len);
+    return {w:bx-ax,h:by-ay,rect:[(ax*g.iw/w-g.x)/g.sx,(ay*g.ih/h-g.y)/g.sy,(bx-ax)*g.iw/w/g.sx,(by-ay)*g.ih/h/g.sy],runs};
+  }
+  // Two confidence passes, class-aware matching with a short constant-velocity prediction.
+  // IDs are never reused within the worker; a seek explicitly breaks continuity.
+  class Tracker{
+    constructor(){this.next=1;this.tracks=[];this.time=-Infinity;}
+    reset(){this.tracks=[];this.time=-Infinity;}
+    step(ds,time,cfg){
+      if(time<this.time||time-this.time>Math.max(2,cfg.lost*2))this.reset();
+      this.time=time;
+      this.tracks=this.tracks.filter(t=>time-t.time<=cfg.lost);
+      const used=new Set(),matched=new Set(),out=[];
+      const pass=(strong)=>{
+        const pairs=[];
+        for(let i=0;i<this.tracks.length;i++){
+          const t=this.tracks[i];if(used.has(i))continue;
+          const dt=clamp(time-t.time,0,.75),pred=t.box.map((v,k)=>v+t.vel[k]*dt);
+          for(let j=0;j<ds.length;j++){
+            const d=ds[j];if(matched.has(j)||(d.score>=cfg.conf)!==strong||d.cls!==t.cls)continue;
+            const a=iou(pred,d.box),b=iou(t.box,d.box),score=Math.max(a,b);
+            if(score>=cfg.match)pairs.push([score,i,j]);
+          }
+        }
+        pairs.sort((a,b)=>b[0]-a[0]);
+        for(const [,i,j] of pairs){
+          if(used.has(i)||matched.has(j))continue;
+          used.add(i);matched.add(j);
+          const t=this.tracks[i],d=ds[j],dt=Math.max(.001,time-t.time);
+          t.vel=t.vel.map((v,k)=>.5*v+.5*(d.box[k]-t.box[k])/dt);t.box=d.box;t.time=time;
+          out.push({...d,id:t.id});
+        }
+      };
+      pass(true);pass(false);
+      ds.forEach((d,j)=>{if(d.score>=cfg.conf&&!matched.has(j)){const id=this.next++;this.tracks.push({id,cls:d.cls,box:d.box,time,vel:[0,0,0,0]});out.push({...d,id});}});
+      return out.sort((a,b)=>a.id-b.id);
+    }
+  }
+  // Parse only top-level ONNX metadata, skipping the large graph without copying it.
+  function metadata(bytes){
+    const dec=new TextDecoder(),out={};
+    function fields(start,end,visit){
+      let i=start;
+      const varint=()=>{let v=0,m=1;for(let k=0;k<10&&i<end;k++){const x=bytes[i++];v+=(x&127)*m;if(!(x&128))return v;m*=128;}throw Error("Invalid protobuf");};
+      while(i<end){const tag=varint(),wire=tag%8,num=Math.floor(tag/8);if(!num)throw Error("Invalid field");
+        if(wire===2){const len=varint(),a=i;i+=len;if(i>end)throw Error("Truncated ONNX");visit(num,a,i);}
+        else if(wire===0)varint();else if(wire===1)i+=8;else if(wire===5)i+=4;else throw Error("Unsupported protobuf field");
+      }
+    }
+    try{fields(0,bytes.length,(n,a,b)=>{if(n!==14)return;let key="",val="";fields(a,b,(k,x,y)=>{if(k===1)key=dec.decode(bytes.subarray(x,y));if(k===2)val=dec.decode(bytes.subarray(x,y));});if(key)out[key]=val;});}catch(_){}
+    return out;
+  }
+  function namesFrom(s){
+    if(!s)return {};
+    try{const x=JSON.parse(s);if(x&&typeof x==="object")return x;}catch(_){}
+    const o={};for(const m of s.matchAll(/(\d+)\s*:\s*(['"])((?:\\.|(?!\2).)*)\2/g))o[m[1]]=m[3].replace(/\\(['"\\])/g,"$1");
+    return o;
+  }
+  return {iou,nms,decode,makeMask,Tracker,metadata,namesFrom};
+}
+function yoloWorker(){
+  const core=yoloCore(),tracker=new core.Tracker(),cdn="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
+  let ort,session,backend,source,modelConfig,shape,labels={},scratch,context,buffer;
+  const status=message=>postMessage({status:message});
+  async function bytesFor(src){
+    if(src.file)return new Uint8Array(await src.file.arrayBuffer());
+    let cache;try{cache=await caches.open("util-many-yoloe-model-v1");}catch(_){}
+    let res=cache&&await cache.match(src.url);if(res)status("Reading cached model…");
+    else{status("Downloading model (no video is sent)…");res=await fetch(src.url,{credentials:"omit",referrerPolicy:"no-referrer"});if(!res.ok)throw Error("Model download failed: HTTP "+res.status);if(cache)try{await cache.put(src.url,res.clone());}catch(_){}}
+    return new Uint8Array(await res.arrayBuffer());
+  }
+  async function initialize(src,cfg,forceCPU=false){
+    if(session){await session.release();session=null;}
+    if(!ort){status("Loading ONNX Runtime…");ort=await import(cdn+"ort.webgpu.min.mjs");ort.env.wasm.wasmPaths=cdn;ort.env.wasm.numThreads=self.crossOriginIsolated?Math.min(4,navigator.hardwareConcurrency||2):1;ort.env.wasm.proxy=false;}
+    const bytes=await bytesFor(src),meta=core.metadata(bytes);
+    labels=Object.assign({},core.namesFrom(meta.names),src.labels||{});
+    const providers=forceCPU||cfg.engine==="wasm"?["wasm"]:cfg.engine==="webgpu"?["webgpu"]:navigator.gpu?["webgpu","wasm"]:["wasm"];
+    let last;
+    for(const ep of providers){
+      try{
+        status("Initializing "+ep+" and warming up…");
+        session=await ort.InferenceSession.create(bytes,{executionProviders:ep==="webgpu"?["webgpu","wasm"]:["wasm"],graphOptimizationLevel:"all"});
+        if(session.inputNames.length!==1)throw Error("This model requires extra inputs. Export a fused, image-only YOLOE model.");
+        const input=session.inputMetadata[0],dims=input.shape||input.dimensions;
+        if(!dims||dims.length!==4||input.type!=="float32"||typeof dims[1]==="number"&&dims[1]!==3||typeof dims[0]==="number"&&dims[0]!==1)throw Error("Use batch 1 RGB NCHW float32 ONNX (FP32 input).");
+        const h=typeof dims[2]==="number"?dims[2]:cfg.size,w=typeof dims[3]==="number"?dims[3]:cfg.size;
+        if(!Number.isInteger(h)||!Number.isInteger(w)||h<32||w<32||h>1536||w>1536)throw Error("Unsupported model input dimensions.");
+        shape=[w,h];scratch=new OffscreenCanvas(w,h);context=scratch.getContext("2d",{willReadFrequently:true});buffer=new Float32Array(3*w*h);
+        const warm=await forward();
+        if(!warm.det||warm.det.type!=="float32"||warm.proto&&warm.proto.type!=="float32")throw Error("Unsupported output types; use float32 YOLO detection/segmentation.");
+        try{core.decode(warm.det,warm.proto,{layout:cfg.layout,conf:1,iou:.5,max:1,masks:false,filter:[]},{x:0,y:0,sx:1,sy:1,ow:w,oh:h,iw:w,ih:h});}finally{warm.dispose();}
+        backend=ep;source=src;modelConfig=cfg;tracker.reset();return {backend,shape,labels,segmentation:!!warm.proto,metadata:{task:meta.task||"",description:meta.description||""}};
+      }catch(e){last=e;if(session){try{await session.release();}catch(_){}session=null;}}
+    }
+    throw last||Error("No compatible inference provider");
+  }
+  async function forward(){
+    const [w,h]=shape,tensor=new ort.Tensor("float32",buffer,[1,3,h,w]);let out;
+    try{out=await session.run({[session.inputNames[0]]:tensor});}finally{tensor.dispose();}
+    const values=Object.values(out);
+    return {det:values.find(x=>x.dims.length===3),proto:values.find(x=>x.dims.length===4),dispose:()=>values.forEach(t=>t.dispose())};
+  }
+  async function infer(m){
+    const [w,h]=shape,scale=Math.min(w/m.ow,h/m.oh),rw=Math.max(1,Math.round(m.ow*scale)),rh=Math.max(1,Math.round(m.oh*scale)),x=Math.floor((w-rw)/2),y=Math.floor((h-rh)/2);
+    context.fillStyle="#727272";context.fillRect(0,0,w,h);context.drawImage(m.bitmap,x,y,rw,rh);
+    const rgba=context.getImageData(0,0,w,h).data,n=w*h;
+    for(let i=0;i<n;i++){buffer[i]=rgba[i*4]/255;buffer[i+n]=rgba[i*4+1]/255;buffer[i+2*n]=rgba[i*4+2]/255;}
+    const out=await forward();
+    try{
+      const ds=core.decode(out.det,out.proto,m.cfg,{x,y,sx:rw/m.ow,sy:rh/m.oh,ow:m.ow,oh:m.oh,iw:w,ih:h});
+      if(m.reset)tracker.reset();
+      return tracker.step(ds,m.time,m.cfg);
+    }finally{out.dispose();}
+  }
+  self.onmessage=async({data:m})=>{
+    try{
+      if(m.type==="load")postMessage({id:m.id,value:await initialize(m.source,m.cfg)});
+      if(m.type==="reset"){tracker.reset();postMessage({id:m.id,value:true});}
+      if(m.type==="infer"){
+        const start=performance.now();let ds;
+        try{ds=await infer(m);}catch(e){if(backend!=="webgpu"||modelConfig.engine!=="auto")throw e;status("GPU inference failed; switching to CPU…");await initialize(source,modelConfig,true);ds=await infer(m);}
+        postMessage({id:m.id,value:{ds,ms:performance.now()-start,backend}});
+      }
+    }catch(e){postMessage({id:m.id,error:String(e.message||e)});}
+    finally{if(m.bitmap)m.bitmap.close();}
+  };
+}
+(function yoloUI(){
+  "use strict";
+  const $=id=>document.getElementById("ai"+id), controls=["Size","Source","ModelFile","ModelUrl","Engine","InputSize","Layout","Names"], setting=["Filter","Conf","Rate","Masks","Max","Nms","Match","Lost","Budget","FromHere"];
+  const presets={demo:{url:"https://huggingface.co/harvestsu/yoloe-26s-seg-onnx/resolve/main/yoloe-26s-seg.onnx",labels:{0:"person",1:"bus"}},grasp:{url:"https://huggingface.co/harvestsu/yoloe-26s-seg-onnx/resolve/main/yoloe-26s-seg-grasp7.onnx",labels:Object.fromEntries(["yellow banana","water bottle","light blue coffee cup","cup","green object","red object","tool"].map((s,i)=>[i,s]))}};
+  let worker=null,serial=0,pending=new Map(),model=null,mode="",generation=0,busy=false,loadBusy=false,runConfig=null,runMeta=null,decoder=null,callback=null,timer=null,records=new Map(),times=[],cost=0,totalDet=0,lastTime=-Infinity,resetTrack=true,paintKey=null,paintMasks=[],timelineDirty=false,lastMs=0,skipped=0;
+  const status=s=>{$("Status").textContent=s;};
+  const number=(id,a,b,d)=>{const v=Number($(id).value);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d;};
+  const split=s=>s.split(",").map(x=>x.trim()).filter(Boolean);
+  const label=d=>runMeta?.labels?.[d.cls]||model?.labels?.[d.cls]||"class "+d.cls;
+  const hue=id=>(id*137.508)%360;
+  function refresh(){
+    const locked=!!mode||loadBusy||busy;
+    controls.forEach(k=>$(k).disabled=locked);
+    setting.forEach(k=>$(k).disabled=locked);
+    $("Load").disabled=locked;
+    $("Unload").disabled=!worker&&!loadBusy;
+    ["Frame","Live","Batch"].forEach(k=>$(k).disabled=locked||!model||video.readyState<2);
+    $("Stop").disabled=!mode;
+    $("Save").disabled=!times.length;
+    $("Clear").disabled=locked||!times.length;
+    $("Device").textContent=loadBusy?"Loading…":model?model.backend.toUpperCase()+" · "+model.shape.join("×")+(model.segmentation?" · masks":" · boxes"):"Model not loaded";
+    $("Stats").textContent=times.length.toLocaleString()+" samples · "+totalDet.toLocaleString()+" detections · ~"+(cost/1048576).toFixed(1)+" MiB result memory"+(lastMs?" · "+Math.round(lastMs)+" ms/inference":"")+(skipped?" · "+skipped+" busy samples skipped":"");
+  }
+  function selectSource(){
+    const v=$("Source").value;$("ModelFile").hidden=v!=="local";$("ModelUrl").hidden=v!=="url";
+    $("Load").textContent=v==="demo"||v==="grasp"?"Download & load model":"Load model";
+    updateCommand();
+  }
+  function invalidateModel(){
+    if(model||worker){stop("Model configuration changed. Reload the model.");killWorker();}
+    refresh();
+  }
+  $("Size").onchange=()=>{if($("Size").value!=="s"&&presets[$("Source").value])$("Source").value="local";invalidateModel();selectSource();};
+  $("Source").onchange=()=>{if(presets[$("Source").value])$("Size").value="s";invalidateModel();selectSource();};
+  controls.filter(x=>!["Size","Source"].includes(x)).forEach(k=>$(k).addEventListener("change",invalidateModel));
+  $("Conf").oninput=()=>$("ConfOut").value=Number($("Conf").value).toFixed(2);
+  function updateCommand(){
+    const classes=split($("Prompt").value),size=$("Size").value;
+    const py="from ultralytics import YOLOE\nm = YOLOE('yoloe-26"+size+"-seg.pt')\nm.set_classes("+JSON.stringify(classes)+")\nm.export(format='onnx', imgsz="+Number($("InputSize").value)+", opset=17, nms=False, dynamic=False, simplify=True, device='cpu')\n";
+    // Quoted heredoc protects arbitrary user-supplied labels from shell expansion.
+    $("Command").textContent="uv run --with ultralytics --with onnx --with onnxslim --with onnxruntime --with 'git+https://github.com/ultralytics/CLIP.git' python - <<'PY'\n"+py+"PY";
+  }
+  $("Prompt").oninput=updateCommand;$("InputSize").addEventListener("change",updateCommand);
+  $("Copy").onclick=async()=>{try{await navigator.clipboard.writeText($("Command").textContent);status("Model preparation command copied.");}catch(_){status("Select and copy the command shown below.");}};
+  function killWorker(){
+    if(worker)worker.terminate();worker=null;model=null;loadBusy=false;
+    for(const p of pending.values()){clearTimeout(p.timeout);p.reject(Error("Engine stopped"));}
+    pending.clear();
+  }
+  function startWorker(){
+    const code=yoloCore.toString()+"\n("+yoloWorker.toString()+")();",url=URL.createObjectURL(new Blob([code],{type:"text/javascript"}));
+    try{worker=new Worker(url,{type:"module"});}finally{URL.revokeObjectURL(url);}
+    worker.onmessage=({data:m})=>{
+      if(m.status){status(m.status);return;}
+      const p=pending.get(m.id);if(!p)return;pending.delete(m.id);clearTimeout(p.timeout);
+      if(m.error)p.reject(Error(m.error));else p.resolve(m.value);
+    };
+    worker.onerror=e=>{stop("AI worker failed: "+(e.message||"check browser support"));killWorker();refresh();};
+    worker.onmessageerror=()=>{stop("AI worker message could not be decoded.");killWorker();refresh();};
+  }
+  function request(type,data={},transfer=[]){
+    return new Promise((resolve,reject)=>{
+      if(!worker){reject(Error("Load a model first"));return;}
+      const id=++serial,timeout=setTimeout(()=>{stop("AI engine timed out; reload the model. Partial results kept.");killWorker();refresh();},type==="load"?600000:120000);
+      pending.set(id,{resolve,reject,timeout});
+      try{worker.postMessage({type,id,...data},transfer);}catch(e){pending.delete(id);clearTimeout(timeout);reject(e);}
+    });
+  }
+  $("Load").onclick=async()=>{
+    if(loadBusy||busy||mode)return;
+    let src=presets[$("Source").value];
+    try{
+      if(!src&&$("Source").value==="local"){const file=$("ModelFile").files[0];if(!file)throw Error("Choose your YOLOE ONNX file first.");src={file};}
+      if(!src){const u=new URL($("ModelUrl").value);if(u.protocol!=="https:"&&!(u.protocol==="http:"&&["localhost","127.0.0.1"].includes(u.hostname)))throw Error("Use HTTPS or localhost model URL.");src={url:u.href};}
+      src={...src,labels:{...src.labels,...Object.fromEntries(split($("Names").value).map((x,i)=>[i,x]))}};
+      killWorker();startWorker();loadBusy=true;const current=worker;refresh();status("Preparing local inference engine…");
+      const value=await request("load",{source:src,cfg:{engine:$("Engine").value,size:Number($("InputSize").value),layout:$("Layout").value}});
+      if(worker!==current)return;
+      model={...value,source:src.file?.name||src.url,size:$("Size").value};
+      const names=Object.values(model.labels);$("Vocabulary").textContent=names.length?names.length+" classes: "+names.slice(0,80).join(", ")+(names.length>80?" …":""):"No class metadata; use numeric IDs or class names override.";
+      status("Model ready. Open a video, then choose current frame, live or whole video.");
+    }catch(e){if(loadBusy){killWorker();status("Could not load model: "+e.message);}else if(!worker)status(e.message);}
+    finally{loadBusy=false;refresh();}
+  };
+  $("Unload").onclick=()=>{stop("Model unloaded. Existing results kept.");killWorker();refresh();};
+  function config(){
+    const f=split($("Filter").value),filter=[];
+    for(const term of f){let ids=Object.entries(model.labels).filter(([,v])=>String(v).toLowerCase()===term.toLowerCase()).map(([k])=>Number(k));if(/^\d+$/.test(term))ids.push(Number(term));if(!ids.length)throw Error("Class not in this model: "+term+". Load a prompted export for new classes.");filter.push(...ids);}
+    return {conf:number("Conf",.05,.95,.3),iou:number("Nms",.1,.95,.45),match:number("Match",.05,.9,.2),lost:number("Lost",.1,10,1),max:Math.round(number("Max",1,300,40)),masks:$("Masks").checked&&model.segmentation,layout:$("Layout").value,filter:[...new Set(filter)],rate:$("Rate").value==="native"?estimateFPS():Number($("Rate").value),budget:Number($("Budget").value)*1048576};
+  }
+  function clearResults(){
+    records.clear();times=[];cost=0;totalDet=0;lastMs=0;skipped=0;paintKey=null;paintMasks=[];runMeta=null;runConfig=null;$("Progress").value=0;timeline();drawFrameOverlay();refresh();
+  }
+  $("Clear").onclick=()=>{if(confirm("Clear all AI results? Manual markers are not affected."))clearResults();};
+  function start(kind){
+    if(!model||mode||busy||video.readyState<2)return false;
+    try{
+      const cfg=config();
+      const meta={video:uploadedFilename,width:video.videoWidth,height:video.videoHeight,duration:video.duration,fps:estimateFPS(),model:model.source,size:model.size,labels:{...model.labels},input:model.shape,config:cfg,mode:kind,timestamp:new Date().toISOString()};
+      if(times.length){
+        if(kind==="frame"&&runMeta?.mode==="frame"&&runMeta.model===meta.model&&JSON.stringify(runConfig)===JSON.stringify(cfg)){/* add observations */}
+        else if(!confirm("Start a new AI run? Download old results first if needed. Manual markers stay unchanged."))return false;
+        else clearResults();
+      }
+      runConfig=cfg;runMeta=meta;mode=kind;generation++;lastTime=-Infinity;resetTrack=true;refresh();return true;
+    }catch(e){status(e.message);return false;}
+  }
+  function stop(message="Stopped. Partial results kept."){
+    generation++;mode="";resetTrack=true;
+    if(callback!==null){if(video.cancelVideoFrameCallback)video.cancelVideoFrameCallback(callback);callback=null;}
+    if(timer!==null){clearTimeout(timer);timer=null;}
+    if(decoder){decoder.pause();decoder.removeAttribute("src");decoder.load();decoder=null;}
+    status(message);refresh();
+  }
+  $("Stop").onclick=()=>stop();
+  const lower=(a,v)=>{let l=0,r=a.length;while(l<r){const m=(l+r)>>1;if(a[m]<v)l=m+1;else r=m;}return l;};
+  function timeline(){
+    if(timelineDirty)return;timelineDirty=true;
+    requestAnimationFrame(()=>{timelineDirty=false;const c=$("Timeline"),w=Math.max(1,Math.round(c.clientWidth)),h=16;if(c.width!==w)c.width=w;const g=c.getContext("2d");g.clearRect(0,0,w,h);
+      if(!video.duration)return;for(const k of times){const r=records.get(k),x=Math.min(w-1,Math.floor(r.time/video.duration*w));g.fillStyle=r.ds.length?"#078b8b":"#94a3b8";g.fillRect(x,0,2,h);}
+    });
+  }
+  $("Timeline").onclick=e=>{if(video.duration){const r=$("Timeline").getBoundingClientRect();video.currentTime=Math.max(0,Math.min(video.duration-.001,(e.clientX-r.left)/r.width*video.duration));}};
+  function add(time,ds,exact){
+    const key=Math.round(time*1000),old=records.get(key),bytes=160+ds.reduce((n,d)=>n+256+(d.mask?d.mask.runs.length*8+128:0),0);
+    if(cost-(old?.bytes||0)+bytes>runConfig.budget||!old&&times.length>=200000){stop("Result memory limit reached. Export partial results; start another batch from this position.");return false;}
+    if(!old)times.splice(lower(times,key),0,key);
+    cost+=bytes-(old?.bytes||0);totalDet+=ds.length-(old?.ds.length||0);
+    records.set(key,{time,frame:Math.round(time*runMeta.fps),exact,ds,bytes});timeline();return true;
+  }
+  async function sample(v,time,exact,gen){
+    if(busy||!mode||gen!==generation||v.readyState<2)return false;
+    busy=true;refresh();let bitmap;
+    try{
+      const ow=v.videoWidth,oh=v.videoHeight,scale=Math.min(1,Math.max(...model.shape)/Math.max(ow,oh));
+      bitmap=await createImageBitmap(v,{resizeWidth:Math.max(1,Math.round(ow*scale)),resizeHeight:Math.max(1,Math.round(oh*scale)),resizeQuality:"medium"});
+      if(gen!==generation||!mode)return false;
+      const p=request("infer",{bitmap,ow,oh,time,cfg:runConfig,reset:resetTrack},[bitmap]);bitmap=null;
+      resetTrack=false;
+      const result=await p;if(gen!==generation||!mode)return false;
+      lastMs=result.ms;model.backend=result.backend;lastTime=time;
+      const ok=add(time,result.ds,exact);
+      if(ok){paintKey=null;drawFrameOverlay();refresh();}
+      return ok;
+    }catch(e){if(gen===generation)stop("Inference stopped: "+e.message);return false;}
+    finally{if(bitmap)bitmap.close();busy=false;refresh();}
+  }
+  $("Frame").onclick=async()=>{
+    if(!start("frame"))return;video.pause();const gen=generation;status("Analyzing displayed frame…");await sample(video,video.currentTime,false,gen);
+    if(gen===generation)stop("Current frame analyzed. Download results or analyze another frame.");
+  };
+  function scheduleLive(gen){
+    if(gen!==generation||mode!=="live")return;
+    const handle=(_now,meta)=>{
+      callback=null;timer=null;if(gen!==generation||mode!=="live")return;
+      const t=meta?.mediaTime??video.currentTime;
+      if(!video.paused&&!video.seeking&&video.readyState>=2&&(t<lastTime||t-lastTime>=1/runConfig.rate-.001)){
+        if(busy)skipped++;else{if(t<lastTime||t-lastTime>Math.max(2,runConfig.lost*2))resetTrack=true;sample(video,t,!!meta,gen);}
+      }
+      scheduleLive(gen);
+    };
+    if(video.requestVideoFrameCallback)callback=video.requestVideoFrameCallback(handle);
+    else timer=setTimeout(()=>handle(performance.now(),null),Math.max(16,1000/runConfig.rate));
+  }
+  $("Live").onclick=async()=>{
+    if(!start("live"))return;const gen=generation;status("Live tracking · skips frames when inference is busy. Pause video to pause analysis.");
+    scheduleLive(gen);try{await video.play();}catch(e){status("Press Play to begin live tracking.");}
+  };
+  video.addEventListener("seeking",()=>{if(mode==="live"){generation++;if(callback!==null&&video.cancelVideoFrameCallback)video.cancelVideoFrameCallback(callback);if(timer!==null)clearTimeout(timer);callback=timer=null;resetTrack=true;lastTime=-Infinity;scheduleLive(generation);}});
+  video.addEventListener("ended",()=>{if(mode==="live")stop("Playback finished. Results ready.");});
+  // A second native decoder samples sequential timestamps without taking over review playback.
+  function waitMedia(v,event,action){
+    return new Promise((resolve,reject)=>{
+      let timeout;const clean=()=>{clearTimeout(timeout);v.removeEventListener(event,done);v.removeEventListener("error",fail);v.removeEventListener("emptied",fail);};
+      const done=()=>{clean();resolve();},fail=()=>{clean();reject(Error("Video decoder interrupted or unsupported."));};
+      v.addEventListener(event,done,{once:true});v.addEventListener("error",fail,{once:true});v.addEventListener("emptied",fail,{once:true});
+      timeout=setTimeout(()=>{clean();reject(Error("Video decoder timed out."));},15000);
+      try{action();}catch(e){clean();reject(e);}
+    });
+  }
+  $("Batch").onclick=async()=>{
+    if(!start("batch"))return;const gen=generation,v=document.createElement("video"),from=$("FromHere").checked?video.currentTime:0,duration=video.duration;
+    if(!Number.isFinite(duration)||duration<=0){stop("This video has no finite duration.");return;}
+    video.pause();decoder=v;v.muted=true;v.playsInline=true;v.preload="auto";status("Processing sampled frames locally. You can review the video while analysis runs.");
+    try{
+      await waitMedia(v,"loadeddata",()=>{v.src=video.currentSrc||video.src;});
+      const step=1/Math.max(.1,Math.min(120,runConfig.rate)),count=Math.ceil((duration-from)/step);
+      for(let i=0;i<count&&gen===generation;i++){
+        const t=Math.min(duration-.0001,from+i*step);
+        if(Math.abs(v.currentTime-t)>.00001||v.seeking)await waitMedia(v,"seeked",()=>{v.currentTime=t;});
+        if(gen!==generation)break;
+        if(!await sample(v,t,false,gen))break;
+        $("Progress").value=(i+1)/count;
+        if(i%3===0)status("Batch "+Math.round(100*(i+1)/count)+"% · "+formatTime(t)+" / "+formatTime(duration));
+      }
+      if(gen===generation){$("Progress").value=1;stop("Batch finished. Review and download results.");}
+    }catch(e){if(gen===generation)stop("Batch stopped: "+e.message);}
+    finally{if(decoder===v){v.removeAttribute("src");v.load();decoder=null;}}
+  };
+  function visibleRecord(){
+    if(!times.length||video.seeking)return null;
+    const t=video.currentTime*1000,i=lower(times,t),a=times[i-1],b=times[i],key=mode==="live"?(b!==undefined&&Math.abs(b-t)<2?b:a):a===undefined?b:b===undefined?a:Math.abs(a-t)<Math.abs(b-t)?a:b;
+    if(key===undefined||Math.abs(key-t)>Math.max(40,1100/(runConfig?.rate||5)))return null;
+    return records.get(key);
+  }
+  function maskCanvas(m,id){
+    const c=document.createElement("canvas");c.width=m.w;c.height=m.h;const g=c.getContext("2d"),img=g.createImageData(m.w,m.h),color=hslToRgb(hue(id)/360,.8,.55);
+    // Existing annotator's hslToRgb expects degrees? Use CSS-derived RGB independently.
+    const h=hue(id)/60,k=n=> (n+h)%6, rgb=[5,3,1].map(n=>Math.round(255*(.55-.4*Math.max(-1,Math.min(k(n),4-k(n),1)))));
+    let pos=0,bit=0;for(const len of m.runs){if(bit)for(let j=pos;j<pos+len;j++){img.data[j*4]=rgb[0];img.data[j*4+1]=rgb[1];img.data[j*4+2]=rgb[2];img.data[j*4+3]=95;}pos+=len;bit^=1;}g.putImageData(img,0,0);return c;
+  }
+  function paint(){
+    const r=visibleRecord(),key=r?Math.round(r.time*1000):null;
+    if(paintKey!==key||paintKey===null&&r){paintKey=key;paintMasks=r?r.ds.map(d=>d.mask?maskCanvas(d.mask,d.id):null):[];
+      $("Objects").textContent=r?formatTime(r.time)+" · "+r.ds.length+" observations\n"+r.ds.slice(0,40).map(d=>"#"+d.id+" "+label(d)+" · "+Math.round(d.score*100)+"%").join("  |  "):"No AI result near the current time.";
+    }
+    if(!r)return;ctx.save();ctx.lineWidth=Math.max(2,canvas.width/700);ctx.font=Math.max(12,canvas.width/85)+"px system-ui";
+    r.ds.forEach((d,i)=>{
+      const [x,y,x2,y2]=d.box,color="hsl("+hue(d.id)+" 85% 55%)";
+      if($("ShowMask").checked&&paintMasks[i])ctx.drawImage(paintMasks[i],...d.mask.rect);
+      if($("ShowBox").checked){ctx.strokeStyle=color;ctx.strokeRect(x,y,x2-x,y2-y);const s="#"+d.id+" "+label(d)+" "+Math.round(d.score*100)+"%",h=Math.max(14,canvas.width/75);ctx.fillStyle=color;ctx.fillRect(x,Math.max(0,y-h),ctx.measureText(s).width+6,h);ctx.fillStyle="#071820";ctx.fillText(s,x+3,Math.max(h-2,y-2));}
+    });ctx.restore();
+  }
+  window.drawYOLEOverlay=paint;
+  $("ShowMask").onchange=$("ShowBox").onchange=()=>drawFrameOverlay();
+  function download(parts,ext,mime){const blob=new Blob(parts,{type:mime}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=(uploadedFilename||"video").replace(/\.[^.]+$/,"")+"_yoloe_"+new Date().toISOString().replace(/[:.]/g,"-")+"."+ext;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+  const csv=s=>'"'+String(s??"").replace(/"/g,'""')+'"';
+  $("Save").onclick=()=>{
+    const fmt=$("Export").value,parts=[],meta={...runMeta,complete:!mode&&$("Progress").value===1,samples:times.length,maskEncoding:"cropped prototype grid, row-major alternating zero/one run lengths, rect=[x,y,width,height] in original pixels",frameConvention:"zero-based nominal FPS; timestamp is authoritative; batch timestamps are requested seek times"};
+    if(fmt==="json"||fmt==="markers"){parts.push(fmt==="json"?'{"meta":'+JSON.stringify(meta)+',"samples":[':'{"meta":'+JSON.stringify(meta)+',"markers":[');let first=true;
+      for(const k of times){const r=records.get(k);let item;
+        if(fmt==="json")item={time_seconds:r.time,frame:r.frame,decoded_timestamp:r.exact,detections:r.ds.map(d=>({...d,label:label(d)}))};
+        else item={frame:r.frame,time:r.time,markers:r.ds.map(d=>({type:"box",x1:d.box[0],y1:d.box[1],x2:d.box[2],y2:d.box[3],tag:"AI-"+d.id,tag_name:label(d)+" #"+d.id,...{r:0,g:200,b:255,a:.8}}))};
+        parts.push((first?"":",")+JSON.stringify(item));first=false;
+      }parts.push("]}");download(parts,"json","application/json");
+    }else if(fmt==="csv"){parts.push("time_seconds,nominal_frame,track_id,class_id,class_name,confidence,x1,y1,x2,y2,decoded_timestamp\n");for(const k of times){const r=records.get(k);for(const d of r.ds)parts.push([r.time,r.frame,d.id,d.cls,csv(label(d)),d.score,...d.box,r.exact].join(",")+"\n");}download(parts,"csv","text/csv");}
+    else{for(const k of times){const r=records.get(k);for(const d of r.ds)parts.push([r.frame+1,d.id,d.box[0]+1,d.box[1]+1,d.box[2]-d.box[0],d.box[3]-d.box[1],d.score,-1,-1,-1].join(",")+"\n");}download(parts,"txt","text/plain");}
+  };
+  // Original video-load path is shared by drag/drop and picker.
+  window.yoloVideoChanging=()=>{stop("New video. AI results reset; loaded model retained.");clearResults();};
+  video.addEventListener("loadeddata",refresh);video.addEventListener("emptied",refresh);
+  window.addEventListener("resize",timeline);window.addEventListener("pagehide",()=>{stop();killWorker();});
+  document.addEventListener("drop",e=>{const f=Array.from(e.dataTransfer?.files||[]).find(f=>/\.onnx$/i.test(f.name));if(!f||mode||busy||loadBusy)return;try{const dt=new DataTransfer();dt.items.add(f);$("ModelFile").files=dt.files;$("Source").value="local";invalidateModel();selectSource();status("Local model selected. Click Load model.");}catch(_){status("Use the model file picker.");}},true);
+  selectSource();refresh();timeline();
+})();
+</script>
+</body>
+</html>
