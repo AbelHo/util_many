@@ -76,11 +76,11 @@ Maintenance Notes:
   <div class="ai-title"><div><strong>AI object tracking</strong><div class="hint">YOLOE-26 · boxes, instance masks and persistent object IDs</div></div><span id="aiDevice">Model not loaded</span></div>
   <div class="ai-grid">
     <div><label for="aiSize">1 · Model size</label><select id="aiSize"><option value="n">Nano — fastest</option><option value="s" selected>Small — balanced</option><option value="m">Medium — more detail</option><option value="l">Large — high accuracy</option><option value="x">Extra large — powerful GPU</option></select>
-    <label for="aiSource">Model source</label><select id="aiSource"><option value="demo">Ready-to-download · person, bus (Small)</option><option value="grasp">Ready-to-download · seven grasp objects (Small)</option><option value="local">My YOLOE ONNX file</option><option value="url">My ONNX download URL</option></select>
-    <input id="aiModelFile" type="file" accept=".onnx" hidden><input id="aiModelUrl" type="url" placeholder="https://…/model.onnx" hidden>
+    <label for="aiSource">Model source</label><select id="aiSource"><option value="broad">Broad vocabulary · 4,585 classes (Nano/Small/Medium)</option><option value="demo" selected>Ready-to-download · person, bus (Small)</option><option value="grasp">Ready-to-download · seven grasp objects (Small)</option><option value="local">My YOLOE ONNX / ZIP file</option><option value="url">My ONNX download URL</option></select>
+    <a id="aiModelDownload" target="_blank" rel="noopener" hidden>Download model package manually</a><input id="aiModelFile" type="file" accept=".onnx,.zip" hidden><input id="aiModelUrl" type="url" placeholder="https://…/model.onnx" hidden>
     <label for="aiEngine">Compute engine</label><select id="aiEngine"><option value="auto">Auto · WebGPU then CPU</option><option value="webgpu">Prefer WebGPU (CPU ops allowed)</option><option value="wasm">CPU · WebAssembly</option></select>
     <button id="aiLoad" class="ai-primary">Load model</button><button id="aiUnload">Unload / cancel load</button></div>
-    <div><label for="aiFilter">2 · Objects to track (optional filter)</label><input id="aiFilter" placeholder="All model classes; or dolphin, person"><div id="aiVocabulary" class="hint">Load a model to see its vocabulary. Filters do not create new classes.</div>
+    <div><label for="aiFilter">2 · Objects to track (optional filter)</label><input id="aiFilter" placeholder="All model classes; or dolphin, person"><div id="aiVocabulary" class="hint">Load a model to see its vocabulary. Filters do not create new classes. For wildlife, try the broad model with a dolphin filter.</div>
     <label for="aiConf">Confidence <output id="aiConfOut">0.30</output></label><input id="aiConf" type="range" min=".05" max=".95" step=".05" value=".3">
     <label for="aiRate">Analysis sampling</label><select id="aiRate"><option value="2">2 FPS · low power</option><option value="5" selected>5 FPS · balanced</option><option value="10">10 FPS · smoother IDs</option><option value="15">15 FPS</option><option value="30">30 FPS</option><option value="native">Nominal video FPS (batch)</option></select>
     <label class="ai-inline"><input type="checkbox" id="aiMasks" checked> Compute instance masks</label>
@@ -105,7 +105,7 @@ Maintenance Notes:
     <label>Result memory budget (MiB) <select id="aiBudget"><option>32</option><option>64</option><option selected>128</option><option>256</option></select></label></div>
     <p class="hint">For arbitrary text or visual prompts, use an image-only YOLOE export with prompts baked into the graph. The browser does not contain the MobileCLIP/SAVPE encoders. Choose a size, enter the classes below, then copy the optional local export command; load the resulting ONNX file here. The standard app requires no Python or server.</p>
     <label>Custom export classes <input id="aiPrompt" value="dolphin, person, fish"></label><button id="aiCopy">Copy optional model-preparation command</button><pre id="aiCommand"></pre>
-    <p class="hint">Static models keep their exported resolution. Dynamic models use the chosen input size. FP32 input/output, batch 1, image-only ONNX supported. Prompt-free exports depend on graph/operator compatibility and metadata. The bundled Small presets are third-party AGPL-3.0 models (<a href="https://huggingface.co/harvestsu/yoloe-26s-seg-onnx" target="_blank" rel="noopener">model card</a>). ORT is MIT; <a href="https://docs.ultralytics.com/models/yoloe/" target="_blank" rel="noopener">YOLOE docs</a>. Models/runtime are downloaded only when requested and URL weights may be cached. Video and results stay local. For WebGPU use HTTPS or localhost with a compatible browser; CPU fallback is slower. No guarantee of identity through occlusion. Batch uses timestamp sampling rather than frame-exact decoding, especially for VFR. Stop and export before memory limit; no silent eviction.</p>
+    <p class="hint">Static models keep their exported resolution. Dynamic models use the chosen input size. FP32 input/output, batch 1, image-only ONNX supported. Prompt-free exports depend on graph/operator compatibility and metadata. Broad Nano/Small/Medium packages from <a href="https://github.com/OpenShot/openshot-onnx/releases/tag/v0.2.0" target="_blank" rel="noopener">OpenShot</a> use the 4,585-class YOLOE vocabulary, including dolphin, whale and humpback whale. Their raw class tensors are large; start with Nano and a narrow class filter. If direct download is blocked by browser CORS, download the ZIP using the visible link, then choose it under My YOLOE ONNX / ZIP file. The Small fixed-vocabulary presets are third-party AGPL-3.0 models (<a href="https://huggingface.co/harvestsu/yoloe-26s-seg-onnx" target="_blank" rel="noopener">model card</a>). ORT is MIT; <a href="https://docs.ultralytics.com/models/yoloe/" target="_blank" rel="noopener">YOLOE docs</a>. Models/runtime are downloaded only when requested and URL weights may be cached. Video and results stay local. For WebGPU use HTTPS or localhost with a compatible browser; CPU fallback is slower. No guarantee of identity through occlusion. Batch uses timestamp sampling rather than frame-exact decoding, especially for VFR. Stop and export before memory limit; no silent eviction.</p>
   </details>
 </section>
   <div class="row">
@@ -2155,6 +2155,9 @@ function yoloCore(){
     const classes=e2e?0:a-4-nm;
     if(e2e&&b!==6+nm||!e2e&&(classes<1||classes>50000))throw Error("Unexpected YOLO output layout. Use a YOLOE detect/seg ONNX export and check Advanced settings.");
     const data=t.data, list=[], low=Math.min(cfg.conf,0.1);
+    // Raw tensor is channel-major. A class filter ranks only selected classes.
+    const best=e2e?null:new Float32Array(b).fill(-1), ids=e2e?null:new Int32Array(b).fill(-1);
+    if(!e2e){const allowed=cfg.filter?.length?cfg.filter.filter(c=>c>=0&&c<classes):Array.from({length:classes},(_,c)=>c);for(const c of allowed){const off=(4+c)*b;for(let j=0;j<b;j++){const v=data[off+j];if(v>best[j]){best[j]=v;ids[j]=c;}}}}
     for(let j=0;j<(e2e?a:b);j++){
       let score,cls,box,offset;
       if(e2e){
@@ -2162,8 +2165,7 @@ function yoloCore(){
         if(!(score>=low&&score<=1&&Number.isInteger(cls)&&cls>=0))continue;
         box=Array.from(data.subarray(offset,offset+4));
       }else{
-        score=-1;cls=-1;
-        for(let c=0;c<classes;c++){const v=data[(4+c)*b+j];if(v>score){score=v;cls=c;}}
+        score=best[j];cls=ids[j];
         if(!(score>=low&&score<=1))continue;
         const x=data[j],y=data[b+j],w=data[2*b+j],h=data[3*b+j];box=[x-w/2,y-h/2,x+w/2,y+h/2];
       }
@@ -2269,11 +2271,44 @@ function yoloWorker(){
     else{status("Downloading model (no video is sent)…");res=await fetch(src.url,{credentials:"omit",referrerPolicy:"no-referrer"});if(!res.ok)throw Error("Model download failed: HTTP "+res.status);if(cache)try{await cache.put(src.url,res.clone());}catch(_){}}
     return new Uint8Array(await res.arrayBuffer());
   }
+  // Read a normal ZIP with a single ONNX and optional classes.names. No filesystem extraction.
+  async function unpack(bytes){
+    if(bytes[0]!==80||bytes[1]!==75)return {bytes,labels:{}};
+    const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),u16=i=>v.getUint16(i,true),u32=i=>v.getUint32(i,true),dec=new TextDecoder();
+    let end=-1;for(let i=bytes.length-22;i>=Math.max(0,bytes.length-65557);i--)if(u32(i)===0x06054b50&&i+22+u16(i+20)===bytes.length){end=i;break;}
+    if(end<0||u16(end+4)||u16(end+6))throw Error("Unsupported ZIP package.");
+    const count=u16(end+10);let at=u32(end+16),modelBytes=null,labels={};
+    if(count>1000)throw Error("Too many ZIP entries.");
+    for(let i=0;i<count;i++){
+      if(at+46>bytes.length||u32(at)!==0x02014b50)throw Error("Invalid ZIP directory.");
+      const flags=u16(at+8),method=u16(at+10),compressed=u32(at+20),size=u32(at+24),nl=u16(at+28),extra=u16(at+30),comment=u16(at+32),loc=u32(at+42);
+      const name=dec.decode(bytes.subarray(at+46,at+46+nl)).split("/").pop();at+=46+nl+extra+comment;
+      if(!/\.onnx$/i.test(name)&&name!=="classes.names")continue;
+      if(flags&1||size>(name==="classes.names"?2097152:536870912)||loc+30>bytes.length||u32(loc)!==0x04034b50)throw Error("Unsupported or oversized ZIP entry.");
+      const start=loc+30+u16(loc+26)+u16(loc+28);
+      if(start+compressed>bytes.length)throw Error("Truncated ZIP entry.");
+      let data=bytes.subarray(start,start+compressed);
+      if(method===8){
+        if(typeof DecompressionStream==="undefined")throw Error("Unzip the package and load the ONNX file directly.");
+        const reader=new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader(),chunks=[];let total=0;
+        try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>size)throw Error("ZIP entry exceeds declared size.");chunks.push(value);}}finally{await reader.cancel().catch(()=>{});}
+        data=new Uint8Array(total);let p=0;for(const chunk of chunks){data.set(chunk,p);p+=chunk.length;}
+      }else if(method!==0)throw Error("Unsupported ZIP compression.");
+      if(data.length!==size)throw Error("Invalid ZIP entry size.");
+      if(name==="classes.names"){const lines=dec.decode(data).replace(/^\uFEFF/,"").trimEnd().split(/\r?\n/);labels=Object.fromEntries(lines.map((x,j)=>[j,x.trim()]));}
+      else{if(modelBytes)throw Error("ZIP must contain exactly one ONNX model.");modelBytes=data;}
+    }
+    if(!modelBytes)throw Error("ZIP contains no ONNX model.");
+    return {bytes:modelBytes,labels};
+  }
   async function initialize(src,cfg,forceCPU=false){
     if(session){await session.release();session=null;}
     if(!ort){status("Loading ONNX Runtime…");ort=await import(cdn+"ort.webgpu.min.mjs");ort.env.wasm.wasmPaths=cdn;ort.env.wasm.numThreads=self.crossOriginIsolated?Math.min(4,navigator.hardwareConcurrency||2):1;ort.env.wasm.proxy=false;}
-    const bytes=await bytesFor(src),meta=core.metadata(bytes);
-    labels=Object.assign({},core.namesFrom(meta.names),src.labels||{});
+    let packed=await bytesFor(src);
+    if(src.sha&&self.crypto?.subtle){const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",packed)),x=>x.toString(16).padStart(2,"0")).join("");if(hash!==src.sha)throw Error("Model package checksum mismatch; use a fresh local download.");}
+    const unpacked=await unpack(packed);packed=null;
+    const bytes=unpacked.bytes,meta=core.metadata(bytes);
+    labels=Object.assign({},core.namesFrom(meta.names),unpacked.labels,src.labels||{});
     const providers=forceCPU||cfg.engine==="wasm"?["wasm"]:cfg.engine==="webgpu"?["webgpu"]:navigator.gpu?["webgpu","wasm"]:["wasm"];
     let last;
     for(const ep of providers){
@@ -2328,8 +2363,10 @@ function yoloWorker(){
 (function yoloUI(){
   "use strict";
   const $=id=>document.getElementById("ai"+id), controls=["Size","Source","ModelFile","ModelUrl","Engine","InputSize","Layout","Names"], setting=["Filter","Conf","Rate","Masks","Max","Nms","Match","Lost","Budget","FromHere"];
+  const broadHashes={n:"c6affd0bf54f2c421285fceda2f3c986cbf1c85b59bee11bc2634578bea01fa5",s:"708889f2bc292db9dceed485ecd390fd2ed336a248ddd23b532144efc42ae054",m:"fbdd0d775e86bb55d53aa3db7c605d9c02b6c3b5f24f9a5ff1966c5dceedc4b1"};
+  const broadURL=size=>"https://github.com/OpenShot/openshot-onnx/releases/download/v0.2.0/yoloe-26"+size+"-seg.zip";
   const presets={demo:{url:"https://huggingface.co/harvestsu/yoloe-26s-seg-onnx/resolve/main/yoloe-26s-seg.onnx",labels:{0:"person",1:"bus"}},grasp:{url:"https://huggingface.co/harvestsu/yoloe-26s-seg-onnx/resolve/main/yoloe-26s-seg-grasp7.onnx",labels:Object.fromEntries(["yellow banana","water bottle","light blue coffee cup","cup","green object","red object","tool"].map((s,i)=>[i,s]))}};
-  let worker=null,serial=0,pending=new Map(),model=null,mode="",generation=0,busy=false,loadBusy=false,runConfig=null,runMeta=null,decoder=null,callback=null,timer=null,records=new Map(),times=[],cost=0,totalDet=0,lastTime=-Infinity,resetTrack=true,paintKey=null,paintMasks=[],timelineDirty=false,lastMs=0,skipped=0;
+  let worker=null,serial=0,pending=new Map(),model=null,mode="",generation=0,busy=false,loadBusy=false,runConfig=null,runMeta=null,decoder=null,callback=null,timer=null,records=new Map(),times=[],cost=0,totalDet=0,lastTime=-Infinity,resetTrack=true,paintKey=null,paintMasks=[],timelineDirty=false,lastMs=0,skipped=0,loadVersion=0;
   const status=s=>{$("Status").textContent=s;};
   const number=(id,a,b,d)=>{const v=Number($(id).value);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d;};
   const split=s=>s.split(",").map(x=>x.trim()).filter(Boolean);
@@ -2350,15 +2387,16 @@ function yoloWorker(){
   }
   function selectSource(){
     const v=$("Source").value;$("ModelFile").hidden=v!=="local";$("ModelUrl").hidden=v!=="url";
-    $("Load").textContent=v==="demo"||v==="grasp"?"Download & load model":"Load model";
+    const link=$("ModelDownload");link.hidden=v!=="broad";if(v==="broad")link.href=broadURL($("Size").value);
+    $("Load").textContent=v==="demo"||v==="grasp"||v==="broad"?"Download & load model":"Load model";
     updateCommand();
   }
   function invalidateModel(){
     if(model||worker){stop("Model configuration changed. Reload the model.");killWorker();}
     refresh();
   }
-  $("Size").onchange=()=>{if($("Size").value!=="s"&&presets[$("Source").value])$("Source").value="local";invalidateModel();selectSource();};
-  $("Source").onchange=()=>{if(presets[$("Source").value])$("Size").value="s";invalidateModel();selectSource();};
+  $("Size").onchange=()=>{const size=$("Size").value,src=$("Source").value;if(size!=="s"&&presets[src])$("Source").value=broadHashes[size]?"broad":"local";if(src==="broad"&&!broadHashes[size])$("Source").value="local";invalidateModel();selectSource();};
+  $("Source").onchange=()=>{if(presets[$("Source").value])$("Size").value="s";if($("Source").value==="broad"&&!broadHashes[$("Size").value])$("Size").value="n";invalidateModel();selectSource();};
   controls.filter(x=>!["Size","Source"].includes(x)).forEach(k=>$(k).addEventListener("change",invalidateModel));
   $("Conf").oninput=()=>$("ConfOut").value=Number($("Conf").value).toFixed(2);
   function updateCommand(){
@@ -2370,7 +2408,7 @@ function yoloWorker(){
   $("Prompt").oninput=updateCommand;$("InputSize").addEventListener("change",updateCommand);
   $("Copy").onclick=async()=>{try{await navigator.clipboard.writeText($("Command").textContent);status("Model preparation command copied.");}catch(_){status("Select and copy the command shown below.");}};
   function killWorker(){
-    if(worker)worker.terminate();worker=null;model=null;loadBusy=false;
+    loadVersion++;if(worker)worker.terminate();worker=null;model=null;loadBusy=false;
     for(const p of pending.values()){clearTimeout(p.timeout);p.reject(Error("Engine stopped"));}
     pending.clear();
   }
@@ -2395,19 +2433,20 @@ function yoloWorker(){
   }
   $("Load").onclick=async()=>{
     if(loadBusy||busy||mode)return;
-    let src=presets[$("Source").value];
+    let src=presets[$("Source").value],version=loadVersion;
     try{
+      if($("Source").value==="broad")src={url:broadURL($("Size").value),sha:broadHashes[$("Size").value]};
       if(!src&&$("Source").value==="local"){const file=$("ModelFile").files[0];if(!file)throw Error("Choose your YOLOE ONNX file first.");src={file};}
       if(!src){const u=new URL($("ModelUrl").value);if(u.protocol!=="https:"&&!(u.protocol==="http:"&&["localhost","127.0.0.1"].includes(u.hostname)))throw Error("Use HTTPS or localhost model URL.");src={url:u.href};}
       src={...src,labels:{...src.labels,...Object.fromEntries(split($("Names").value).map((x,i)=>[i,x]))}};
-      killWorker();startWorker();loadBusy=true;const current=worker;refresh();status("Preparing local inference engine…");
+      killWorker();version=loadVersion;startWorker();loadBusy=true;const current=worker;refresh();status("Preparing local inference engine…");
       const value=await request("load",{source:src,cfg:{engine:$("Engine").value,size:Number($("InputSize").value),layout:$("Layout").value}});
       if(worker!==current)return;
       model={...value,source:src.file?.name||src.url,size:$("Size").value};
       const names=Object.values(model.labels);$("Vocabulary").textContent=names.length?names.length+" classes: "+names.slice(0,80).join(", ")+(names.length>80?" …":""):"No class metadata; use numeric IDs or class names override.";
       status("Model ready. Open a video, then choose current frame, live or whole video.");
-    }catch(e){if(loadBusy){killWorker();status("Could not load model: "+e.message);}else if(!worker)status(e.message);}
-    finally{loadBusy=false;refresh();}
+    }catch(e){if(version===loadVersion){killWorker();status("Could not load model: "+e.message+($("Source").value==="broad"?" — use Download model package manually, then choose My YOLOE ONNX / ZIP file.":""));}}
+    finally{if(version===loadVersion)loadBusy=false;refresh();}
   };
   $("Unload").onclick=()=>{stop("Model unloaded. Existing results kept.");killWorker();refresh();};
   function config(){
@@ -2567,7 +2606,7 @@ function yoloWorker(){
   window.yoloVideoChanging=()=>{stop("New video. AI results reset; loaded model retained.");clearResults();};
   video.addEventListener("loadeddata",refresh);video.addEventListener("emptied",refresh);
   window.addEventListener("resize",timeline);window.addEventListener("pagehide",()=>{stop();killWorker();});
-  document.addEventListener("drop",e=>{const f=Array.from(e.dataTransfer?.files||[]).find(f=>/\.onnx$/i.test(f.name));if(!f||mode||busy||loadBusy)return;try{const dt=new DataTransfer();dt.items.add(f);$("ModelFile").files=dt.files;$("Source").value="local";invalidateModel();selectSource();status("Local model selected. Click Load model.");}catch(_){status("Use the model file picker.");}},true);
+  document.addEventListener("drop",e=>{const f=Array.from(e.dataTransfer?.files||[]).find(f=>/\.(onnx|zip)$/i.test(f.name));if(!f||mode||busy||loadBusy)return;try{const dt=new DataTransfer();dt.items.add(f);$("ModelFile").files=dt.files;$("Source").value="local";invalidateModel();selectSource();status("Local model selected. Click Load model.");}catch(_){status("Use the model file picker.");}},true);
   selectSource();refresh();timeline();
 })();
 </script>
