@@ -72,6 +72,12 @@ Maintenance Notes:
   <h2>YOLOE-26 Video Frame Annotator &amp; Tracker</h2>
   <p class="hint">Upload a video, navigate frames, and annotate with points, bounding boxes, circles, squares, or triangles. Click/drag to add markers (shift+click to remove nearest). Export as JSON or CSV.</p>
 
+
+  <div class="row">
+    <input id="fileInput" type="file" accept="video/*,.mkv,.avi,.mov,.mxf,.wmv,.flv,.mts,.m2ts,.ts,.vob" />
+    <label><input id="frameStepInput" type="number" value="1" min="1" style="width:80px"> frames per step</label>
+    <label title="Detected FPS (editable)"><strong>FPS:</strong> <input id="fpsInput" type="number" min="0.1" max="1000" step="any" style="width:100px"> <span id="fpsWarn" role="status" aria-live="polite" style="margin-left:6px; visibility:hidden;" title="FPS detection status"></span></label>
+  </div>
 <section id="aiStudio" aria-label="YOLOE-26 automatic annotation">
   <div class="ai-title"><div><strong>AI object tracking</strong><div class="hint">YOLOE-26 · boxes, instance masks and persistent object IDs</div></div><span id="aiDevice">Model not loaded</span></div>
   <div class="ai-grid">
@@ -93,6 +99,7 @@ Maintenance Notes:
     <button id="aiSave" disabled>Download results</button><button id="aiClear" disabled>Clear AI results</button></div>
   </div>
   <canvas id="aiTimeline" height="16" width="600" aria-label="AI analysis coverage: teal detection, gray empty" title="Click to seek; teal = detections, gray = analyzed with none"></canvas>
+  <div class="row" style="margin:6px 0"><label for="aiTrackFocus">Review track ID</label><input id="aiTrackFocus" type="number" min="1" placeholder="All IDs" style="width:105px"><button id="aiPrevDetection">◀ Previous detection</button><button id="aiNextDetection">Next detection ▶</button><button id="aiCopyBoxes">Copy visible AI boxes to manual markers</button></div>
   <div id="aiObjects" class="hint">No AI observations yet.</div>
   <details><summary>Advanced model, tracking &amp; custom classes</summary>
     <div class="ai-advanced"><label>Dynamic input size <select id="aiInputSize"><option>320</option><option>416</option><option>512</option><option selected>640</option><option>960</option></select></label>
@@ -108,11 +115,6 @@ Maintenance Notes:
     <p class="hint">Static models keep their exported resolution. Dynamic models use the chosen input size. FP32 input/output, batch 1, image-only ONNX supported. Prompt-free exports depend on graph/operator compatibility and metadata. Broad Nano/Small/Medium packages from <a href="https://github.com/OpenShot/openshot-onnx/releases/tag/v0.2.0" target="_blank" rel="noopener">OpenShot</a> use the 4,585-class YOLOE vocabulary, including dolphin, whale and humpback whale. Their raw class tensors are large; start with Nano and a narrow class filter. If direct download is blocked by browser CORS, download the ZIP using the visible link, then choose it under My YOLOE ONNX / ZIP file. The Small fixed-vocabulary presets are third-party AGPL-3.0 models (<a href="https://huggingface.co/harvestsu/yoloe-26s-seg-onnx" target="_blank" rel="noopener">model card</a>). ORT is MIT; <a href="https://docs.ultralytics.com/models/yoloe/" target="_blank" rel="noopener">YOLOE docs</a>. Models/runtime are downloaded only when requested and URL weights may be cached. Video and results stay local. For WebGPU use HTTPS or localhost with a compatible browser; CPU fallback is slower. No guarantee of identity through occlusion. Batch uses timestamp sampling rather than frame-exact decoding, especially for VFR. Stop and export before memory limit; no silent eviction.</p>
   </details>
 </section>
-  <div class="row">
-    <input id="fileInput" type="file" accept="video/*,.mkv,.avi,.mov,.mxf,.wmv,.flv,.mts,.m2ts,.ts,.vob" />
-    <label><input id="frameStepInput" type="number" value="1" min="1" style="width:80px"> frames per step</label>
-    <label title="Detected FPS (editable)"><strong>FPS:</strong> <input id="fpsInput" type="number" min="0.1" max="1000" step="any" style="width:100px"> <span id="fpsWarn" role="status" aria-live="polite" style="margin-left:6px; visibility:hidden;" title="FPS detection status"></span></label>
-  </div>
   <div class="row">
     <strong>Annotation Mode:</strong>
     <label><input id="modePoint" type="radio" name="annotationMode" value="point" checked> Point</label>
@@ -2372,6 +2374,8 @@ function yoloWorker(){
   const split=s=>s.split(",").map(x=>x.trim()).filter(Boolean);
   const label=d=>runMeta?.labels?.[d.cls]||model?.labels?.[d.cls]||"class "+d.cls;
   const hue=id=>(id*137.508)%360;
+  const focus=()=>Math.max(0,Math.floor(Number($("TrackFocus").value)||0));
+  const visibleDetection=d=>!focus()||d.id===focus();
   function refresh(){
     const locked=!!mode||loadBusy||busy;
     controls.forEach(k=>$(k).disabled=locked);
@@ -2607,13 +2611,30 @@ function yoloWorker(){
     }
     if(!r)return;ctx.save();ctx.lineWidth=Math.max(2,canvas.width/700);ctx.font=Math.max(12,canvas.width/85)+"px system-ui";
     r.ds.forEach((d,i)=>{
+      if(!visibleDetection(d))return;
       const [x,y,x2,y2]=d.box,color="hsl("+hue(d.id)+" 85% 55%)";
       if($("ShowMask").checked&&paintMasks[i])ctx.drawImage(paintMasks[i],...d.mask.rect);
       if($("ShowBox").checked){ctx.strokeStyle=color;ctx.strokeRect(x,y,x2-x,y2-y);const s="#"+d.id+" "+label(d)+" "+Math.round(d.score*100)+"%",h=Math.max(14,canvas.width/75);ctx.fillStyle=color;ctx.fillRect(x,Math.max(0,y-h),ctx.measureText(s).width+6,h);ctx.fillStyle="#071820";ctx.fillText(s,x+3,Math.max(h-2,y-2));}
     });ctx.restore();
   }
   window.drawYOLEOverlay=paint;
-  $("ShowMask").onchange=$("ShowBox").onchange=()=>drawFrameOverlay();
+  $("ShowMask").onchange=$("ShowBox").onchange=$("TrackFocus").oninput=()=>drawFrameOverlay();
+  function jumpDetection(dir){
+    if(!times.length||!video.duration)return;
+    const now=Math.round(video.currentTime*1000),index=lower(times,now);
+    let i=dir>0?index:index-1;
+    if(dir>0&&times[i]<=now+2)i++;
+    for(;i>=0&&i<times.length;i+=dir){const r=records.get(times[i]);if(r.ds.some(visibleDetection)){video.pause();video.currentTime=Math.min(video.duration-.0001,r.time);return;}}
+    status(dir>0?"No later matching detection.":"No earlier matching detection.");
+  }
+  $("PrevDetection").onclick=()=>jumpDetection(-1);$("NextDetection").onclick=()=>jumpDetection(1);
+  $("CopyBoxes").onclick=()=>{
+    const r=visibleRecord();if(!r||!r.ds.some(visibleDetection)){status("No visible AI boxes to copy.");return;}
+    const frame=Math.round(r.time*estimateFPS()),incoming={};
+    incoming[frame]=r.ds.filter(visibleDetection).map(d=>({type:"box",x1:d.box[0],y1:d.box[1],x2:d.box[2],y2:d.box[3],tag:"AI-"+d.id,tag_name:label(d)+" #"+d.id,r:0,g:200,b:255,a:.8}));
+    if(!confirm("Copy "+incoming[frame].length+" boxes into the manual markers at frame "+frame+"? This is a manual-marker merge (not a single undo operation)."))return;
+    applyImportedMarkers(incoming,false);status("AI boxes copied to manual markers. Original AI results unchanged.");
+  };
   function download(parts,ext,mime){const blob=new Blob(parts,{type:mime}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=(uploadedFilename||"video").replace(/\.[^.]+$/,"")+"_yoloe_"+new Date().toISOString().replace(/[:.]/g,"-")+"."+ext;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
   const csv=s=>'"'+String(s??"").replace(/"/g,'""')+'"';
   $("Save").onclick=()=>{
