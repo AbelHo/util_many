@@ -2310,10 +2310,10 @@ function yoloWorker(){
         res=await fetch(src.url,{credentials:"omit",referrerPolicy:"no-referrer",signal:controller.signal,cache:bypassCache?"reload":"default"});
         clearTimeout(headerTimer);
         if(!res.ok){const e=Error("Model server returned HTTP "+res.status);e.noRetry=res.status>=400&&res.status<500&&res.status!==408&&res.status!==429;throw e;}
-        if(!res.body||/text\/html/i.test(res.headers.get("content-type")||"")){const e=Error("URL returned a web page instead of a model. Use the direct ONNX or ZIP download URL.");e.noRetry=true;throw e;}
+        if(!res.body||/text\/html|application\/json/i.test(res.headers.get("content-type")||"")){const e=Error("URL returned a web page instead of a model. Use the direct ONNX or ZIP download URL.");e.noRetry=true;throw e;}
         const header=Number(res.headers.get("content-length"))||0;
         // Compressed HTTP response lengths may refer to encoded rather than decoded bytes.
-        const total=!res.headers.get("content-encoding")?(header||src.bytes||0):0;
+        const total=src.bytes||(!res.headers.get("content-encoding")?header:0);
         return {bytes:await readBytes(res.body,total,"Downloading model",controller),cache,hit:false};
       }catch(e){last=e;if(e.noRetry)break;if(attempt===1){progress("Download interrupted","Retrying once: "+message(e));await new Promise(r=>setTimeout(r,700));}}
       finally{clearTimeout(headerTimer);controller.abort();}
@@ -2474,6 +2474,7 @@ function yoloWorker(){
     setting.forEach(k=>$(k).disabled=locked);
     $("Load").disabled=locked;
     $("Unload").disabled=!worker&&!loadBusy;
+    $("UseLocal").disabled=locked;
     ["Frame","Live","Batch"].forEach(k=>$(k).disabled=locked||!model||video.readyState<2);
     $("Stop").disabled=!mode;
     $("Resume").disabled=locked||!batch||batch.model!==model||batch.index>=batch.count||video.readyState<2;
@@ -2488,7 +2489,9 @@ function yoloWorker(){
   }
   function selectSource(){
     const v=$("Source").value;$("ModelFile").hidden=v!=="local";$("ModelUrl").hidden=v!=="url";
-    const link=$("ModelDownload"),url=v==="broad"?broadURL($("Size").value):presets[v]?.url||null;
+    let url=v==="broad"?broadURL($("Size").value):presets[v]?.url||null;
+    if(v==="url"){try{const u=new URL($("ModelUrl").value);if(u.protocol==="https:"||u.protocol==="http:"&&["localhost","127.0.0.1"].includes(u.hostname))url=u.href;}catch(_){}}
+    const link=$("ModelDownload");
     link.hidden=!url;$("UseLocal").hidden=!url;if(url)link.href=url;else link.removeAttribute("href");
     $("Load").textContent=v==="demo"||v==="grasp"||v==="broad"?"Download & load model":"Load model";
     updateCommand();
@@ -2501,6 +2504,8 @@ function yoloWorker(){
   $("Size").onchange=()=>{const size=$("Size").value,src=$("Source").value;if(size!=="s"&&presets[src])$("Source").value=broadHashes[size]?"broad":"local";if(src==="broad"&&!broadHashes[size])$("Source").value="local";invalidateModel();selectSource();};
   $("Source").onchange=()=>{if(presets[$("Source").value])$("Size").value="s";if($("Source").value==="broad"&&!broadHashes[$("Size").value])$("Size").value="n";invalidateModel();selectSource();};
   controls.filter(x=>!["Size","Source"].includes(x)).forEach(k=>$(k).addEventListener("change",invalidateModel));
+  $("ModelUrl").addEventListener("input",selectSource);
+  $("ModelFile").addEventListener("change",()=>{if($("Source").value==="local"&&$("ModelFile").files.length&&!loadBusy&&!busy&&!mode)$("Load").click();});
   $("Conf").oninput=()=>$("ConfOut").value=Number($("Conf").value).toFixed(2);
   function updateCommand(){
     const classes=split($("Prompt").value),size=$("Size").value;
@@ -2550,7 +2555,7 @@ function yoloWorker(){
   }
   $("Load").onclick=async()=>{
     if(loadBusy||busy||mode)return;
-    let src=presets[$("Source").value],version=loadVersion;setLoadError("");
+    let src=presets[$("Source").value],version=loadVersion;loadStage=null;setLoadError("");
     try{
       if($("Source").value==="broad"){const size=$("Size").value;src={url:broadURL(size),sha:broadHashes[size],bytes:{n:13836110,s:42569475,m:92050454}[size]};}
       if(!src&&$("Source").value==="local"){const file=$("ModelFile").files[0];if(!file)throw Error("Choose your YOLOE ONNX file first.");src={file};}
@@ -2766,7 +2771,7 @@ function yoloWorker(){
   window.yoloVideoChanging=()=>{stop("New video. AI results reset; loaded model retained.");clearResults();};
   video.addEventListener("loadeddata",()=>{refresh();timeline();});video.addEventListener("emptied",refresh);
   window.addEventListener("resize",timeline);window.addEventListener("pagehide",()=>{stop();killWorker();});
-  document.addEventListener("drop",e=>{const f=Array.from(e.dataTransfer?.files||[]).find(f=>/\.(onnx|zip)$/i.test(f.name));if(!f||mode||busy||loadBusy)return;try{const dt=new DataTransfer();dt.items.add(f);$("ModelFile").files=dt.files;$("Source").value="local";invalidateModel();selectSource();status("Local model selected. Click Load model.");}catch(_){status("Use the model file picker.");}},true);
+  document.addEventListener("drop",e=>{const f=Array.from(e.dataTransfer?.files||[]).find(f=>/\.(onnx|zip)$/i.test(f.name));if(!f||mode||busy||loadBusy)return;try{const dt=new DataTransfer();dt.items.add(f);$("ModelFile").files=dt.files;$("Source").value="local";invalidateModel();selectSource();status("Local model selected. Loading…");$("Load").click();}catch(_){status("Use the model file picker.");}},true);
   selectSource();refresh();timeline();
 })();
 </script>
