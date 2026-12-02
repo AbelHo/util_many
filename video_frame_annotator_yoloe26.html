@@ -87,7 +87,7 @@ Maintenance Notes:
     <label class="ai-inline"><input type="checkbox" id="aiShowMask" checked> Show masks</label><label class="ai-inline"><input type="checkbox" id="aiShowBox" checked> Show boxes and IDs</label></div>
     <div><label>3 · Analyze your video</label><button id="aiFrame" disabled>Analyze current frame</button><button id="aiLive" disabled>Track during playback</button><button id="aiBatch" class="ai-primary" disabled>Process whole video</button>
     <label class="ai-inline"><input type="checkbox" id="aiFromHere"> Batch from current position</label>
-    <button id="aiStop" disabled>Stop · keep results</button><progress id="aiProgress" max="1" value="0"></progress>
+    <button id="aiStop" disabled>Pause / stop · keep results</button><button id="aiResume" disabled>Resume previous batch</button><progress id="aiProgress" max="1" value="0"></progress>
     <div id="aiStatus" role="status" aria-live="polite">Choose a video and load a model. Video never leaves this device.</div><div id="aiStats" class="hint"></div>
     <label for="aiExport">4 · Export AI results</label><select id="aiExport"><option value="json">JSON · boxes, masks, tracks, timestamps</option><option value="csv">CSV · detection/track rows</option><option value="markers">JSON · compatible manual-annotator boxes</option><option value="mot">MOTChallenge-style TXT · boxes/IDs</option></select>
     <button id="aiSave" disabled>Download results</button><button id="aiClear" disabled>Clear AI results</button></div>
@@ -2366,7 +2366,7 @@ function yoloWorker(){
   const broadHashes={n:"c6affd0bf54f2c421285fceda2f3c986cbf1c85b59bee11bc2634578bea01fa5",s:"708889f2bc292db9dceed485ecd390fd2ed336a248ddd23b532144efc42ae054",m:"fbdd0d775e86bb55d53aa3db7c605d9c02b6c3b5f24f9a5ff1966c5dceedc4b1"};
   const broadURL=size=>"https://github.com/OpenShot/openshot-onnx/releases/download/v0.2.0/yoloe-26"+size+"-seg.zip";
   const presets={demo:{url:"https://huggingface.co/harvestsu/yoloe-26s-seg-onnx/resolve/main/yoloe-26s-seg.onnx",labels:{0:"person",1:"bus"}},grasp:{url:"https://huggingface.co/harvestsu/yoloe-26s-seg-onnx/resolve/main/yoloe-26s-seg-grasp7.onnx",labels:Object.fromEntries(["yellow banana","water bottle","light blue coffee cup","cup","green object","red object","tool"].map((s,i)=>[i,s]))}};
-  let worker=null,serial=0,pending=new Map(),model=null,mode="",generation=0,busy=false,loadBusy=false,runConfig=null,runMeta=null,decoder=null,callback=null,timer=null,records=new Map(),times=[],cost=0,totalDet=0,lastTime=-Infinity,resetTrack=true,paintKey=null,paintMasks=[],timelineDirty=false,lastMs=0,skipped=0,loadVersion=0;
+  let worker=null,serial=0,pending=new Map(),model=null,mode="",generation=0,busy=false,loadBusy=false,runConfig=null,runMeta=null,decoder=null,callback=null,timer=null,records=new Map(),times=[],cost=0,totalDet=0,lastTime=-Infinity,resetTrack=true,paintKey=null,paintMasks=[],timelineDirty=false,lastMs=0,skipped=0,loadVersion=0,timelineBins=null,timelineDuration=0,batch=null;
   const status=s=>{$("Status").textContent=s;};
   const number=(id,a,b,d)=>{const v=Number($(id).value);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d;};
   const split=s=>s.split(",").map(x=>x.trim()).filter(Boolean);
@@ -2380,6 +2380,7 @@ function yoloWorker(){
     $("Unload").disabled=!worker&&!loadBusy;
     ["Frame","Live","Batch"].forEach(k=>$(k).disabled=locked||!model||video.readyState<2);
     $("Stop").disabled=!mode;
+    $("Resume").disabled=locked||!batch||batch.model!==model||batch.index>=batch.count||video.readyState<2;
     $("Save").disabled=!times.length;
     $("Clear").disabled=locked||!times.length;
     $("Device").textContent=loadBusy?"Loading…":model?model.backend.toUpperCase()+" · "+model.shape.join("×")+(model.segmentation?" · masks":" · boxes"):"Model not loaded";
@@ -2455,7 +2456,7 @@ function yoloWorker(){
     return {conf:number("Conf",.05,.95,.3),iou:number("Nms",.1,.95,.45),match:number("Match",.05,.9,.2),lost:number("Lost",.1,10,1),max:Math.round(number("Max",1,300,40)),masks:$("Masks").checked&&model.segmentation,layout:$("Layout").value,filter:[...new Set(filter)],rate:$("Rate").value==="native"?estimateFPS():Number($("Rate").value),budget:Number($("Budget").value)*1048576};
   }
   function clearResults(){
-    records.clear();times=[];cost=0;totalDet=0;lastMs=0;skipped=0;paintKey=null;paintMasks=[];runMeta=null;runConfig=null;$("Progress").value=0;timeline();drawFrameOverlay();refresh();
+    records.clear();times=[];cost=0;totalDet=0;lastMs=0;skipped=0;paintKey=null;paintMasks=[];timelineBins=null;batch=null;runMeta=null;runConfig=null;$("Objects").textContent="No AI observations yet.";$("Progress").value=0;timeline();drawFrameOverlay();refresh();
   }
   $("Clear").onclick=()=>{if(confirm("Clear all AI results? Manual markers are not affected."))clearResults();};
   function start(kind){
@@ -2468,7 +2469,7 @@ function yoloWorker(){
         else if(!confirm("Start a new AI run? Download old results first if needed. Manual markers stay unchanged."))return false;
         else clearResults();
       }
-      runConfig=cfg;runMeta=meta;mode=kind;generation++;lastTime=-Infinity;resetTrack=true;refresh();return true;
+      batch=null;runConfig=cfg;runMeta=meta;mode=kind;generation++;lastTime=-Infinity;resetTrack=true;refresh();return true;
     }catch(e){status(e.message);return false;}
   }
   function stop(message="Stopped. Partial results kept."){
@@ -2480,19 +2481,27 @@ function yoloWorker(){
   }
   $("Stop").onclick=()=>stop();
   const lower=(a,v)=>{let l=0,r=a.length;while(l<r){const m=(l+r)>>1;if(a[m]<v)l=m+1;else r=m;}return l;};
+  // Incremental coverage bins: O(1) per observation; O(screen width) to paint.
+  function binRecord(r,delta){
+    if(!timelineBins||!timelineDuration)return;
+    const i=Math.max(0,Math.min(timelineBins.length/2-1,Math.floor(r.time/timelineDuration*timelineBins.length/2)))*2;
+    timelineBins[i]+=delta;timelineBins[i+1]+=r.ds.length?delta:0;
+  }
   function timeline(){
     if(timelineDirty)return;timelineDirty=true;
     requestAnimationFrame(()=>{timelineDirty=false;const c=$("Timeline"),w=Math.max(1,Math.round(c.clientWidth)),h=16;if(c.width!==w)c.width=w;const g=c.getContext("2d");g.clearRect(0,0,w,h);
-      if(!video.duration)return;for(const k of times){const r=records.get(k),x=Math.min(w-1,Math.floor(r.time/video.duration*w));g.fillStyle=r.ds.length?"#078b8b":"#94a3b8";g.fillRect(x,0,2,h);}
+      if(!Number.isFinite(video.duration)||video.duration<=0)return;
+      if(!timelineBins||timelineBins.length!==w*2||timelineDuration!==video.duration){timelineBins=new Int32Array(w*2);timelineDuration=video.duration;for(const r of records.values())binRecord(r,1);}
+      for(let x=0;x<w;x++)if(timelineBins[x*2]){g.fillStyle=timelineBins[x*2+1]?"#078b8b":"#94a3b8";g.fillRect(x,0,1,h);}
     });
   }
   $("Timeline").onclick=e=>{if(video.duration){const r=$("Timeline").getBoundingClientRect();video.currentTime=Math.max(0,Math.min(video.duration-.001,(e.clientX-r.left)/r.width*video.duration));}};
   function add(time,ds,exact){
     const key=Math.round(time*1000),old=records.get(key),bytes=160+ds.reduce((n,d)=>n+256+(d.mask?d.mask.runs.length*8+128:0),0);
-    if(cost-(old?.bytes||0)+bytes>runConfig.budget||!old&&times.length>=200000){stop("Result memory limit reached. Export partial results; start another batch from this position.");return false;}
+    if(cost-(old?.bytes||0)+bytes>runConfig.budget||!old&&times.length>=200000){stop("Result memory limit reached. Export partial results, or raise the result memory budget and resume.");return false;}
     if(!old)times.splice(lower(times,key),0,key);
     cost+=bytes-(old?.bytes||0);totalDet+=ds.length-(old?.ds.length||0);
-    records.set(key,{time,frame:Math.round(time*runMeta.fps),exact,ds,bytes});timeline();return true;
+    const row={time,frame:Math.round(time*runMeta.fps),exact,ds,bytes};if(old)binRecord(old,-1);records.set(key,row);binRecord(row,1);timeline();return true;
   }
   async function sample(v,time,exact,gen){
     if(busy||!mode||gen!==generation||v.readyState<2)return false;
@@ -2506,7 +2515,7 @@ function yoloWorker(){
       const result=await p;if(gen!==generation||!mode)return false;
       lastMs=result.ms;model.backend=result.backend;lastTime=time;
       const ok=add(time,result.ds,exact);
-      if(ok){paintKey=null;drawFrameOverlay();refresh();}
+      if(ok&&Math.abs(video.currentTime-time)<=Math.max(.04,1.1/runConfig.rate)){paintKey=null;drawFrameOverlay();}
       return ok;
     }catch(e){if(gen===generation)stop("Inference stopped: "+e.message);return false;}
     finally{if(bitmap)bitmap.close();busy=false;refresh();}
@@ -2525,8 +2534,10 @@ function yoloWorker(){
       }
       scheduleLive(gen);
     };
-    if(video.requestVideoFrameCallback)callback=video.requestVideoFrameCallback(handle);
-    else timer=setTimeout(()=>handle(performance.now(),null),Math.max(16,1000/runConfig.rate));
+    if(video.requestVideoFrameCallback){
+      callback=video.requestVideoFrameCallback((now,meta)=>{if(timer!==null)clearTimeout(timer);handle(now,meta);});
+      timer=setTimeout(()=>{if(callback!==null)video.cancelVideoFrameCallback(callback);handle(performance.now(),null);},Math.max(250,2000/runConfig.rate));
+    }else timer=setTimeout(()=>handle(performance.now(),null),Math.max(16,1000/runConfig.rate));
   }
   $("Live").onclick=async()=>{
     if(!start("live"))return;const gen=generation;status("Live tracking · skips frames when inference is busy. Pause video to pause analysis.");
@@ -2544,25 +2555,39 @@ function yoloWorker(){
       try{action();}catch(e){clean();reject(e);}
     });
   }
-  $("Batch").onclick=async()=>{
-    if(!start("batch"))return;const gen=generation,v=document.createElement("video"),from=$("FromHere").checked?video.currentTime:0,duration=video.duration;
+  $("Batch").onclick=()=>{
+    if(!start("batch"))return;
+    const duration=video.duration,from=$("FromHere").checked?video.currentTime:0,step=1/Math.max(.1,Math.min(120,runConfig.rate));
+    batch={model,from,duration,step,count:Math.max(0,Math.ceil((duration-from)/step)),index:0};
+    runBatch();
+  };
+  $("Resume").onclick=()=>{
+    if(!batch||batch.model!==model||mode||busy)return;
+    try{
+      const cfg=config(),a={...cfg,budget:0},b={...runConfig,budget:0};
+      if(JSON.stringify(a)!==JSON.stringify(b))throw Error("Restore the previous analysis settings before resuming. Only the memory budget can change.");
+      if(cfg.budget<=cost)throw Error("Raise the memory budget before resuming.");
+      runConfig=cfg;runMeta.config=cfg;mode="batch";generation++;resetTrack=false;refresh();runBatch();
+    }catch(e){status(e.message);}
+  };
+  async function runBatch(){
+    const gen=generation,v=document.createElement("video"),job=batch,{from,duration,step,count}=job;
     if(!Number.isFinite(duration)||duration<=0){stop("This video has no finite duration.");return;}
     video.pause();decoder=v;v.muted=true;v.playsInline=true;v.preload="auto";status("Processing sampled frames locally. You can review the video while analysis runs.");
     try{
       await waitMedia(v,"loadeddata",()=>{v.src=video.currentSrc||video.src;});
-      const step=1/Math.max(.1,Math.min(120,runConfig.rate)),count=Math.ceil((duration-from)/step);
-      for(let i=0;i<count&&gen===generation;i++){
+      for(let i=job.index;i<count&&gen===generation;i++){
         const t=Math.min(duration-.0001,from+i*step);
         if(Math.abs(v.currentTime-t)>.00001||v.seeking)await waitMedia(v,"seeked",()=>{v.currentTime=t;});
         if(gen!==generation)break;
         if(!await sample(v,t,false,gen))break;
-        $("Progress").value=(i+1)/count;
+        job.index=i+1;$("Progress").value=(i+1)/count;
         if(i%3===0)status("Batch "+Math.round(100*(i+1)/count)+"% · "+formatTime(t)+" / "+formatTime(duration));
       }
       if(gen===generation){$("Progress").value=1;stop("Batch finished. Review and download results.");}
     }catch(e){if(gen===generation)stop("Batch stopped: "+e.message);}
     finally{if(decoder===v){v.removeAttribute("src");v.load();decoder=null;}}
-  };
+  }
   function visibleRecord(){
     if(!times.length||video.seeking)return null;
     const t=video.currentTime*1000,i=lower(times,t),a=times[i-1],b=times[i],key=mode==="live"?(b!==undefined&&Math.abs(b-t)<2?b:a):a===undefined?b:b===undefined?a:Math.abs(a-t)<Math.abs(b-t)?a:b;
@@ -2570,8 +2595,8 @@ function yoloWorker(){
     return records.get(key);
   }
   function maskCanvas(m,id){
-    const c=document.createElement("canvas");c.width=m.w;c.height=m.h;const g=c.getContext("2d"),img=g.createImageData(m.w,m.h),color=hslToRgb(hue(id)/360,.8,.55);
-    // Existing annotator's hslToRgb expects degrees? Use CSS-derived RGB independently.
+    const c=document.createElement("canvas");c.width=m.w;c.height=m.h;const g=c.getContext("2d"),img=g.createImageData(m.w,m.h);
+    // Compute the same ID hue as the box without a full-resolution mask.
     const h=hue(id)/60,k=n=> (n+h)%6, rgb=[5,3,1].map(n=>Math.round(255*(.55-.4*Math.max(-1,Math.min(k(n),4-k(n),1)))));
     let pos=0,bit=0;for(const len of m.runs){if(bit)for(let j=pos;j<pos+len;j++){img.data[j*4]=rgb[0];img.data[j*4+1]=rgb[1];img.data[j*4+2]=rgb[2];img.data[j*4+3]=95;}pos+=len;bit^=1;}g.putImageData(img,0,0);return c;
   }
@@ -2604,7 +2629,7 @@ function yoloWorker(){
   };
   // Original video-load path is shared by drag/drop and picker.
   window.yoloVideoChanging=()=>{stop("New video. AI results reset; loaded model retained.");clearResults();};
-  video.addEventListener("loadeddata",refresh);video.addEventListener("emptied",refresh);
+  video.addEventListener("loadeddata",()=>{refresh();timeline();});video.addEventListener("emptied",refresh);
   window.addEventListener("resize",timeline);window.addEventListener("pagehide",()=>{stop();killWorker();});
   document.addEventListener("drop",e=>{const f=Array.from(e.dataTransfer?.files||[]).find(f=>/\.(onnx|zip)$/i.test(f.name));if(!f||mode||busy||loadBusy)return;try{const dt=new DataTransfer();dt.items.add(f);$("ModelFile").files=dt.files;$("Source").value="local";invalidateModel();selectSource();status("Local model selected. Click Load model.");}catch(_){status("Use the model file picker.");}},true);
   selectSource();refresh();timeline();
