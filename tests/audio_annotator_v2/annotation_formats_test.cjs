@@ -19,14 +19,14 @@ const code = [
     extract('function cleanText(value', '// Bulk operations keep'),
     extract('// ANNOTATION_MULTI_FILE_IO_START', '// ANNOTATION_MULTI_FILE_IO_END'),
     extract('async function* audacityLines(input', 'async function parseAudacityLabels(text'),
-    extract('function exportAudacityLabels(', '// AUDACITY_LABEL_IO_END'),
+    extract('function* audacityExportRows(', '// AUDACITY_LABEL_IO_END'),
     extract('const csvHeader = ', '// Import keyword suggestions'),
     extract('async function applyImportedAnnotations(data', 'async function importFile(file)'),
-    extract('function audacityPerRecording(markers)', 'function downloadAnnotations(format)'),
+    extract('function audacityPerRecording(markers)', 'function downloadBlob(blob, filename)'),
 ].join('\n') + `\nthis.formats = { recordingParts, partAtTime, matchRecording, suggestedAudacityPart,
     ravenTableHeader, parseRavenSelectionTable, exportRavenSelectionTable,
     annotationHeaderText, rebaseAudacityMarkers, audacityPerRecording, zipStoredFiles, rebaseDocumentMarkers,
-    exportCSV, parseImport, applyImportedAnnotations, normalizeMarker, annotationExportLabel, exportAudacityLabels };`;
+    exportCSV, parseImport, parseCSV, parseLargeAnnotationJSON, applyImportedAnnotations, normalizeMarker, annotationExportLabel, exportAudacityLabels, discoverBracketTags, applyBracketTags };`;
 
 function harness(names = ['alpha.wav', 'beta.flac'], seconds = [4, 5], channels = [2, 1], rate = 48000) {
     const parts = [], files = names.map(name => ({ name, size: 1000, lastModified: 1 }));
@@ -49,7 +49,7 @@ function harness(names = ['alpha.wav', 'beta.flac'], seconds = [4, 5], channels 
             app.importSources = sources;
         },
         $: () => ({ value: 0 }), TextDecoder,
-        tagColor: () => '#123456', clamp: (n, a, b) => Math.max(a, Math.min(b, n)),
+        tagColor: () => '#123456', tagDefinition: key => ({ name: key, color: '#123456', alpha: .8 }), clamp: (n, a, b) => Math.max(a, Math.min(b, n)),
         audacityBounds(m) {
             if (m.type === 'point' && m.frequency != null) return [m.frequency, m.frequency];
             return [m.freqMin, m.freqMax];
@@ -314,6 +314,71 @@ test('Audacity and Raven use live display names, optional brackets, and preserve
     assert.equal(f.exportAudacityLabels([tagged], true, true, true, yes), '1\t2\t[Renamed click] Echolocation\n');
     assert.equal(tagged.label, 'Echolocation');
     assert.equal(tagged.raven.extras.Annotation, 'original');
+});
+
+
+test('raw and spreadsheet-safe CSV both round-trip exact labels, including genuine apostrophes', async () => {
+    const { f, ctx } = harness();
+    const label = "'=SUM(1,2)\r\n🐬 \"quoted\"";
+    ctx.exportObject = () => ({
+        schema: 'audio-annotator-v2', version: 1,
+        meta: { filename: 'alpha.wav', duration: 9 },
+        tags: [], sources: [], markers: [{ id: '001', type: 'point', start: 1, end: 1,
+            label, tag: '', tagName: '', color: '#123456', alpha: .8, createdAt: 'date',
+            recordingFile: 'alpha.wav', fileOffsetSeconds: 1,
+            startSample: 48000, endSample: 48000, fileOffsetSamples: 48000 }]
+    });
+    for (const safe of [false, true]) {
+        const csv = f.exportCSV(safe), rows = await f.parseCSV(csv);
+        assert.equal(rows[2][10], (safe ? "'" : '') + label);
+        assert.equal(rows[2][1], safe ? "'001" : '001');
+        assert.equal(rows[2][20], '48000');
+        const parsed = await f.parseImport(csv, 'csv');
+        assert.equal(parsed.markers[0].label, label);
+        assert.equal(parsed.markers[0].id, '001');
+    }
+});
+
+test('large native JSON and CSV parser handles quotes and Unicode across chunks', async () => {
+    const { f } = harness();
+    const original = { meta: { nested: ['a', 1] }, markers: [
+        { id: 'one', label: 'x'.repeat(262140) + '"🐬\n' },
+        { id: 'two', label: 'escaped\\text' }], z: 'end' };
+    assert.deepEqual(JSON.parse(JSON.stringify(await f.parseLargeAnnotationJSON(JSON.stringify(original)))), original);
+    const csv = '"' + 'x'.repeat(262142) + '""🐬","last"\r\n"a","b"';
+    const rows = await f.parseCSV(csv);
+    assert.equal(rows[0][0], 'x'.repeat(262142) + '"🐬');
+    assert.deepEqual(Array.from(rows[1]), ['a', 'b']);
+    for (const bad of ['{"markers":[{},]}', '{"markers":[{}],"x":1,}', '{"markers":[{}]}xxx', '{"markers":[],"markers":[]}'])
+        await assert.rejects(f.parseLargeAnnotationJSON(bad), /Malformed/);
+    await assert.rejects(f.parseCSV('"broken'), /Unterminated/);
+});
+
+test('bracket discovery reuses display-name matches and extracts only checked leading prefixes', async () => {
+    const { app, f } = harness();
+    app.tags.set('c', { name: 'Click', color: '#123456', alpha: .8 });
+    const data = { tags: new Map(), markers: [
+        { id: 'a', label: '[Click]  whistle', tag: '' },
+        { id: 'b', label: '[Noise] background', tag: '' },
+        { id: 'c', label: '[Click]', tag: '' },
+        { id: 'd', label: 'inside [Click]', tag: '' },
+        { id: 'e', label: '[Click] existing', tag: 'existing' }
+    ] };
+    const found = await f.discoverBracketTags(data, 1, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(found.map(x => [x.name, x.key, x.count, x.checked]))),
+        [['Click', 'c', 2, true], ['Noise', 'Noise', 1, true]]);
+    await f.applyBracketTags(data, new Map([['Click', 'c']]), 1, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(data.markers.map(m => [m.tag, m.label]))),
+        [['c', ' whistle'], ['', '[Noise] background'], ['c', ''], ['', 'inside [Click]'], ['existing', '[Click] existing']]);
+    assert.equal(data.bracketMarkerIds.size, 2);
+    assert.equal(data.tags.get('c').name, 'Click');
+});
+
+test('fingerprints match renamed files and reject same-name changed content', () => {
+    const { f } = harness();
+    assert.equal(f.matchRecording('old.wav', [{ name: 'renamed.wav', fingerprint: 'a' }], 'a').index, 0);
+    assert.equal(f.matchRecording('old.wav', [{ name: 'old.wav', fingerprint: 'b' }], 'a').mismatch, true);
+    assert.equal(f.matchRecording('old.wav', [{ name: 'old.flac', fingerprint: 'b' }], 'a').index, 0);
 });
 
 // The optional genuine Raven table remains outside the repository and is never committed.
