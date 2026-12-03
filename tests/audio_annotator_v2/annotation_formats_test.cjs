@@ -19,13 +19,14 @@ const code = [
     extract('function cleanText(value', '// Bulk operations keep'),
     extract('// ANNOTATION_MULTI_FILE_IO_START', '// ANNOTATION_MULTI_FILE_IO_END'),
     extract('async function* audacityLines(input', 'async function parseAudacityLabels(text'),
+    extract('function exportAudacityLabels(', '// AUDACITY_LABEL_IO_END'),
     extract('const csvHeader = ', '// Import keyword suggestions'),
     extract('async function applyImportedAnnotations(data', 'async function importFile(file)'),
     extract('function audacityPerRecording(markers)', 'function downloadAnnotations(format)'),
 ].join('\n') + `\nthis.formats = { recordingParts, partAtTime, matchRecording, suggestedAudacityPart,
     ravenTableHeader, parseRavenSelectionTable, exportRavenSelectionTable,
     annotationHeaderText, rebaseAudacityMarkers, audacityPerRecording, zipStoredFiles, rebaseDocumentMarkers,
-    exportCSV, parseImport, applyImportedAnnotations, normalizeMarker };`;
+    exportCSV, parseImport, applyImportedAnnotations, normalizeMarker, annotationExportLabel, exportAudacityLabels };`;
 
 function harness(names = ['alpha.wav', 'beta.flac'], seconds = [4, 5], channels = [2, 1], rate = 48000) {
     const parts = [], files = names.map(name => ({ name, size: 1000, lastModified: 1 }));
@@ -275,6 +276,44 @@ test('CSV quoted multiline Unicode, commas, quotes and spreadsheet formulas roun
     const restored = await f.parseImport(csv, 'csv');
     assert.equal(restored.markers[0].label, label);
     assert.equal(restored.markers[0].id, 'marker');
+});
+
+
+test('Audacity and Raven use live display names, optional brackets, and preserve source labels', () => {
+    const { app, f } = harness();
+    app.tags.set('c', { name: 'Click 🐬', color: '#123456', alpha: .8 });
+    const tagged = f.normalizeMarker({ type: 'time_range', start: 1, end: 2,
+        tag: 'c', label: 'Echolocation', channel: 0,
+        raven: { labelColumn: 'Annotation', extras: { Annotation: 'original', Species: 'Dolphin' } } });
+    const untagged = f.normalizeMarker({ type: 'point', start: 2.5, label: 'Boat noise' });
+    const emptyLabel = { ...tagged, label: '' };
+    const yes = { include: true, brackets: true }, bare = { include: true, brackets: false },
+        no = { include: false, brackets: true };
+    assert.equal(f.annotationExportLabel(tagged, yes), '[Click 🐬] Echolocation');
+    assert.equal(f.annotationExportLabel(tagged, bare), 'Click 🐬 Echolocation');
+    assert.equal(f.annotationExportLabel(tagged, no), 'Echolocation');
+    assert.equal(f.annotationExportLabel(untagged, yes), 'Boat noise');
+    assert.equal(f.annotationExportLabel(emptyLabel, yes), '[Click 🐬]');
+    assert.equal(f.annotationExportLabel({ ...tagged, tag: 'unknown' }, yes), '[unknown] Echolocation');
+    assert.equal(f.exportAudacityLabels([tagged, untagged], true, false, true, yes),
+        '1\t2\t[Click 🐬] Echolocation\n2.5\t2.5\tBoat noise\n');
+    const perFile = f.audacityPerRecording([{ ...tagged, start: 3.5, end: 4.5 }]);
+    assert.equal(f.exportAudacityLabels(perFile[0].markers, false, false, true, bare),
+        '3.5\t4\tClick 🐬 Echolocation\n');
+    assert.equal(f.exportAudacityLabels(perFile[1].markers, false, false, true, bare),
+        '0\t0.5\tClick 🐬 Echolocation\n');
+    for (const [opts, expected] of [[yes, '[Click 🐬] Echolocation'], [bare, 'Click 🐬 Echolocation'], [no, 'Echolocation']]) {
+        const [head, row] = f.exportRavenSelectionTable([tagged], opts).trimEnd().split('\r\n');
+        const cells = row.split('\t'), columns = head.split('\t');
+        assert.equal(cells[columns.indexOf('Notes')], expected);
+        assert.equal(cells[columns.indexOf('Annotation')], expected);
+        assert.equal(cells[columns.indexOf('Species')], 'Dolphin');
+    }
+    app.tags.get('c').name = 'Renamed\nclick';
+    assert.throws(() => f.exportAudacityLabels([tagged], true, false, true, yes), /tabs\/newlines/);
+    assert.equal(f.exportAudacityLabels([tagged], true, true, true, yes), '1\t2\t[Renamed click] Echolocation\n');
+    assert.equal(tagged.label, 'Echolocation');
+    assert.equal(tagged.raven.extras.Annotation, 'original');
 });
 
 // The optional genuine Raven table remains outside the repository and is never committed.
