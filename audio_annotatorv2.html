@@ -34,7 +34,10 @@ views outside that budget remain explicitly time-sampled.
 Completed summaries can be restored from optional IndexedDB storage (8 entries /
 128 MiB LRU). Keys include file metadata plus a SHA-256 sampled-content fingerprint,
 channel, FFT and format version. This is not a whole-file hash; Rebuild refreshes it.
-Storage errors fall back to memory with visible status; raw audio/labels are not saved.
+Storage errors fall back to memory with visible status; overview storage never saves raw audio or labels.
+Separate local IndexedDB annotation drafts use sampled recording fingerprints,
+idle/debounced saves and explicit recovery; no raw audio is stored. JSON/CSV
+exports include nearest native sample indices and bounded-chunk serialization.
 Mouse wheel pans; Ctrl/Cmd+wheel zooms time; Alt+wheel continuously adjusts
 waveform amplitude or zooms spectrogram frequency; Shift+wheel scrubs. Waveform
 amplitude uses the preset selector plus one retained custom value, with no preset
@@ -257,6 +260,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <section class="panel" aria-label="Annotation import and export">
 <div class="row"><strong>Annotations</strong><button id="exportJson" disabled>Export JSON</button><button id="exportCsv" disabled>Export CSV</button><button id="exportRaven" disabled>Export Raven TSV</button><button id="exportTxt" disabled>Export Audacity TXT</button><label>Audacity style <select id="audacityLabelStyle" aria-label="Audacity TXT export style"><option value="extended" selected>Extended (frequencies)</option><option value="standard">Standard (time only)</option></select></label><label>Audacity scope <select id="audacityExportScope" aria-label="Audacity TXT export recording scope"><option value="timeline" selected>Whole timeline</option><option value="per-file">One TXT per recording</option></select></label><label>Import <input id="importInput" type="file" multiple accept=".json,.csv,.txt,.tsv,application/json,text/csv,text/plain,text/tab-separated-values"></label><button id="importBtn" disabled>Import</button></div>
 <div class="row"><label>Filter <input id="markerFilter" type="search" placeholder="Tag, label or type"></label><label><input id="visibleOnly" type="checkbox"> Visible window only</label><span id="markerCount" class="grow">0 markers</span><button id="pagePrev">◀</button><span id="pageLabel">1 / 1</span><button id="pageNext">▶</button><label>Max rows <input id="maxRows" type="number" min="1" max="1000" value="100" step="1" style="width:80px" title="Maximum annotation rows per page (1–1000)"></label><label>Jump to page <input id="pageJump" type="number" min="1" value="1" step="1" style="width:75px" aria-label="Jump to annotation page"></label></div>
+<div class="row hint"><span id="draftStatus" role="status" class="grow">Local annotation autosave: waiting for audio</span><button id="restoreDraft" type="button" hidden>Restore draft</button><button id="discardDraft" type="button" hidden>Discard draft</button></div>
 <div class="row hint"><progress id="importProgress" max="1" value="0" hidden aria-label="Annotation import progress"></progress><button id="cancelImport" disabled>Cancel import</button><span id="tableStatus" role="status"></span></div>
 <div class="tableWrap"><table><thead><tr><th>Type</th><th>Time (s)</th><th>Frequency (Hz)</th><th>Recording / local time</th><th>Tag / label</th><th>Actions</th></tr></thead><tbody id="markerRows"></tbody></table></div>
 </section>
@@ -270,7 +274,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <details class="panel"><summary>Raven, Audacity, JSON and CSV across multiple recordings</summary>
 <p><strong>Raven Pro:</strong> Import a <code>*.selections.txt</code> or TSV selection table (including tables containing multiple <code>Begin File</code> values). The importer matches each audio filename case-insensitively, also accepting converted WAV/FLAC files with the same stem. <code>File Offset (s)</code> positions each selection inside its matched recording, regardless of the original Raven sound-window time and the order of the currently concatenated files. Unmatched filenames and their row counts are reported before import; those rows are not imported. If filenames are duplicated and ambiguous, the rows cannot be matched safely. Channel numbers are converted from Raven’s one-based numbering to this app’s zero-based markers. Notes and extra Raven annotation/measurement columns are preserved through JSON/CSV round trips. Export produces Raven’s seven required columns first, with filename, offset, Notes and other fields. Browser security prevents discovering the current files’ absolute paths, so newly exported <code>Begin Path</code> is blank unless the marker retained a matching original Raven path. All-channel markers are expanded into one Raven row per physical channel. Raven does not preserve tag colors or internal marker IDs; use JSON/CSV for full backups. This is Raven <em>Pro selection-table text</em>, not Raven Expedition’s separate <code>.raventable</code> JSON format.</p>
 <p><strong>Audacity:</strong> For a single recording’s label TXT, the import dialog automatically suggests a matching audio filename and lets you choose that recording’s local zero-based times. If the TXT has no matching name, it defaults to the whole concatenated timeline; change the dropdown to assign it to a particular recording. Extended TXT supports spectral frequency lines, while Standard exports times only. Export Whole timeline as one TXT, or choose One TXT per recording to download a single ZIP of appropriately named Audacity label files; time ranges crossing recording joins are split at the boundary. Audacity TXT cannot retain recording filenames within its content, channel metadata, tag styles or multiline labels.</p><p><strong>Tag names in text exports:</strong> When any marker has a tag name, both Audacity and Raven offer to prefix labels with the current display name (for example <code>[Click] Echolocation</code>), with optional brackets. No leaves labels unchanged; Cancel stops the export. On import, a first-stage dialog offers to restore leading bracketed prefixes as structured tags before the existing keyword recommendations. JSON/CSV retain structured tags.</p>
-<p><strong>JSON/CSV:</strong> These formats retain annotation IDs, channel scopes, tag definitions, source visibility, Raven custom columns and recording-relative offsets. Import automatically rebases labels when the same recordings are loaded in a different order or only a subset is loaded. Unmatched rows are explicitly listed and excluded. A selection crossing a changed file boundary is rejected instead of silently landing on the wrong audio. All imports use Merge, Replace or Stack and can be undone.</p>
+<p><strong>JSON/CSV:</strong> These formats retain annotation IDs, channel scopes, tag definitions, source visibility, Raven custom columns and recording-relative offsets. Import automatically rebases labels when the same recordings are loaded in a different order or only a subset is loaded. Unmatched rows are explicitly listed and excluded. A selection crossing a changed file boundary is rejected instead of silently landing on the wrong audio. All imports use Merge, Replace or Stack and can be undone.</p><p><strong>Local autosave:</strong> drafts are stored in this browser after 30 seconds without edits, at least 60 seconds between successful saves, or after about two minutes of continuous edits when idle enough. Playback, imports, overview building and hidden tabs defer saving. Reopen the same ordered audio files to restore a saved draft; dismiss or discard it before new autosaves resume. Browser storage can be cleared or unavailable; export JSON/CSV for durable backups. Recording fingerprints sample up to 64 KiB per file and are not full-file checksums. Sample indices are nearest native samples; original seconds are retained.</p>
 </details>
 <dialog id="bracketImportDialog" aria-labelledby="bracketImportTitle">
 <h2 id="bracketImportTitle">Import bracketed tag names?</h2>
@@ -2066,7 +2070,7 @@ self.onmessage = async ({ data: m }) => {
                 // Never mutate the imported source record, its labels, undo
                 // history or exported file when changing a display preference.
                 app.spectralOverlayVisibility.set(source.id, checkbox.checked);
-                app.annotationRevision++;
+                annotationChanged();
                 invalidateSourceViews();
                 paintOverlays();
             });
@@ -2824,6 +2828,7 @@ self.onmessage = async ({ data: m }) => {
         if (app.dirty && !preserveAnnotations && !confirm('Discard unexported annotation changes and load different recordings?'))
             return false;
         const file = files[0];
+        resetDraftState();
         closeInlineMarkerEditor();
         cancelPendingPoint();
         cancelZoomPrefetch();
@@ -2946,8 +2951,9 @@ self.onmessage = async ({ data: m }) => {
             updateFreqControls();
             setView(0, app.span);
             updateTransport();
-            status('Ready. Audio stays on this device; export annotations to save them.' + (preserveAnnotations ? ' Existing annotations retained at their original times.' : ''));
+            status('Ready. Audio stays on this device; export annotations for a portable backup.' + (preserveAnnotations ? ' Existing annotations retained at their original times.' : ''));
             restoreOverview().catch(report);
+            initializeDraft(epoch, preserveAnnotations).catch(error => { if (epoch === app.loadEpoch) draftMessage('Autosave unavailable: ' + error.message); });
             return true;
         }
         catch (e) {
@@ -4183,7 +4189,7 @@ self.onmessage = async ({ data: m }) => {
         if (!app.markers.has(app.selected))
             app.selected = null;
         app.dirty = true;
-        app.annotationRevision++;
+        annotationChanged();
         if (keepIndex && app.markerIndex) {
             const { items, starts } = app.markerIndex;
             for (const c of tx.markers || []) {
@@ -5624,6 +5630,150 @@ self.onmessage = async ({ data: m }) => {
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
     }
+    // One recovery draft per content-identified ordered playlist. Draft
+    // storage is independent of the overview cache; never save raw audio.
+    const DRAFT_IDLE = 30000, DRAFT_MIN_INTERVAL = 60000, DRAFT_MAX_DELAY = 120000;
+    const draft = { timer: 0, key: null, pending: null, initialized: false, saving: false,
+        savedRevision: -1, lastSave: 0, lastEdit: 0, firstEdit: 0, generation: 0 };
+    function draftMessage(message) { $('draftStatus').textContent = message; }
+    function resetDraftState() {
+        clearTimeout(draft.timer);
+        Object.assign(draft, { timer: 0, key: null, pending: null, initialized: false,
+            savedRevision: -1, lastSave: 0, lastEdit: 0, firstEdit: 0, generation: draft.generation + 1 });
+        $('restoreDraft').hidden = $('discardDraft').hidden = true;
+        draftMessage('Local annotation autosave: identifying recordings…');
+    }
+    function openDraftDB() {
+        return new Promise((resolve, reject) => {
+            if (typeof indexedDB === 'undefined') { reject(Error('IndexedDB unavailable')); return; }
+            const request = indexedDB.open('audio-annotator-v2-drafts', 1);
+            let timedOut = false;
+            const timer = setTimeout(() => { timedOut = true; reject(Error('Local storage is busy')); }, 3000);
+            request.onupgradeneeded = () => request.result.createObjectStore('drafts', { keyPath: 'key' });
+            request.onerror = () => { clearTimeout(timer); reject(request.error || Error('Cannot open draft storage')); };
+            request.onsuccess = () => {
+                clearTimeout(timer);
+                if (timedOut) { request.result.close(); return; }
+                const db = request.result; db.onversionchange = () => db.close(); resolve(db);
+            };
+        });
+    }
+    async function draftStorage(operation, key, record = null) {
+        const db = await openDraftDB();
+        return new Promise((resolve, reject) => {
+            try {
+                const tx = db.transaction('drafts', operation === 'get' ? 'readonly' : 'readwrite');
+                const store = tx.objectStore('drafts');
+                const req = operation === 'get' ? store.get(key) : operation === 'put' ? store.put(record) : store.delete(key);
+                tx.oncomplete = () => { db.close(); resolve(req.result); };
+                tx.onabort = tx.onerror = () => { db.close(); reject(tx.error || Error('Draft storage failed')); };
+            } catch (error) { db.close(); reject(error); }
+        });
+    }
+    async function initializeDraft(epoch, preserve) {
+        const generation = draft.generation;
+        if (!app.recordingFingerprints.length || app.recordingFingerprints.some(x => !x)) {
+            draftMessage('Autosave unavailable: secure recording fingerprints could not be calculated. Export JSON/CSV manually.'); return;
+        }
+        const key = JSON.stringify([1, app.meta.sampleRate, app.recordingFingerprints]);
+        const revision = app.annotationRevision;
+        const saved = await draftStorage('get', key);
+        if (epoch !== app.loadEpoch || generation !== draft.generation) return;
+        draft.key = key; draft.initialized = true;
+        if (saved?.blob) {
+            draft.pending = saved;
+            $('restoreDraft').hidden = $('discardDraft').hidden = false;
+            draftMessage('Recovery draft available · ' + saved.count.toLocaleString() + ' annotations · ' + new Date(saved.updated).toLocaleString() + ' · Restore or discard to resume autosave.');
+        } else {
+            draft.savedRevision = revision;
+            draftMessage('Local autosave ready · saves after idle periods');
+            if (preserve || app.dirty || app.annotationRevision !== revision || draft.firstEdit) {
+                draft.savedRevision = -1;
+                annotationChanged();
+            }
+        }
+    }
+    function annotationChanged() {
+        app.annotationRevision = (app.annotationRevision || 0) + 1;
+        const now = Date.now();
+        draft.lastEdit = now;
+        if (!draft.firstEdit) draft.firstEdit = now;
+        if (draft.initialized && !draft.pending) {
+            if (!draft.timer && !draft.saving) draftMessage('Local autosave pending…');
+            queueDraft(DRAFT_IDLE);
+        }
+    }
+    function queueDraft(delay) {
+        if (draft.timer || !draft.initialized || draft.pending || !app.meta) return;
+        draft.timer = setTimeout(() => { draft.timer = 0; saveDraftWhenIdle(); }, delay);
+    }
+    async function saveDraftWhenIdle() {
+        if (!draft.initialized || draft.pending || !app.meta || draft.savedRevision === app.annotationRevision) return;
+        const now = Date.now(), generation = draft.generation;
+        if (draft.saving || app.playing || app.importBusy || app.gesture || app.overview.active || app.overviewBatch?.active ||
+            document.querySelector('dialog[open]') || document.hidden) { queueDraft(15000); return; }
+        const wait = Math.max(0, DRAFT_MIN_INTERVAL - (now - draft.lastSave),
+            Math.min(DRAFT_IDLE - (now - draft.lastEdit), DRAFT_MAX_DELAY - (now - draft.firstEdit)));
+        if (wait > 0) { queueDraft(wait); return; }
+        const key = draft.key, revision = app.annotationRevision, count = app.markers.size;
+        draft.saving = true;
+        try {
+            const blob = await annotationExportBlob('json', false, true);
+            if (generation !== draft.generation || revision !== app.annotationRevision || draft.pending) return;
+            await draftStorage('put', key, { key, blob, count, updated: Date.now() });
+            if (generation !== draft.generation) return;
+            draft.savedRevision = revision; draft.lastSave = Date.now();
+            if (revision === app.annotationRevision) {
+                draft.firstEdit = 0;
+                draftMessage('Draft saved locally · ' + new Date(draft.lastSave).toLocaleTimeString() + ' · export JSON/CSV for a portable backup');
+            }
+        } catch (error) {
+            if (generation === draft.generation) {
+                draftMessage('Autosave not completed: ' + error.message + ' · export manually if needed.');
+                queueDraft(DRAFT_MAX_DELAY);
+            }
+        } finally {
+            draft.saving = false;
+            if (draft.initialized && !draft.pending && draft.savedRevision !== app.annotationRevision) queueDraft(DRAFT_IDLE);
+        }
+    }
+    async function restoreAnnotationDraft() {
+        const saved = draft.pending, generation = draft.generation, epoch = app.loadEpoch;
+        if (!saved || !app.meta || app.importBusy) return;
+        if (app.markers.size && !confirm('Replace current annotations with the local recovery draft? Undo will be available.')) return;
+        app.importBusy = true;
+        $('restoreDraft').disabled = $('discardDraft').disabled = true;
+        $('importBtn').disabled = true;
+        try {
+            const text = await saved.blob.text();
+            const raw = JSON.parse(text);
+            const parsed = await parseImport(text, 'json', true);
+            if (generation !== draft.generation || epoch !== app.loadEpoch) return;
+            const markers = new Map(parsed.markers.map(m => [m.id, m]));
+            if (markers.size !== parsed.markers.length) throw Error('Duplicate annotation IDs in recovery draft.');
+            const sources = new Map(parsed.sources.map(source => [source.id, source]));
+            transactSnapshot(markers, parsed.tags, null, true, sources);
+            app.spectralOverlayVisibility = new Map((raw.draftOverlayVisibility || []).filter(([id]) => sources.has(id)));
+            invalidateSourceViews(); renderImportSourceControls(); paintOverlays();
+            draft.pending = null; draft.savedRevision = app.annotationRevision; draft.lastSave = saved.updated; draft.firstEdit = 0;
+            $('restoreDraft').hidden = $('discardDraft').hidden = true;
+            draftMessage('Recovered local draft · export JSON/CSV to save a portable backup');
+        } finally {
+            app.importBusy = false;
+            $('restoreDraft').disabled = $('discardDraft').disabled = false;
+            $('importBtn').disabled = !app.meta;
+        }
+    }
+    async function discardAnnotationDraft() {
+        if (!draft.pending || !confirm('Delete this local recovery draft? Current annotations will not be changed.')) return;
+        const generation = draft.generation;
+        await draftStorage('delete', draft.key);
+        if (generation !== draft.generation) return;
+        draft.pending = null; $('restoreDraft').hidden = $('discardDraft').hidden = true;
+        draft.savedRevision = app.annotationRevision;
+        draftMessage('Local recovery draft deleted · autosave ready');
+        if (app.dirty || app.markers.size) { draft.savedRevision = -1; annotationChanged(); }
+    }
     function chooseExportTags(markers) {
         if (!markers.some(m => markerExportTagName(m))) return Promise.resolve({ include: false, brackets: true });
         const dialog = $('exportTagDialog'), brackets = $('exportTagBrackets');
@@ -6229,6 +6379,8 @@ self.onmessage = async ({ data: m }) => {
     });
     handle('exportJson', 'click', () => downloadAnnotations('json'));
     handle('exportCsv', 'click', () => downloadAnnotations('csv'));
+    handle('restoreDraft', 'click', restoreAnnotationDraft);
+    handle('discardDraft', 'click', discardAnnotationDraft);
     handle('exportRaven', 'click', () => downloadAnnotations('raven'));
     handle('exportTxt', 'click', () => downloadAnnotations('txt'));
     function chooseImportMode(file, data, keywords, mismatch) {
