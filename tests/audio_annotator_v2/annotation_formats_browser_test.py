@@ -129,6 +129,45 @@ with sync_playwright() as playwright:
         assert len(names) == 2 and all(name.endswith('.labels.txt') for name in names)
         assert '0.25\t0.5\tSeparate label' in archive.read('raven_file2.wav.labels.txt').decode('utf8')
 
+    # Tagged text exports require one modal per export, using display names
+    # rather than shortcut keys. No tag or original label is mutated.
+    tagged = json.loads(json_export)
+    tagged['tags'] = [{'key': 'c', 'name': 'Echolocation', 'color': '#123456', 'alpha': .8}]
+    next(m for m in tagged['markers'] if m['label'] == 'Click')['tag'] = 'c'
+    import_text('tagged.annotations.json', json.dumps(tagged))
+    page.wait_for_function("AudioAnnotatorV2.inspect().markers.some(m => m.tag === 'c')")
+    snapshot = state()['markers']
+
+    def tagged_export(button, choice='enter', brackets=True):
+        with page.expect_download() as event:
+            page.locator(button).click()
+            page.locator('#exportTagDialog[open]').wait_for()
+            assert page.locator('#exportTagBrackets').is_checked()
+            if not brackets:
+                page.locator('#exportTagBrackets').uncheck()
+            if choice == 'enter':
+                page.keyboard.press('Enter')
+            else:
+                page.locator('#exportTag' + choice).click()
+        return event.value.path().read_bytes()
+
+    page.locator('#audacityExportScope').select_option('timeline')
+    assert '[Echolocation] Click' in tagged_export('#exportTxt').decode('utf8')
+    assert 'Echolocation Click' in tagged_export('#exportTxt', 'Yes', False).decode('utf8')
+    assert '[Echolocation]' not in tagged_export('#exportTxt', 'No').decode('utf8')
+    assert '[Echolocation] Click' in tagged_export('#exportRaven').decode('utf8')
+    assert '[Echolocation]' not in tagged_export('#exportRaven', 'No').decode('utf8')
+    page.locator('#audacityExportScope').select_option('per-file')
+    with zipfile.ZipFile(io.BytesIO(tagged_export('#exportTxt'))) as archive:
+        assert '[Echolocation] Click' in archive.read('raven_file2.wav.labels.txt').decode('utf8')
+        assert 'Whistle' in archive.read('raven_file10.wav.labels.txt').decode('utf8')
+    page.locator('#exportTxt').click()
+    page.locator('#exportTagDialog[open]').wait_for()
+    page.keyboard.press('Escape')
+    page.locator('#exportTagDialog').wait_for(state='hidden')
+    assert state()['markers'] == snapshot
+    assert '[Echolocation] Click' in tagged_export('#exportRaven').decode('utf8')
+
     assert not errors, errors
     (OUT / 'annotation-formats-browser-results.json').write_text(json.dumps({
         'passed': True, 'ravenRows': 2, 'audacityFiles': names, 'errors': errors,
