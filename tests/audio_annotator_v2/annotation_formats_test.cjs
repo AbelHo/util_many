@@ -330,10 +330,15 @@ test('raw and spreadsheet-safe CSV both round-trip exact labels, including genui
             startSample: 48000, endSample: 48000, fileOffsetSamples: 48000 }]
     });
     for (const safe of [false, true]) {
-        const csv = f.exportCSV(safe), rows = await f.parseCSV(csv);
+        const csv = f.exportCSV(safe, {startSample: true}), rows = await f.parseCSV(csv);
         assert.equal(rows[2][10], (safe ? "'" : '') + label);
         assert.equal(rows[2][1], safe ? "'001" : '001');
         assert.equal(rows[2][20], '48000');
+        assert.equal(rows[0].length, 21);
+        assert.equal(rows[0][20], 'start_sample');
+        const defaults = await f.parseCSV(f.exportCSV(safe));
+        assert.equal(defaults[0].length, 20);
+        assert.equal(defaults[2].length, 20);
         const parsed = await f.parseImport(csv, 'csv');
         assert.equal(parsed.markers[0].label, label);
         assert.equal(parsed.markers[0].id, '001');
@@ -343,12 +348,12 @@ test('raw and spreadsheet-safe CSV both round-trip exact labels, including genui
 test('large native JSON and CSV parser handles quotes and Unicode across chunks', async () => {
     const { f } = harness();
     const original = { meta: { nested: ['a', 1] }, markers: [
-        { id: 'one', label: 'x'.repeat(262140) + '"🐬\n' },
+        { id: 'one', label: 'x'.repeat(2359292) + '"🐬\n' },
         { id: 'two', label: 'escaped\\text' }], z: 'end' };
     assert.deepEqual(JSON.parse(JSON.stringify(await f.parseLargeAnnotationJSON(JSON.stringify(original)))), original);
-    const csv = '"' + 'x'.repeat(262142) + '""🐬","last"\r\n"a","b"';
+    const csv = '"' + 'x'.repeat(2359294) + '""🐬","last"\r\n"a","b"';
     const rows = await f.parseCSV(csv);
-    assert.equal(rows[0][0], 'x'.repeat(262142) + '"🐬');
+    assert.equal(rows[0][0], 'x'.repeat(2359294) + '"🐬');
     assert.deepEqual(Array.from(rows[1]), ['a', 'b']);
     for (const bad of ['{"markers":[{},]}', '{"markers":[{}],"x":1,}', '{"markers":[{}]}xxx', '{"markers":[],"markers":[]}'])
         await assert.rejects(f.parseLargeAnnotationJSON(bad), /Malformed/);
