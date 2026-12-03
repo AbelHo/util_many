@@ -1987,7 +1987,7 @@ self.onmessage = async ({ data: m }) => {
 (() => {
     const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), finite = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
     const MAX_MARKERS = 1000000, HISTORY_BYTES = 256 * 1048576, MAX_IMPORT_BYTES = 256 * 1048576;
-    const app = { file: null, files: [], meta: null, loadEpoch: 0, analysis: null, playback: null, start: 0, span: 10, cursor: 0, playing: false, playEpoch: 0, context: null, gain: null, analyser: null, nodes: new Set(), segments: [], nextPosition: 0, nextWhen: 0, pumpBusy: false, renderSerial: 0, renderTimer: 0, refineTimer: 0, renderFrame: 0, renderTarget: null, prefetchTimer: 0, prefetchTarget: null, zoomHint: null, renderCache: [], renderCacheBytes: 0, lastRender: null, renderPending: false, markers: new Map(), tags: new Map(), selected: null, undo: [], redo: [], historyBytes: 0, dirty: false, page: 0, pageSize: 100, markerVersion: 0, markerIndex: null, filteredIndices: new Map(), tableCache: null, overlayLayers: {}, annotationViews: new Map(), importSources: new Map(), spectralOverlayVisibility: new Map(), sourceVersion: 0, trackHeights: new Map(), resizeObserver: null, plotRenderTimer: 0, tableTimer: 0, tableSerial: 0, importBusy: false, importSerial: 0, held: null, gesture: null, overview: { active: false, progress: 0 }, overviewBatch: null, viewChannel: 0, overviewRequest: 0, audioFilter: null, filterSerial: 0, filterUpdating: false, filterQueued: false, filterResumePlayback: false, filterTaps: 0, selectedChannels: new Set([0]), selectedWaveChannels: new Set([0]), selectedSpecChannels: new Set([0]), secondaryViews: new Map(), secondaryFrameCounter: 0, secondaryAnalysis: null, secondaryRunning: false, secondaryCancelPending: false, secondarySerial: 0, secondaryTimer: 0, visibleSecondary: new Set(), secondaryObserver: null, focusSerial: 0 };
+    const app = { file: null, files: [], meta: null, loadEpoch: 0, analysis: null, playback: null, start: 0, span: 10, cursor: 0, playing: false, playEpoch: 0, context: null, gain: null, analyser: null, nodes: new Set(), segments: [], nextPosition: 0, nextWhen: 0, pumpBusy: false, renderSerial: 0, renderTimer: 0, refineTimer: 0, renderFrame: 0, renderTarget: null, prefetchTimer: 0, prefetchTarget: null, zoomHint: null, renderCache: [], renderCacheBytes: 0, lastRender: null, renderPending: false, markers: new Map(), tags: new Map(), selected: null, undo: [], redo: [], historyBytes: 0, dirty: false, annotationRevision: 0, recordingFingerprints: [], page: 0, pageSize: 100, markerVersion: 0, markerIndex: null, filteredIndices: new Map(), tableCache: null, overlayLayers: {}, annotationViews: new Map(), importSources: new Map(), spectralOverlayVisibility: new Map(), sourceVersion: 0, trackHeights: new Map(), resizeObserver: null, plotRenderTimer: 0, tableTimer: 0, tableSerial: 0, importBusy: false, importSerial: 0, held: null, gesture: null, overview: { active: false, progress: 0 }, overviewBatch: null, viewChannel: 0, overviewRequest: 0, audioFilter: null, filterSerial: 0, filterUpdating: false, filterQueued: false, filterResumePlayback: false, filterTaps: 0, selectedChannels: new Set([0]), selectedWaveChannels: new Set([0]), selectedSpecChannels: new Set([0]), secondaryViews: new Map(), secondaryFrameCounter: 0, secondaryAnalysis: null, secondaryRunning: false, secondaryCancelPending: false, secondarySerial: 0, secondaryTimer: 0, visibleSecondary: new Set(), secondaryObserver: null, focusSerial: 0 };
     const workerURL = URL.createObjectURL(new Blob([$('audio-worker').textContent], { type: 'text/javascript' }));
     class RPC {
         constructor() {
@@ -2066,6 +2066,7 @@ self.onmessage = async ({ data: m }) => {
                 // Never mutate the imported source record, its labels, undo
                 // history or exported file when changing a display preference.
                 app.spectralOverlayVisibility.set(source.id, checkbox.checked);
+                app.annotationRevision++;
                 invalidateSourceViews();
                 paintOverlays();
             });
@@ -2788,6 +2789,34 @@ self.onmessage = async ({ data: m }) => {
         $('channelPicker').classList.toggle('is-disabled', !enabled);
         if (!enabled) $('channelPicker').open = false;
     }
+    // Four bounded samples per file, independent of name and modification time.
+    const recordingFingerprintCache = new WeakMap();
+    async function fingerprintRecording(file) {
+        if (!globalThis.crypto?.subtle) return null;
+        if (recordingFingerprintCache.has(file)) return recordingFingerprintCache.get(file);
+        const pending = (async () => {
+            const block = 16384, size = file.size;
+            const offsets = [...new Set([0, Math.floor(size / 3), Math.floor(size * 2 / 3), Math.max(0, size - block)])];
+            const header = new TextEncoder().encode('audio-annotator-sample-v1:' + size + ':' + offsets.join(',') + ':');
+            const samples = await Promise.all(offsets.map(async offset =>
+                new Uint8Array(await file.slice(offset, Math.min(size, offset + block)).arrayBuffer())));
+            const bytes = new Uint8Array(header.length + samples.reduce((n, a) => n + a.length, 0));
+            bytes.set(header); let at = header.length;
+            for (const sample of samples) { bytes.set(sample, at); at += sample.length; }
+            const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+            return 'sha256-sampled-v1:' + Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
+        })().catch(() => null);
+        recordingFingerprintCache.set(file, pending);
+        return pending;
+    }
+    async function recordingFingerprints(files, epoch) {
+        const values = [];
+        for (let i = 0; i < files.length; i += 8) {
+            if (epoch !== app.loadEpoch) return [];
+            values.push(...await Promise.all(files.slice(i, i + 8).map(fingerprintRecording)));
+        }
+        return values;
+    }
     async function loadAudio(files, preserveAnnotations = false) {
         files = Array.isArray(files) ? files : [files];
         if (!files.length || files.length > 512 || files.some(file => !(file instanceof File)))
@@ -2827,6 +2856,7 @@ self.onmessage = async ({ data: m }) => {
         app.analysis = app.playback = app.secondaryAnalysis = null;
         app.file = null;
         app.files = [];
+        app.recordingFingerprints = [];
         app.meta = null;
         updateAudioParts();
         app.cursor = 0;
@@ -2884,8 +2914,11 @@ self.onmessage = async ({ data: m }) => {
                 ...(secondary ? [secondary.call('init', initFiles)] : [])]);
             if (epoch !== app.loadEpoch)
                 return false;
+            const fingerprints = await recordingFingerprints(files, epoch);
+            if (epoch !== app.loadEpoch) return false;
             app.file = file;
             app.files = files.slice();
+            app.recordingFingerprints = fingerprints;
             app.meta = meta;
             app.cursor = 0;
             app.start = 0;
@@ -4150,6 +4183,7 @@ self.onmessage = async ({ data: m }) => {
         if (!app.markers.has(app.selected))
             app.selected = null;
         app.dirty = true;
+        app.annotationRevision++;
         if (keepIndex && app.markerIndex) {
             const { items, starts } = app.markerIndex;
             for (const c of tx.markers || []) {
@@ -4520,24 +4554,33 @@ self.onmessage = async ({ data: m }) => {
         $('editLabel').value = m.label;
     }
     function refreshAnnotations() { renderMarkerTable(); renderTags(); renderEditor(); $('undoBtn').disabled = !app.undo.length; $('redoBtn').disabled = !app.redo.length; $('clearBtn').disabled = !app.markers.size; paintOverlays(); }
-    function exportObject() {
+    function exportDocumentHeader() {
         if (!app.meta)
             throw Error('Load audio first.');
         return { schema: 'audio-annotator-v2', version: 1,
             meta: { filename: app.file.name, fileSize: app.file.size, lastModified: app.file.lastModified, ...app.meta,
                 playlist: app.files.map((file, i) => ({ filename: file.name, fileSize: file.size,
                     lastModified: file.lastModified, start: app.meta.parts?.[i]?.start || 0,
-                    duration: app.meta.parts?.[i]?.duration || app.meta.duration })),
+                    duration: app.meta.parts?.[i]?.duration || app.meta.duration,
+                    ...(app.recordingFingerprints?.[i] ? { fingerprint: app.recordingFingerprints[i] } : {}) })),
                 nyquist: app.meta.sampleRate / 2, exportedAt: new Date().toISOString() },
             view: { start: app.start, span: app.span, channel: channel(), fftSize: Number($('fftSize').value),
                 frequencyScale: currentScale(), frequency: getDisplayFreqRange() },
             sources: Array.from(app.importSources.values(), source => ({ ...source })),
-            tags: Array.from(app.tags, ([key, value]) => ({ key, ...value })),
-            markers: Array.from(app.markers.values(), m => { const style = styleFor(m);
-                const part = partAtTime(m.start);
-                return { ...m, tagName: style.name, color: style.color, alpha: style.alpha,
-                    recordingFile: part?.name || app.file.name,
-                    fileOffsetSeconds: part ? m.start - part.start : m.start }; }) };
+            tags: Array.from(app.tags, ([key, value]) => ({ key, ...value })) };
+    }
+    function exportMarker(m) {
+        const style = styleFor(m), part = partAtTime(m.start), rate = app.meta.sampleRate;
+        const offset = part ? m.start - part.start : m.start;
+        // Keep exact external timestamps; integers identify nearest native samples.
+        return { ...m, tagName: style.name, color: style.color, alpha: style.alpha,
+            recordingFile: part?.name || app.file.name, fileOffsetSeconds: offset,
+            startSample: Math.round(m.start * rate), endSample: Math.round(m.end * rate),
+            fileOffsetSamples: Math.round(offset * rate),
+            ...(part?.fingerprint ? { recordingFingerprint: part.fingerprint } : {}) };
+    }
+    function exportObject() {
+        return { ...exportDocumentHeader(), markers: Array.from(app.markers.values(), exportMarker) };
     }
     // ANNOTATION_MULTI_FILE_IO_START
     // Raven Pro selection tables are TSV, NOT Raven Expedition's JSON .raventable.
@@ -4557,7 +4600,7 @@ self.onmessage = async ({ data: m }) => {
             const part = app.meta.parts?.[i];
             const start = part?.start ?? 0, duration = part?.duration ?? app.meta.duration;
             return { name: file.name, start, duration, end: start + duration,
-                channels: part?.channels ?? app.meta.channels };
+                channels: part?.channels ?? app.meta.channels, fingerprint: app.recordingFingerprints?.[i] || null };
         });
         cachedRecordingMeta = app.meta; cachedRecordingFiles = app.files; cachedRecordingParts = parts;
         return parts;
@@ -4580,10 +4623,20 @@ self.onmessage = async ({ data: m }) => {
     const basename = name => String(name ?? '').replaceAll('\\', '/').split('/').pop().normalize('NFKC').trim();
     const filenameKey = name => basename(name).toLowerCase();
     const filenameStem = name => filenameKey(name).replace(/\.(wav|wave|flac|aif|aiff|mp3)$/i, '');
-    function matchRecording(name, parts = recordingParts()) {
-        if (!name) return { index: -1, ambiguous: false };
+    function matchRecording(name, parts = recordingParts(), fingerprint = null) {
+        if (!name && !fingerprint) return { index: -1, ambiguous: false };
         const key = filenameKey(name);
         let matches = parts.map((p, i) => i).filter(i => filenameKey(parts[i].name) === key);
+        if (fingerprint && parts.some(p => p.fingerprint)) {
+            const hashes = parts.map((p, i) => i).filter(i => parts[i].fingerprint === fingerprint);
+            if (hashes.length === 1) return { index: hashes[0], ambiguous: false };
+            if (hashes.length > 1) {
+                const named = hashes.filter(i => filenameKey(parts[i].name) === key);
+                return { index: named.length === 1 ? named[0] : -1, ambiguous: named.length !== 1 };
+            }
+            if (matches.some(i => parts[i].fingerprint))
+                return { index: -1, ambiguous: false, mismatch: true };
+        }
         if (!matches.length) matches = parts.map((p, i) => i)
             .filter(i => filenameStem(parts[i].name) === filenameStem(key));
         return { index: matches.length === 1 ? matches[0] : -1, ambiguous: matches.length > 1 };
@@ -4795,7 +4848,7 @@ self.onmessage = async ({ data: m }) => {
     function rebaseDocumentMarkers(data) {
         const target = recordingParts(), meta = data.meta || {};
         const originals = Array.isArray(meta.playlist) && meta.playlist.length ? meta.playlist.map(p => ({
-            name: p.filename, start: Number(p.start), duration: Number(p.duration),
+            name: p.filename, fingerprint: p.fingerprint || null, start: Number(p.start), duration: Number(p.duration),
             end: Number(p.start) + Number(p.duration) })) :
             meta.filename ? [{ name: meta.filename, start: 0, duration: Number(meta.duration), end: Number(meta.duration) }] : [];
         const skipped = new Map(), mapped = [], matchCache = new Map();
@@ -4812,8 +4865,13 @@ self.onmessage = async ({ data: m }) => {
                 mapped.push(marker);
                 continue;
             }
-            if (!matchCache.has(oldPart.name)) matchCache.set(oldPart.name, matchRecording(oldPart.name, target));
-            const match = matchCache.get(oldPart.name);
+            const originalAtStart = partAtTime(Number(marker.start), originals);
+            const fingerprint = marker.recordingFingerprint ||
+                (originalAtStart && filenameKey(originalAtStart.name) === filenameKey(oldPart.name) ? originalAtStart.fingerprint : null);
+            const matchKey = JSON.stringify([oldPart.name, fingerprint]);
+            if (!matchCache.has(matchKey)) matchCache.set(matchKey, matchRecording(oldPart.name, target, fingerprint));
+            const match = matchCache.get(matchKey);
+            if (match.mismatch) throw Error('Recording content differs from the saved fingerprint for ' + oldPart.name + '. Load the correct recording or an explicitly converted file with a different extension.');
             if (match.index < 0) {
                 skipped.set(oldPart.name, (skipped.get(oldPart.name) || 0) + 1);
                 continue;
@@ -4834,8 +4892,7 @@ self.onmessage = async ({ data: m }) => {
                 const newEndPart = partAtTime(newEnd - 1e-8, target);
                 if (newEnd > app.meta.duration + 1e-5)
                     throw Error('Annotation time is outside this recording.');
-                if (!oldEnd || !newEndPart ||
-                    filenameKey(oldEnd.name) !== filenameKey(newEndPart.name))
+                if (!oldEnd || !newEndPart || matchRecording(oldEnd.name, target, oldEnd.fingerprint).index !== target.indexOf(newEndPart))
                     throw Error('Annotation crosses a changed file boundary after reordering. Import with the original recording order or split the label.');
             }
             mapped.push({ ...marker, start: dest.start + offset, end: dest.start + offset + duration });
@@ -4977,21 +5034,25 @@ self.onmessage = async ({ data: m }) => {
         return lines.length ? lines.join('\n') + '\n' : '';
     }
     // AUDACITY_LABEL_IO_END
-    const csvHeader = ['record_type', 'id', 'type', 'start_seconds', 'end_seconds', 'frequency_hz', 'freq_min_hz', 'freq_max_hz', 'tag', 'tag_name', 'label', 'color', 'alpha', 'created_at', 'metadata_json', 'source_id', 'channel', 'recording_file', 'file_offset_seconds', 'raven_json'];
+    const csvHeader = ['record_type', 'id', 'type', 'start_seconds', 'end_seconds', 'frequency_hz', 'freq_min_hz', 'freq_max_hz', 'tag', 'tag_name', 'label', 'color', 'alpha', 'created_at', 'metadata_json', 'source_id', 'channel', 'recording_file', 'file_offset_seconds', 'raven_json', 'start_sample', 'end_sample', 'file_offset_samples', 'recording_fingerprint'];
     const csvCell = value => '"' + String(value ?? '').replaceAll('"', '""') + '"';
-    function exportCSV(spreadsheetSafe = true) {
-        const data = exportObject(), metadata = { ...data, csvTextEncoding: spreadsheetSafe ? 'apostrophe-prefix' : 'raw' };
+    function* csvExportRows(metadata, markers, spreadsheetSafe) {
+        metadata = { ...metadata, csvTextEncoding: spreadsheetSafe ? 'apostrophe-prefix' : 'raw' };
         delete metadata.markers;
         const row = Array(csvHeader.length).fill('');
         row[0] = 'metadata';
         row[14] = JSON.stringify(metadata);
-        const lines = [csvHeader.map(csvCell).join(','), row.map(csvCell).join(',')];
-        for (const m of data.markers) {
-            const text = v => (spreadsheetSafe ? "'" : '') + String(v ?? '');
-            lines.push(['marker', text(m.id), m.type, m.start, m.end, m.frequency, m.freqMin, m.freqMax, text(m.tag), text(m.tagName), text(m.label), m.color, m.alpha, text(m.createdAt), '', text(m.sourceId || ''), m.channel,
-                text(m.recordingFile), m.fileOffsetSeconds, text(m.raven ? JSON.stringify(m.raven) : '')].map(csvCell).join(','));
-        }
-        return lines.join('\r\n') + '\r\n';
+        yield csvHeader.map(csvCell).join(',') + '\r\n';
+        yield row.map(csvCell).join(',') + '\r\n';
+        const text = v => (spreadsheetSafe ? "'" : '') + String(v ?? '');
+        for (const m of markers)
+            yield ['marker', text(m.id), m.type, m.start, m.end, m.frequency, m.freqMin, m.freqMax, text(m.tag), text(m.tagName), text(m.label), m.color, m.alpha, text(m.createdAt), '', text(m.sourceId || ''), m.channel,
+                text(m.recordingFile), m.fileOffsetSeconds, text(m.raven ? JSON.stringify(m.raven) : ''),
+                m.startSample, m.endSample, m.fileOffsetSamples, text(m.recordingFingerprint)].map(csvCell).join(',') + '\r\n';
+    }
+    function exportCSV(spreadsheetSafe = true) {
+        const data = exportObject();
+        return Array.from(csvExportRows(data, data.markers, spreadsheetSafe)).join('');
     }
     async function parseCSV(text) {
         text = text.replace(/^\uFEFF/, '');
@@ -5053,7 +5114,7 @@ self.onmessage = async ({ data: m }) => {
         }
         return rows;
     }
-    async function parseImport(text, format) {
+    async function parseImport(text, format, exactPlaylist = false) {
         if (text.length > MAX_IMPORT_BYTES)
             throw Error('Annotation text exceeds the import memory limit.');
         let data;
@@ -5093,7 +5154,8 @@ self.onmessage = async ({ data: m }) => {
                     channel: col('channel') >= 0 && get('channel') !== '' ? get('channel') : null,
                     recordingFile: col('recording_file') >= 0 ? textField('recording_file') : null,
                     fileOffsetSeconds: col('file_offset_seconds') >= 0 && get('file_offset_seconds') !== '' ? get('file_offset_seconds') : null,
-                    raven: col('raven_json') >= 0 && textField('raven_json') ? JSON.parse(textField('raven_json')) : null });
+                    raven: col('raven_json') >= 0 && textField('raven_json') ? JSON.parse(textField('raven_json')) : null,
+                    recordingFingerprint: col('recording_fingerprint') >= 0 ? textField('recording_fingerprint') : null });
             }
         }
         if (!data || data.schema !== 'audio-annotator-v2' || data.version !== 1 || !Array.isArray(data.markers) || !Array.isArray(data.tags) || !data.meta)
@@ -5101,7 +5163,7 @@ self.onmessage = async ({ data: m }) => {
         if (data.markers.length > MAX_MARKERS || data.tags.length > 2000 ||
             data.sources != null && (!Array.isArray(data.sources) || data.sources.length > 2000))
             throw Error('Too many markers or tags.');
-        const rebased = rebaseDocumentMarkers(data), markers = [], tags = new Map();
+        const rebased = exactPlaylist ? { markers: data.markers, skippedRows: 0, unmappedFiles: [] } : rebaseDocumentMarkers(data), markers = [], tags = new Map();
         for (let i = 0; i < rebased.markers.length; i++) {
             markers.push(normalizeMarker(rebased.markers[i]));
             if (i && i % 8192 === 0) {
@@ -5446,7 +5508,7 @@ self.onmessage = async ({ data: m }) => {
                 : await parseImport(text, ext);
             checkImport(epoch, serial);
             const meta = data.meta;
-            const mismatch = meta && (meta.playlist && JSON.stringify(meta.playlist) !==
+            const mismatch = meta && (meta.playlist && JSON.stringify(meta.playlist.map(({ fingerprint, ...part }) => part)) !==
                 JSON.stringify(app.files.map((file, i) => ({ filename: file.name, fileSize: file.size,
                     lastModified: file.lastModified, start: app.meta.parts?.[i]?.start || 0,
                     duration: app.meta.parts?.[i]?.duration || app.meta.duration }))) || meta.filename !== app.file.name ||
@@ -5604,6 +5666,41 @@ self.onmessage = async ({ data: m }) => {
             yes.focus();
         });
     }
+    // Lazily serialize records in bounded chunks. Blob retains output bytes,
+    // but avoids a second full marker array and a giant joined string.
+    function* exportedMarkers() { for (const marker of app.markers.values()) yield exportMarker(marker); }
+    function* jsonExportRows(header, markers) {
+        yield JSON.stringify(header).slice(0, -1) + ',"markers":[\n';
+        let first = true;
+        for (const marker of markers) { yield (first ? '' : ',\n') + JSON.stringify(marker); first = false; }
+        yield '\n]}\n';
+    }
+    async function buildAnnotationBlob(rows, mime, check, onProgress = null) {
+        const chunks = [], encoder = new TextEncoder();
+        let buffer = '', count = 0;
+        for (const row of rows) {
+            buffer += row; count++;
+            if (buffer.length >= 512 * 1024 || (count & 2047) === 0) {
+                if (buffer) chunks.push(encoder.encode(buffer));
+                buffer = '';
+                check(); if (onProgress) onProgress(count);
+                await yieldUI(); check();
+            }
+        }
+        check();
+        if (buffer) chunks.push(encoder.encode(buffer));
+        return new Blob(chunks, { type: mime });
+    }
+    function annotationExportBlob(format, spreadsheetSafe, draft = false, meta = app.meta) {
+        const revision = app.annotationRevision, epoch = app.loadEpoch, header = exportDocumentHeader();
+        if (draft) header.draftOverlayVisibility = [...app.spectralOverlayVisibility];
+        const rows = format === 'json' ? jsonExportRows(header, exportedMarkers()) :
+            csvExportRows(header, exportedMarkers(), spreadsheetSafe);
+        return buildAnnotationBlob(rows, format === 'json' ? 'application/json' : 'text/csv;charset=utf-8', () => {
+            if (app.meta !== meta || app.loadEpoch !== epoch || revision !== app.annotationRevision)
+                throw Error('Annotations changed during serialization; retry.');
+        }, draft ? null : count => status('Preparing ' + format.toUpperCase() + ' export… ' + Math.min(count, app.markers.size).toLocaleString()));
+    }
     function chooseCSVEncoding() {
         const dialog = $('csvExportDialog'), raw = $('csvRaw'), safe = $('csvSafe'), cancel = $('csvCancel');
         if (dialog.open) return Promise.resolve(null);
@@ -5657,12 +5754,13 @@ self.onmessage = async ({ data: m }) => {
                     return;
                 text = exportRavenSelectionTable(markers, tagOptions);
             }
-            else text = format === 'json' ? JSON.stringify(exportObject(), null, 2) : exportCSV(csvEncoding === 'safe');
+            else blob = await annotationExportBlob(format, csvEncoding === 'safe', false, meta);
             if (!blob) {
                 const mime = format === 'json' ? 'application/json' : format === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8';
                 blob = new Blob([text], { type: mime });
             }
             name ||= base + (format === 'txt' ? '.labels.txt' : format === 'raven' ? '.Table.1.selections.txt' : '.annotations.' + format);
+            if (app.meta !== meta) return;
             downloadBlob(blob, name);
             // Text exports omit IDs, structured tags, styles and other metadata.
             if (format === 'json' || format === 'csv')
