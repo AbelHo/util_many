@@ -58,8 +58,9 @@ with sync_playwright() as playwright:
     def export_text(button):
         with page.expect_download() as event:
             page.locator(button).click()
-            if button == '#exportCsv':
-                page.locator('#csvExportDialog[open]').wait_for()
+            if button in ('#exportCsv', '#exportJson'):
+                dialog = '#csvExportDialog' if button == '#exportCsv' else '#jsonExportDialog'
+                page.locator(dialog + '[open]').wait_for()
                 page.keyboard.press('Enter')
         return event.value.path().read_bytes()
 
@@ -89,9 +90,26 @@ with sync_playwright() as playwright:
     json_export = export_text('#exportJson').decode('utf8')
     csv_export = export_text('#exportCsv').decode('utf8')
     assert 'recording_file' in csv_export and 'raven_json' in csv_export
-    assert 'start_sample' in csv_export and 'recording_fingerprint' in csv_export
-    assert json.loads(json_export)['markers'][0]['startSample'] >= 0
-    assert json.loads(json_export)['meta']['playlist'][0].get('fingerprint')
+    assert 'start_sample' not in csv_export.splitlines()[0]
+    assert 'recording_fingerprint' not in csv_export.splitlines()[0]
+    assert 'startSample' not in json.loads(json_export)['markers'][0]
+    assert not json.loads(json_export)['meta']['playlist'][0].get('fingerprint')
+    assert not page.locator('#rememberOverview').is_checked()
+    with page.expect_download() as event:
+        page.locator('#exportJson').click()
+        page.locator('#jsonStartSample').check()
+        page.locator('#jsonOffsetSample').check()
+        page.locator('#jsonExportYes').click()
+    optional = json.loads(event.value.path().read_text(encoding='utf8'))['markers'][0]
+    assert optional['startSample'] >= 0 and optional['fileOffsetSamples'] >= 0
+    assert 'endSample' not in optional
+    with page.expect_download() as event:
+        page.locator('#exportCsv').click()
+        page.locator('#csvEndSample').check()
+        page.locator('#csvRaw').click()
+    optional_csv = event.value.path().read_text(encoding='utf8').splitlines()[0]
+    assert 'end_sample' in optional_csv and 'start_sample' not in optional_csv
+    assert 'file_offset_samples' not in optional_csv
     with page.expect_download() as event:
         page.locator('#exportCsv').click()
         page.locator('#csvSafe').click()
@@ -205,7 +223,7 @@ with sync_playwright() as playwright:
     page.wait_for_function("document.querySelectorAll('#markerRows tr').length === 1")
     assert page.locator('#pageLabel').inner_text() == '1 / 3'
     page.locator('#pageNext').click()
-    page.locator('#markerRows tr td').first.dblclick()
+    page.locator('#markerRows tr td').first.click(delay=650)
     assert abs(state()['cursor'] - .3) < 1e-6
     page.locator('#waveOverlay').evaluate("""canvas => {
         const r = canvas.getBoundingClientRect();
