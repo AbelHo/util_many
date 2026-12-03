@@ -4386,7 +4386,7 @@ self.onmessage = async ({ data: m }) => {
     // One delegated gesture handler for the entire paginated table. Cancel on
     // release, movement, scroll, blur or row replacement; never on Action cells.
     function bindMarkerTableGestures(root) {
-        let hold = null, lastGo = null;
+        let hold = null;
         const cellFor = target => target.closest?.('td[data-edit-field]');
         const cancel = () => { if (hold) clearTimeout(hold.timer); hold = null; };
         root.addEventListener('pointerdown', e => {
@@ -4399,7 +4399,6 @@ self.onmessage = async ({ data: m }) => {
             h.timer = setTimeout(() => {
                 if (hold !== h || !cell.isConnected || app.importBusy) { cancel(); return; }
                 hold = null;
-                lastGo = { id, time: performance.now() };
                 window.getSelection()?.removeAllRanges();
                 selectMarker(id, true);
             }, 600);
@@ -4417,7 +4416,6 @@ self.onmessage = async ({ data: m }) => {
             if (!cell || e.button !== 0) return;
             cancel();
             const id = cell.closest('tr').dataset.id;
-            if (lastGo?.id === id && performance.now() - lastGo.time < 500) return;
             e.preventDefault(); window.getSelection()?.removeAllRanges();
             openTableCellEditor(id, cell.dataset.editField, e.clientX, e.clientY);
         });
@@ -4470,7 +4468,8 @@ self.onmessage = async ({ data: m }) => {
             read = () => {
                 const next = { ...old, type: type.value, start: start.value, end: end.value, frequency: null, freqMin: null, freqMax: null };
                 if (next.type !== 'time_range') {
-                    if (next.type === 'point' && lo.value !== '' && hi.value === '') next.frequency = lo.value;
+                    if (next.type === 'point' && lo.value !== '' && hi.value === '' &&
+                        !(old.type === 'point' && old.frequency == null && old.freqMin != null)) next.frequency = lo.value;
                     else { next.freqMin = lo.value; next.freqMax = hi.value; }
                 }
                 return next;
@@ -4501,6 +4500,7 @@ self.onmessage = async ({ data: m }) => {
                 const part = parts[Number(file.value)], local = requiredNumber(offset.value, 'Local start');
                 if (local < 0 || local > part.duration || (local === part.duration && Number(file.value) !== parts.length - 1))
                     throw Error('Local start must lie within the chosen recording.');
+                if (Number(file.value) === index && local === old.start - parts[index].start) return old;
                 const start = part.start + local, end = start + (old.end - old.start);
                 if (end > app.meta.duration) throw Error('Moved annotation would exceed the loaded timeline.');
                 if (old.channel != null && old.channel >= part.channels) throw Error('This channel is absent in the chosen recording.');
