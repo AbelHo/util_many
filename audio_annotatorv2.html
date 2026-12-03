@@ -35,9 +35,10 @@ Completed summaries can be restored from optional IndexedDB storage (8 entries /
 128 MiB LRU). Keys include file metadata plus a SHA-256 sampled-content fingerprint,
 channel, FFT and format version. This is not a whole-file hash; Rebuild refreshes it.
 Storage errors fall back to memory with visible status; overview storage never saves raw audio or labels.
-Separate local IndexedDB annotation drafts use sampled recording fingerprints,
-idle/debounced saves and explicit recovery; no raw audio is stored. JSON/CSV
-exports include nearest native sample indices and bounded-chunk serialization.
+Separate local IndexedDB annotation drafts use recording metadata (or opt-in sampled
+fingerprints), idle/debounced saves and explicit recovery; no raw audio is stored.
+JSON/CSV exports optionally include nearest native sample indices; large operations
+use bounded-chunk serialization. Saved overview lookup is opt-in to avoid random I/O.
 Mouse wheel pans; Ctrl/Cmd+wheel zooms time; Alt+wheel continuously adjusts
 waveform amplitude or zooms spectrogram frequency; Shift+wheel scrubs. Waveform
 amplitude uses the preset selector plus one retained custom value, with no preset
@@ -55,8 +56,8 @@ whole-timeline TXT or a single stored ZIP of per-recording TXT files; labels
 crossing file boundaries are split in those per-recording copies.
 Imports offer bracket-prefix extraction before keyword discovery; explicit extracted
 keys win over later keyword/batch rules. CSV offers raw and spreadsheet-safe formats.
-Horizontal scrolling scrubs time; annotation row double-click jumps; F2/Enter or Edit
-opens the label editor. The annotation table has an adjustable page size.
+Horizontal scrolling scrubs time; hold left click for 600 ms to jump; double-click
+an annotation cell to edit its field. F2/Enter and Edit remain available. The annotation table has an adjustable page size.
 Audacity/Raven exports optionally prefix labels with the current tag display name
 (default [Tag name] Label); a shared dialog offers Yes, No, optional brackets,
 and cancellation. Text flattening is confirmed for the final composed labels.
@@ -106,8 +107,8 @@ Each imported set has a visibility toggle;
 hidden labels remain in the table, memory and exports.
 Source IDs, per-recording offsets and Raven extra fields round-trip in JSON/CSV;
 Audacity TXT and Raven tables omit unsupported tag/color/ID information.
-Double-click plotted label text/geometry to edit in place; table double-click jumps,
-while F2/Enter on the Tag/label cell or Edit opens the same inline editor;
+Double-click plotted label text/geometry to edit in place. Hold left-click 600 ms
+on a table data cell to jump; double-click or F2/Enter edits that cell. Edit opens tag/label;
 edits propagate to every display, undo/redo and exports. Enter saves, Ctrl/Cmd+Enter
 inserts a label newline; Esc cancels. Bulk imports/edits use undoable Map snapshots.
 Sorted time indexes, cached canvas marker layers and a configurable paged table keep
@@ -237,7 +238,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <section class="panel" aria-label="View settings">
 <div class="row"><button id="zoomIn" disabled>Zoom +</button><button id="zoomOut" disabled>Zoom −</button><button id="fitBtn" disabled>Fit recording</button><label>Window (s) <input id="windowSeconds" type="number" min="0.000001" step="any" value="10"></label><span class="row" style="margin:0"><span>Channels</span><details id="channelPicker" class="channel-picker is-disabled"><summary id="channelSummary">Channel 1</summary><div class="channel-menu"><div class="row"><button type="button" id="channelSelectAll" disabled>Select all</button><button type="button" id="channelSolo" disabled>First only</button></div><div id="channelChoices" role="group" aria-label="Waveform and spectrogram visibility by audio channel"></div></div></details></span><label>Wave amplitude <select id="amplitude"><option>0.1</option><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option><option>16</option><option>32</option><option>64</option><option>128</option><option>512</option></select>×</label><label>Waveform color <input id="waveformColor" type="color" value="#3b82f6" aria-label="Waveform signal color"></label><button id="overviewBtn" disabled>Build waveform + spectral overview</button><progress id="overviewProgress" max="1" value="0" aria-label="Overview indexing progress"></progress></div>
 <div class="row hint"><span id="channelViewInfo">In Channels: left checkbox shows a waveform, right checkbox shows a spectrogram. Playback mixes channels checked in either column.</span></div>
-<div class="row hint"><label><input id="rememberOverview" type="checkbox" checked> Remember overviews on this device</label><button id="clearSavedOverviews" disabled>Clear saved overviews</button></div>
+<div class="row hint"><label><input id="rememberOverview" type="checkbox"> Remember overviews on this device</label><button id="clearSavedOverviews" disabled>Clear saved overviews</button></div>
 <div id="overviewInfo" class="hint" role="status">Build once for peak-preserving wide views. Detailed zooms still use native samples and FFTs.</div>
 <div class="row" aria-label="Audio frequency filter controls"><strong>Audio filter</strong><label>High-pass cutoff (Hz) <input id="highPassHz" type="number" min="0" step="any" placeholder="Off" aria-label="High-pass cutoff in Hz; blank disables high-pass" disabled></label><label>Low-pass cutoff (Hz) <input id="lowPassHz" type="number" min="0" step="any" placeholder="Off" aria-label="Low-pass cutoff in Hz; blank disables low-pass" disabled></label><span id="audioFilterInfo" class="hint" role="status" aria-live="polite">Off · original audio</span></div>
 <div class="hint">Both blank: no filter. One cutoff: low-pass or high-pass. Both: one band-pass FIR (high-pass cutoff below low-pass). Affects plots, playback and overviews; source audio and annotations stay unchanged.</div>
@@ -275,7 +276,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <details class="panel"><summary>Raven, Audacity, JSON and CSV across multiple recordings</summary>
 <p><strong>Raven Pro:</strong> Import a <code>*.selections.txt</code> or TSV selection table (including tables containing multiple <code>Begin File</code> values). The importer matches each audio filename case-insensitively, also accepting converted WAV/FLAC files with the same stem. <code>File Offset (s)</code> positions each selection inside its matched recording, regardless of the original Raven sound-window time and the order of the currently concatenated files. Unmatched filenames and their row counts are reported before import; those rows are not imported. If filenames are duplicated and ambiguous, the rows cannot be matched safely. Channel numbers are converted from Raven’s one-based numbering to this app’s zero-based markers. Notes and extra Raven annotation/measurement columns are preserved through JSON/CSV round trips. Export produces Raven’s seven required columns first, with filename, offset, Notes and other fields. Browser security prevents discovering the current files’ absolute paths, so newly exported <code>Begin Path</code> is blank unless the marker retained a matching original Raven path. All-channel markers are expanded into one Raven row per physical channel. Raven does not preserve tag colors or internal marker IDs; use JSON/CSV for full backups. This is Raven <em>Pro selection-table text</em>, not Raven Expedition’s separate <code>.raventable</code> JSON format.</p>
 <p><strong>Audacity:</strong> For a single recording’s label TXT, the import dialog automatically suggests a matching audio filename and lets you choose that recording’s local zero-based times. If the TXT has no matching name, it defaults to the whole concatenated timeline; change the dropdown to assign it to a particular recording. Extended TXT supports spectral frequency lines, while Standard exports times only. Export Whole timeline as one TXT, or choose One TXT per recording to download a single ZIP of appropriately named Audacity label files; time ranges crossing recording joins are split at the boundary. Audacity TXT cannot retain recording filenames within its content, channel metadata, tag styles or multiline labels.</p><p><strong>Tag names in text exports:</strong> When any marker has a tag name, both Audacity and Raven offer to prefix labels with the current display name (for example <code>[Click] Echolocation</code>), with optional brackets. No leaves labels unchanged; Cancel stops the export. On import, a first-stage dialog offers to restore leading bracketed prefixes as structured tags before the existing keyword recommendations. JSON/CSV retain structured tags.</p>
-<p><strong>JSON/CSV:</strong> These formats retain annotation IDs, channel scopes, tag definitions, source visibility, Raven custom columns and recording-relative offsets. Import automatically rebases labels when the same recordings are loaded in a different order or only a subset is loaded. Unmatched rows are explicitly listed and excluded. A selection crossing a changed file boundary is rejected instead of silently landing on the wrong audio. All imports use Merge, Replace or Stack and can be undone.</p><p><strong>Local autosave:</strong> drafts are stored in this browser after 30 seconds without edits, at least 60 seconds between successful saves, or after about two minutes of continuous edits when idle enough. Playback, imports, overview building and hidden tabs defer saving. Reopen the same ordered audio files to restore a saved draft; dismiss or discard it before new autosaves resume. Browser storage can be cleared or unavailable; export JSON/CSV for durable backups. Recording fingerprints sample up to 64 KiB per file and are not full-file checksums. Sample indices are nearest native samples; original seconds are retained.</p>
+<p><strong>JSON/CSV:</strong> These formats retain annotation IDs, channel scopes, tag definitions, source visibility, Raven custom columns and recording-relative offsets. Import automatically rebases labels when the same recordings are loaded in a different order or only a subset is loaded. Unmatched rows are explicitly listed and excluded. A selection crossing a changed file boundary is rejected instead of silently landing on the wrong audio. All imports use Merge, Replace or Stack and can be undone.</p><p><strong>Local autosave:</strong> drafts are stored in this browser after 30 seconds without edits, at least 60 seconds between successful saves, or after about two minutes of continuous edits when idle enough. Playback, imports, overview building and hidden tabs defer saving. Reopen the same ordered audio files to restore a saved draft; restore or discard it before new autosaves resume. Browser storage can be cleared or unavailable; export JSON/CSV for durable backups. Default recovery matching uses file metadata, not audio contents. Optional sampled recording fingerprints are disabled in code by default to avoid network/HDD reads; saved overview lookup is also opt-in. Optional sample indices represent nearest native samples; original seconds are retained.</p>
 </details>
 <dialog id="bracketImportDialog" aria-labelledby="bracketImportTitle">
 <h2 id="bracketImportTitle">Import bracketed tag names?</h2>
@@ -2795,6 +2796,11 @@ self.onmessage = async ({ data: m }) => {
         if (!enabled) $('channelPicker').open = false;
     }
     // Four bounded samples per file, independent of name and modification time.
+    // OPT-IN: set true to sample audio bytes for annotation recording identity.
+    // Default false: even small random reads can stall HDDs and network mounts.
+    // No annotation fingerprint I/O is performed on startup when false.
+    // Autosave then uses ordered filename/size/mtime/duration metadata instead.
+    const ENABLE_RECORDING_FINGERPRINTS = false;
     const recordingFingerprintCache = new WeakMap();
     async function fingerprintRecording(file) {
         if (!globalThis.crypto?.subtle) return null;
@@ -2920,7 +2926,7 @@ self.onmessage = async ({ data: m }) => {
                 ...(secondary ? [secondary.call('init', initFiles)] : [])]);
             if (epoch !== app.loadEpoch)
                 return false;
-            const fingerprints = await recordingFingerprints(files, epoch);
+            const fingerprints = ENABLE_RECORDING_FINGERPRINTS ? await recordingFingerprints(files, epoch) : [];
             if (epoch !== app.loadEpoch) return false;
             app.file = file;
             app.files = files.slice();
@@ -4366,6 +4372,168 @@ self.onmessage = async ({ data: m }) => {
         label.focus({ preventScroll: true });
         label.select();
     }
+    function markEditableCell(cell, field) {
+        cell.dataset.editField = field;
+        cell.tabIndex = 0;
+        cell.title = 'Double-click or F2/Enter to edit ' + field + '; hold left click 0.6 s to go';
+    }
+    // One delegated gesture handler for the entire paginated table. Cancel on
+    // release, movement, scroll, blur or row replacement; never on Action cells.
+    function bindMarkerTableGestures(root) {
+        let hold = null, lastGo = null;
+        const cellFor = target => target.closest?.('td[data-edit-field]');
+        const cancel = () => { if (hold) clearTimeout(hold.timer); hold = null; };
+        root.addEventListener('pointerdown', e => {
+            cancel();
+            const cell = cellFor(e.target);
+            if (!cell || e.button !== 0 || e.pointerType !== 'mouse' || !e.isPrimary) return;
+            const id = cell.closest('tr').dataset.id;
+            const h = { id, cell, pointer: e.pointerId, x: e.clientX, y: e.clientY };
+            hold = h;
+            h.timer = setTimeout(() => {
+                if (hold !== h || !cell.isConnected || app.importBusy) { cancel(); return; }
+                hold = null;
+                lastGo = { id, time: performance.now() };
+                window.getSelection()?.removeAllRanges();
+                selectMarker(id, true);
+            }, 600);
+        });
+        window.addEventListener('pointermove', e => {
+            if (hold && e.pointerId === hold.pointer &&
+                (!(e.buttons & 1) || Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 6)) cancel();
+        }, { passive: true });
+        window.addEventListener('pointerup', cancel, { passive: true });
+        window.addEventListener('pointercancel', cancel, { passive: true });
+        window.addEventListener('blur', cancel);
+        window.addEventListener('scroll', cancel, { capture: true, passive: true });
+        root.addEventListener('dblclick', e => {
+            const cell = cellFor(e.target);
+            if (!cell || e.button !== 0) return;
+            cancel();
+            const id = cell.closest('tr').dataset.id;
+            if (lastGo?.id === id && performance.now() - lastGo.time < 500) return;
+            e.preventDefault(); window.getSelection()?.removeAllRanges();
+            openTableCellEditor(id, cell.dataset.editField, e.clientX, e.clientY);
+        });
+        root.addEventListener('keydown', e => {
+            const cell = cellFor(e.target);
+            if (!cell || !['F2', 'Enter'].includes(e.key)) return;
+            e.preventDefault(); e.stopPropagation();
+            const rect = cell.getBoundingClientRect();
+            openTableCellEditor(cell.closest('tr').dataset.id, cell.dataset.editField, rect.left + 16, rect.top + rect.height / 2);
+        });
+    }
+    function openTableCellEditor(id, field, x, y) {
+        if (field === 'label') return openInlineMarkerEditor(id, x, y);
+        if (app.importBusy || !app.meta) return;
+        const old = app.markers.get(id);
+        if (!old) return;
+        closeInlineMarkerEditor();
+        selectMarker(id);
+        const root = document.createElement('div');
+        root.className = 'annotation-inline-editor';
+        root.setAttribute('role', 'group');
+        root.setAttribute('aria-label', 'Edit annotation ' + field);
+        const title = document.createElement('strong'); title.textContent = 'Edit ' + field;
+        root.append(title);
+        const controls = [];
+        function control(name, element, value) {
+            const label = document.createElement('label'); label.textContent = name;
+            element.setAttribute('aria-label', name); element.value = value ?? '';
+            label.append(element); root.append(label); controls.push(element); return element;
+        }
+        function numeric(name, value, max = app.meta.duration) {
+            const input = document.createElement('input'); input.type = 'number';
+            input.step = 'any'; input.min = '0'; input.max = String(max);
+            return control(name, input, value);
+        }
+        function select(name, choices, value) {
+            const input = document.createElement('select');
+            for (const [key, label] of choices) input.add(new Option(label, key));
+            return control(name, input, value);
+        }
+        const nyquist = app.meta.sampleRate / 2;
+        let read;
+        if (field === 'type') {
+            const type = select('Annotation type', [['point','Point'],['time_range','Time range'],['frequency_range','Frequency range']], old.type);
+            const start = numeric('Start (s)', old.start), end = numeric('End (s)', old.end);
+            const lo = numeric('Minimum / point frequency (Hz)', old.frequency ?? old.freqMin, nyquist);
+            const hi = numeric('Maximum frequency (Hz)', old.freqMax, nyquist);
+            const sync = () => { end.disabled = type.value === 'point'; lo.disabled = hi.disabled = type.value === 'time_range'; };
+            type.addEventListener('change', sync); sync();
+            read = () => {
+                const next = { ...old, type: type.value, start: start.value, end: end.value, frequency: null, freqMin: null, freqMax: null };
+                if (next.type !== 'time_range') {
+                    if (next.type === 'point' && lo.value !== '' && hi.value === '') next.frequency = lo.value;
+                    else { next.freqMin = lo.value; next.freqMax = hi.value; }
+                }
+                return next;
+            };
+        } else if (field === 'time') {
+            const start = numeric('Start (s)', old.start), end = numeric('End (s)', old.end);
+            end.disabled = old.type === 'point';
+            read = () => ({ ...old, start: start.value, end: end.value });
+        } else if (field === 'frequency') {
+            const mode = select('Frequency mode', old.type === 'point' ?
+                [['none','None'],['point','Single frequency'],['band','Frequency band']] :
+                [['none','Time only'],['band','Frequency band']],
+                old.frequency != null ? 'point' : old.freqMin != null || old.freqMax != null ? 'band' : 'none');
+            const lo = numeric('Frequency / minimum (Hz)', old.frequency ?? old.freqMin, nyquist);
+            const hi = numeric('Maximum frequency (Hz)', old.freqMax, nyquist);
+            const sync = () => { lo.disabled = mode.value === 'none'; hi.disabled = mode.value !== 'band'; };
+            mode.addEventListener('change', sync); sync();
+            read = () => ({ ...old, type: old.type === 'point' ? 'point' : mode.value === 'none' ? 'time_range' : 'frequency_range',
+                frequency: mode.value === 'point' ? lo.value : null, freqMin: mode.value === 'band' ? lo.value : null,
+                freqMax: mode.value === 'band' ? hi.value : null });
+        } else if (field === 'recording') {
+            const parts = recordingParts(), index = partIndexAtTime(old.start, parts);
+            if (index < 0) return;
+            const file = select('Recording', parts.map((p, i) => [String(i), (i + 1) + '. ' + p.name]), String(index));
+            const offset = numeric('Local start (s)', old.start - parts[index].start, parts[index].duration);
+            file.addEventListener('change', () => { offset.max = String(parts[Number(file.value)].duration); });
+            read = () => {
+                const part = parts[Number(file.value)], local = requiredNumber(offset.value, 'Local start');
+                if (local < 0 || local > part.duration || (local === part.duration && Number(file.value) !== parts.length - 1))
+                    throw Error('Local start must lie within the chosen recording.');
+                const start = part.start + local, end = start + (old.end - old.start);
+                if (end > app.meta.duration) throw Error('Moved annotation would exceed the loaded timeline.');
+                if (old.channel != null && old.channel >= part.channels) throw Error('This channel is absent in the chosen recording.');
+                return { ...old, start, end };
+            };
+        } else return;
+        const hint = document.createElement('div'); hint.className = 'hint';
+        hint.textContent = field === 'recording' ? 'Moves the annotation, keeping its duration. Recording files are not renamed.' : 'Enter: save · Esc: cancel. Times in seconds, frequencies in Hz.';
+        const error = document.createElement('div'); error.setAttribute('role','alert'); error.style.color = '#a32222';
+        const actions = document.createElement('div'); actions.className = 'row';
+        const save = document.createElement('button'), cancel = document.createElement('button');
+        save.type = cancel.type = 'button'; save.textContent = 'Save'; cancel.textContent = 'Cancel';
+        actions.append(save, cancel); root.append(hint, error, actions);
+        document.body.append(root);
+        root.style.left = clamp(x - 16, 8, Math.max(8, innerWidth - root.offsetWidth - 8)) + 'px';
+        root.style.top = clamp(y + 8, 8, Math.max(8, innerHeight - root.offsetHeight - 8)) + 'px';
+        const commit = () => {
+            try {
+                if (app.markers.get(id) !== old) throw Error('Annotation changed; reopen the editor.');
+                const next = normalizeMarker(read());
+                if (JSON.stringify(old) !== JSON.stringify(next))
+                    transact({ markers: [{ id, before: old, after: next }], afterSelection: id });
+                closeInlineMarkerEditor();
+            } catch (e) { error.textContent = e.message; }
+        };
+        // Explicit save for geometry avoids accidental changes when clicking away.
+        const outside = event => { if (!root.contains(event.target)) closeInlineMarkerEditor(); };
+        inlineMarkerEditor = { root, outside };
+        document.addEventListener('pointerdown', outside, true);
+        save.addEventListener('click', commit); cancel.addEventListener('click', closeInlineMarkerEditor);
+        root.addEventListener('keydown', event => {
+            if (event.key === 'Escape' || event.key === 'Enter') {
+                event.preventDefault(); event.stopPropagation();
+                if (event.key === 'Escape') closeInlineMarkerEditor(); else commit();
+            }
+        });
+        controls[0]?.focus({preventScroll:true});
+        if (controls[0]?.type === 'number') controls[0].select();
+    }
     function button(text, action, title) {
         const b = document.createElement('button');
         b.textContent = text;
@@ -4447,35 +4615,24 @@ self.onmessage = async ({ data: m }) => {
         for (const m of rows.slice(app.page * app.pageSize, (app.page + 1) * app.pageSize)) {
             const tr = document.createElement('tr');
             tr.dataset.id = m.id;
-            tr.title = (m.channel == null ? 'All channels' : channelName(m.channel) + ' only') + ' · Double-click to go to marker';
-            tr.addEventListener('dblclick', event => {
-                if (event.target.closest('button,input,textarea,select,a')) return;
-                event.preventDefault(); selectMarker(m.id, true);
-            });
+            tr.title = (m.channel == null ? 'All channels' : channelName(m.channel) + ' only') + ' · Hold left click 0.6 s to go; double-click to edit';
             if (m.id === app.selected)
                 tr.className = 'selected';
-            for (const text of [m.type.replaceAll('_', ' '), m.type === 'point' ? fmt(m.start) : fmt(m.start) + ' – ' + fmt(m.end), markerFrequencyText(m)]) {
+            for (const [field, text] of [['type', m.type.replaceAll('_', ' ')], ['time', m.type === 'point' ? fmt(m.start) : fmt(m.start) + ' – ' + fmt(m.end)], ['frequency', markerFrequencyText(m)]]) {
                 const td = document.createElement('td');
+                markEditableCell(td, field);
                 td.textContent = text;
                 tr.append(td);
             }
             const part = partAtTime(m.start);
             const recording = document.createElement('td');
             recording.textContent = part ? part.name + ' · +' + fmt(m.start - part.start, 4) + ' s' : '—';
-            recording.title = 'Recording containing the start of this annotation (time from file start)';
+            markEditableCell(recording, 'recording');
             tr.append(recording);
             const desc = document.createElement('td'), swatch = document.createElement('span');
             desc.className = 'marker-description';
-            desc.tabIndex = 0;
-            desc.title = 'Double-click to go; F2 or Enter to edit tag and label';
+            markEditableCell(desc, 'label');
             desc.setAttribute('aria-label', 'Edit tag and label for marker ' + m.id);
-            desc.addEventListener('keydown', event => {
-                if (event.key === 'F2' || event.key === 'Enter') {
-                    event.preventDefault(); event.stopPropagation();
-                    const rect = desc.getBoundingClientRect();
-                    openInlineMarkerEditor(m.id, rect.left + 22, rect.top + rect.height / 2);
-                }
-            });
             swatch.className = 'swatch';
             swatch.style.background = styleFor(m).color;
             desc.append(swatch, document.createTextNode((m.tag ? '[' + m.tag + '] ' + styleFor(m).name + ' ' : '') + m.label));
@@ -5801,10 +5958,14 @@ self.onmessage = async ({ data: m }) => {
     }
     async function initializeDraft(epoch, preserve) {
         const generation = draft.generation;
-        if (!app.recordingFingerprints.length || app.recordingFingerprints.some(x => !x)) {
-            draftMessage('Autosave unavailable: secure recording fingerprints could not be calculated. Export JSON/CSV manually.'); return;
-        }
-        const key = JSON.stringify([1, app.meta.sampleRate, app.recordingFingerprints]);
+        // Metadata-only recovery remains usable without opening audio contents.
+        // It cannot distinguish two different files with identical metadata.
+        const verified = app.recordingFingerprints.length === app.files.length &&
+            app.recordingFingerprints.length > 0 && app.recordingFingerprints.every(Boolean);
+        const key = verified ? JSON.stringify([1, app.meta.sampleRate, app.recordingFingerprints]) :
+            JSON.stringify([2, app.meta.sampleRate, app.files.map((file, i) => [
+                file.name, file.size, file.lastModified, app.meta.parts?.[i]?.frames ?? null,
+                app.meta.parts?.[i]?.duration ?? app.meta.duration, app.meta.parts?.[i]?.channels ?? app.meta.channels])]);
         const revision = app.annotationRevision;
         const saved = await draftStorage('get', key);
         if (epoch !== app.loadEpoch || generation !== draft.generation) return;
@@ -5812,10 +5973,10 @@ self.onmessage = async ({ data: m }) => {
         if (saved?.blob) {
             draft.pending = saved;
             $('restoreDraft').hidden = $('discardDraft').hidden = false;
-            draftMessage('Recovery draft available · ' + saved.count.toLocaleString() + ' annotations · ' + new Date(saved.updated).toLocaleString() + ' · Restore or discard to resume autosave.');
+            draftMessage('Recovery draft available · ' + (verified ? 'fingerprint match' : 'metadata match (verify recordings)') + ' · ' + saved.count.toLocaleString() + ' annotations · ' + new Date(saved.updated).toLocaleString() + ' · Restore or discard to resume autosave.');
         } else {
             draft.savedRevision = revision;
-            draftMessage('Local autosave ready · saves after idle periods');
+            draftMessage('Local autosave ready · ' + (verified ? 'content fingerprint' : 'file metadata') + ' matching · saves after idle periods');
             if (preserve || app.dirty || app.annotationRevision !== revision || draft.firstEdit) {
                 draft.savedRevision = -1;
                 annotationChanged();
@@ -5869,7 +6030,7 @@ self.onmessage = async ({ data: m }) => {
     async function restoreAnnotationDraft() {
         const saved = draft.pending, generation = draft.generation, epoch = app.loadEpoch;
         if (!saved || !app.meta || app.importBusy) return;
-        if (app.markers.size && !confirm('Replace current annotations with the local recovery draft? Undo will be available.')) return;
+        if ((app.markers.size || !app.recordingFingerprints.length || app.recordingFingerprints.some(x => !x)) && !confirm('Restore local recovery draft? Verify the same recordings and order are loaded. Current annotations will be replaced; Undo will be available.')) return;
         app.importBusy = true;
         $('restoreDraft').disabled = $('discardDraft').disabled = true;
         $('importBtn').disabled = true;
@@ -6841,6 +7002,7 @@ self.onmessage = async ({ data: m }) => {
         $('cancelImport').disabled = true;
         status('Cancelling annotation import…');
     });
+    bindMarkerTableGestures($('markerRows'));
     handle('markerFilter', 'input', () => { app.page = 0; app.markers.size < 10000 ? renderMarkerTable() : scheduleMarkerTable(); });
     handle('visibleOnly', 'change', () => { app.page = 0; renderMarkerTable(); });
     for (const id of ['showAnnotations', 'showLabelText']) handle(id, 'change', paintOverlays);
