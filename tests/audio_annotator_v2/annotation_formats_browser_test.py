@@ -207,6 +207,13 @@ with sync_playwright() as playwright:
     page.locator('#pageNext').click()
     page.locator('#markerRows tr td').first.dblclick()
     assert abs(state()['cursor'] - .3) < 1e-6
+    page.locator('#waveOverlay').evaluate("""canvas => {
+        const r = canvas.getBoundingClientRect();
+        canvas.dispatchEvent(new WheelEvent('wheel', {deltaX: 40, deltaY: 0,
+            clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+            bubbles: true, cancelable: true}));
+    }""")
+    assert state()['cursor'] > .3
     page.locator('#maxRows').fill('100')
     page.locator('#maxRows').press('Tab')
 
@@ -215,7 +222,7 @@ with sync_playwright() as playwright:
     page.reload()
     page.locator('#fileInput').set_input_files([str(first), str(second)])
     page.locator('#audioChoiceDialog[open]').wait_for()
-    page.locator('#audioFileList .audio-file-row').nth(2).locator('button[title="Move down"]').click()
+    page.locator('#audioFileList .audio-file-row').nth(0).locator('button[title="Move down"]').click()
     page.locator('#audioReplaceBtn').click()
     page.locator('#restoreDraft').wait_for(state='visible', timeout=20_000)
     page.locator('#restoreDraft').click()
