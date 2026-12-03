@@ -15,4 +15,5 @@ Simple Utility Websites
 - [Browser TTS Model Comparison — 7 Engines](https://AbelHo.github.io/util_many/tts_model_comparison.html)
 - [USearch Database Viewer](https://AbelHo.github.io/util_many/usearch_viewer.html)
 - [Video Frame Annotator](https://AbelHo.github.io/util_many/video_frame_annotator.html)
+- [YOLOE-26 Video Frame Annotator &amp; Tracker](https://AbelHo.github.io/util_many/video_frame_annotator_yoloe26.html)
 
