@@ -50,6 +50,9 @@ JSON/CSV. File-relative Audacity labels can be assigned automatically from a
 matching filename or explicitly to a recording. Audacity exports can be one
 whole-timeline TXT or a single stored ZIP of per-recording TXT files; labels
 crossing file boundaries are split in those per-recording copies.
+Audacity/Raven exports optionally prefix labels with the current tag display name
+(default [Tag name] Label); a shared dialog offers Yes, No, optional brackets,
+and cancellation. Text flattening is confirmed for the final composed labels.
 Multi-channel view: each physical channel has two independent checkbox columns:
 left selects waveform/time-series visibility; right selects spectrogram visibility.
 At least one plot must stay selected. Playback includes the union of enabled
@@ -262,9 +265,16 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <details class="panel"><summary>Concatenating audio recordings</summary><p>Choose or drop several WAV/FLAC files to preview a naturally filename-sorted playlist. The dialog shows per-file duration, size, sample rate, format and channels; longer recordings have longer bars. Drag rows, use ↑/↓, sort again, or remove a row with ×. Concatenate includes retained current recordings and new ones; Replace uses only newly chosen recordings, replacing the old audio. Enter selects Replace (multiple new files become one timeline); Escape cancels. A single file in an empty annotator opens directly.</p><p>Audio is read from the original files on demand, never written to a combined recording. Concatenation requires the <strong>same native sample rate</strong> throughout to preserve exact samples, FFT frequency analysis and ultrasound; differently sampled recordings must be converted first. Different channel counts are allowed: physical channel indices remain fixed, absent channels display silence, and playback averages only present selected channels. Boundaries appear on each plot and in a proportional, clickable audio bar. Appending without reordering/removing old recordings retains their existing annotation times; rearranging the existing timeline requires confirmation before clearing unsaved annotations. No merged WAV/FLAC file is exported.</p></details>
 <details class="panel"><summary>Raven, Audacity, JSON and CSV across multiple recordings</summary>
 <p><strong>Raven Pro:</strong> Import a <code>*.selections.txt</code> or TSV selection table (including tables containing multiple <code>Begin File</code> values). The importer matches each audio filename case-insensitively, also accepting converted WAV/FLAC files with the same stem. <code>File Offset (s)</code> positions each selection inside its matched recording, regardless of the original Raven sound-window time and the order of the currently concatenated files. Unmatched filenames and their row counts are reported before import; those rows are not imported. If filenames are duplicated and ambiguous, the rows cannot be matched safely. Channel numbers are converted from Raven’s one-based numbering to this app’s zero-based markers. Notes and extra Raven annotation/measurement columns are preserved through JSON/CSV round trips. Export produces Raven’s seven required columns first, with filename, offset, Notes and other fields. Browser security prevents discovering the current files’ absolute paths, so newly exported <code>Begin Path</code> is blank unless the marker retained a matching original Raven path. All-channel markers are expanded into one Raven row per physical channel. Raven does not preserve tag colors or internal marker IDs; use JSON/CSV for full backups. This is Raven <em>Pro selection-table text</em>, not Raven Expedition’s separate <code>.raventable</code> JSON format.</p>
-<p><strong>Audacity:</strong> For a single recording’s label TXT, the import dialog automatically suggests a matching audio filename and lets you choose that recording’s local zero-based times. If the TXT has no matching name, it defaults to the whole concatenated timeline; change the dropdown to assign it to a particular recording. Extended TXT supports spectral frequency lines, while Standard exports times only. Export Whole timeline as one TXT, or choose One TXT per recording to download a single ZIP of appropriately named Audacity label files; time ranges crossing recording joins are split at the boundary. Audacity TXT cannot retain recording filenames within its content, channel metadata, tag styles or multiline labels.</p>
+<p><strong>Audacity:</strong> For a single recording’s label TXT, the import dialog automatically suggests a matching audio filename and lets you choose that recording’s local zero-based times. If the TXT has no matching name, it defaults to the whole concatenated timeline; change the dropdown to assign it to a particular recording. Extended TXT supports spectral frequency lines, while Standard exports times only. Export Whole timeline as one TXT, or choose One TXT per recording to download a single ZIP of appropriately named Audacity label files; time ranges crossing recording joins are split at the boundary. Audacity TXT cannot retain recording filenames within its content, channel metadata, tag styles or multiline labels.</p><p><strong>Tag names in text exports:</strong> When any marker has a tag name, both Audacity and Raven offer to prefix labels with the current display name (for example <code>[Click] Echolocation</code>), with optional brackets. No leaves labels unchanged; Cancel stops the export. These prefixes are ordinary label text when re-imported, not separate tag definitions. JSON/CSV retain structured tags.</p>
 <p><strong>JSON/CSV:</strong> These formats retain annotation IDs, channel scopes, tag definitions, source visibility, Raven custom columns and recording-relative offsets. Import automatically rebases labels when the same recordings are loaded in a different order or only a subset is loaded. Unmatched rows are explicitly listed and excluded. A selection crossing a changed file boundary is rejected instead of silently landing on the wrong audio. All imports use Merge, Replace or Stack and can be undone.</p>
 </details>
+<dialog id="exportTagDialog" aria-labelledby="exportTagTitle">
+<h2 id="exportTagTitle">Include tag names in exported labels?</h2>
+<p id="exportTagDescription">Use the current tag display name before each label. Markers without a tag name are unchanged.</p>
+<label><input id="exportTagBrackets" type="checkbox" checked> Put square brackets around tag names</label>
+<p class="hint">Example: <code id="exportTagExample">[Click] Echolocation</code>. Enter = Yes; Escape = Cancel export.</p>
+<div class="row import-actions"><button type="button" id="exportTagYes" autofocus>Yes — include tags</button><button type="button" id="exportTagNo">No — labels only</button><button type="button" id="exportTagCancel">Cancel</button></div>
+</dialog>
 <dialog id="audioChoiceDialog" aria-labelledby="audioChoiceTitle">
 <h2 id="audioChoiceTitle">Arrange recordings</h2>
 <p class="hint">Drag rows or use ↑/↓ to change playback order. Bar widths show relative duration; × removes a recording from this operation (your original file is never deleted).</p>
@@ -4696,7 +4706,18 @@ self.onmessage = async ({ data: m }) => {
         return { markers, tags: new Map(), skippedRows, matchedRows,
             unmappedFiles: [...unmatched.entries()], format: 'raven' };
     }
-    function exportRavenSelectionTable(markers) {
+    // Use the live tag definition, not the shortcut key or a stale imported name.
+    function markerExportTagName(marker) {
+        return marker.tag ? (app.tags.get(marker.tag)?.name ?? marker.tag) : '';
+    }
+    function annotationExportLabel(marker, options = null) {
+        const label = marker.label ?? '';
+        const tagName = options?.include ? markerExportTagName(marker) : '';
+        if (!tagName) return label;
+        const prefix = options.brackets ? '[' + tagName + ']' : tagName;
+        return label ? prefix + ' ' + label : prefix;
+    }
+    function exportRavenSelectionTable(markers, tagOptions = null) {
         const parts = recordingParts(), extras = new Set();
         let rowCount = 0;
         for (const m of markers) {
@@ -4719,6 +4740,7 @@ self.onmessage = async ({ data: m }) => {
             const endPart = partAtTime(Math.max(m.start, m.end - 1e-8), parts);
             const [low, high] = audacityBounds(m), channels = m.channel === null ?
                 Array.from({ length: part?.channels || app.meta.channels }, (_, i) => i + 1) : [m.channel + 1];
+            const label = annotationExportLabel(m, tagOptions);
             for (const ch of channels) {
                 const values = {
                     'Selection': ++serial, 'View': m.raven?.view || 'Spectrogram 1', 'Channel': ch,
@@ -4730,10 +4752,10 @@ self.onmessage = async ({ data: m }) => {
                     'End File': endPart?.name || app.file.name,
                     'End Path': m.raven?.endPath && filenameKey(m.raven.endPath) === filenameKey(endPart?.name) ? m.raven.endPath : '',
                     'File Offset (s)': localStart, 'Peak Freq (Hz)': m.raven?.peakFrequency ?? '',
-                    'Delta Time (s)': m.end - m.start, 'Notes': m.label,
+                    'Delta Time (s)': m.end - m.start, 'Notes': label,
                 };
                 if (m.raven?.labelColumn && extras.has(m.raven.labelColumn))
-                    values[m.raven.labelColumn] = m.label;
+                    values[m.raven.labelColumn] = label;
                 lines.push(headers.map(h => safeRavenText(values[h] ?? m.raven?.extras?.[h] ?? '')).join('\t'));
             }
         }
@@ -4920,10 +4942,10 @@ self.onmessage = async ({ data: m }) => {
         checkImport(epoch, serial);
         return markers;
     }
-    function exportAudacityLabels(markers, extended = true, flattenText = false, alreadySorted = false) {
+    function exportAudacityLabels(markers, extended = true, flattenText = false, alreadySorted = false, tagOptions = null) {
         const lines = [], sorted = alreadySorted ? markers : Array.from(markers).sort((a, b) => a.start - b.start || a.end - b.end);
         for (const marker of sorted) {
-            const label = marker.label ?? '';
+            const label = annotationExportLabel(marker, tagOptions);
             if (/[\t\r\n]/.test(label) && !flattenText)
                 throw Error('Audacity TXT cannot represent tabs/newlines in a label. Confirm conversion or use JSON/CSV.');
             const plainLabel = flattenText ? label.replace(/[\t\r\n]+/g, ' ') : label;
@@ -5409,9 +5431,57 @@ self.onmessage = async ({ data: m }) => {
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
     }
-    function downloadAnnotations(format) {
+    function chooseExportTags(markers) {
+        if (!markers.some(m => markerExportTagName(m))) return Promise.resolve({ include: false, brackets: true });
+        const dialog = $('exportTagDialog'), brackets = $('exportTagBrackets');
+        if (dialog.open) return Promise.resolve(null);
+        brackets.checked = true;
+        const preview = () => { $('exportTagExample').textContent = brackets.checked ? '[Click] Echolocation' : 'Click Echolocation'; };
+        preview();
+        return new Promise(resolve => {
+            const yes = $('exportTagYes'), no = $('exportTagNo'), cancel = $('exportTagCancel');
+            const finish = choice => {
+                yes.removeEventListener('click', onYes);
+                no.removeEventListener('click', onNo);
+                cancel.removeEventListener('click', onCancel);
+                brackets.removeEventListener('change', preview);
+                dialog.removeEventListener('cancel', onEscape);
+                dialog.removeEventListener('keydown', onKey);
+                dialog.close();
+                resolve(choice);
+            };
+            const onYes = () => finish({ include: true, brackets: brackets.checked });
+            const onNo = () => finish({ include: false, brackets: brackets.checked });
+            const onCancel = () => finish(null);
+            const onEscape = e => { e.preventDefault(); onCancel(); };
+            const onKey = e => {
+                // Keep annotation shortcuts out of the modal. Enter accepts the
+                // default unless the user explicitly focuses No or Cancel.
+                e.stopPropagation();
+                if (e.key === 'Enter' && !e.isComposing && e.target !== no && e.target !== cancel) {
+                    e.preventDefault();
+                    if (!e.repeat) onYes();
+                }
+            };
+            yes.addEventListener('click', onYes);
+            no.addEventListener('click', onNo);
+            cancel.addEventListener('click', onCancel);
+            brackets.addEventListener('change', preview);
+            dialog.addEventListener('cancel', onEscape);
+            dialog.addEventListener('keydown', onKey);
+            dialog.showModal();
+            yes.focus();
+        });
+    }
+    async function downloadAnnotations(format) {
         try {
-            let text, blob, name;
+            let text, blob, name, tagOptions = null;
+            const meta = app.meta;
+            if (format === 'txt' || format === 'raven') {
+                if ($('exportTagDialog').open) return;
+                tagOptions = await chooseExportTags(markerIndex().items);
+                if (!tagOptions || app.meta !== meta) return;
+            }
             const base = app.file.name.replace(/\.[^.]+$/, '') +
                 (app.files.length > 1 ? '+' + (app.files.length - 1) + '-files' : '');
             if (format === 'txt') {
@@ -5420,24 +5490,24 @@ self.onmessage = async ({ data: m }) => {
                 if (!extended && markers.some(m => audacityBounds(m).some(f => f !== null)) &&
                     !confirm('Standard Audacity TXT discards frequency information. Export without spectral data?'))
                     return;
-                const flatten = markers.some(m => /[\t\r\n]/.test(m.label));
-                if (flatten && !confirm('Audacity TXT cannot represent tabs or line breaks inside labels. Replace them with spaces in the exported copy? JSON/CSV keep the original text.'))
+                const flatten = markers.some(m => /[\t\r\n]/.test(annotationExportLabel(m, tagOptions)));
+                if (flatten && !confirm('Audacity TXT cannot represent tabs or line breaks inside labels or tag names. Replace them with spaces in the exported copy? JSON/CSV keep the original text.'))
                     return;
                 if ($('audacityExportScope').value === 'per-file' && app.files.length > 1) {
                     const entries = audacityPerRecording(markers).map(item => ({
-                        name: item.name, text: exportAudacityLabels(item.markers, extended, flatten, true) }));
+                        name: item.name, text: exportAudacityLabels(item.markers, extended, flatten, true, tagOptions) }));
                     blob = zipStoredFiles(entries);
                     name = base + '.audacity-labels.zip';
                 }
-                else text = exportAudacityLabels(markers, extended, flatten, true);
+                else text = exportAudacityLabels(markers, extended, flatten, true, tagOptions);
             }
             else if (format === 'raven') {
                 const markers = markerIndex().items;
-                if (markers.some(m => /[\t\r\n]/.test(m.label) ||
+                if (markers.some(m => /[\t\r\n]/.test(annotationExportLabel(m, tagOptions)) ||
                     Object.values(m.raven?.extras || {}).some(v => /[\t\r\n]/.test(v))) &&
                     !confirm('Raven selection tables require single-line tab-delimited fields. Replace tabs/newlines with spaces in the exported copy? JSON/CSV preserve the originals.'))
                     return;
-                text = exportRavenSelectionTable(markers);
+                text = exportRavenSelectionTable(markers, tagOptions);
             }
             else text = format === 'json' ? JSON.stringify(exportObject(), null, 2) : exportCSV();
             if (!blob) {
@@ -5446,7 +5516,7 @@ self.onmessage = async ({ data: m }) => {
             }
             name ||= base + (format === 'txt' ? '.labels.txt' : format === 'raven' ? '.Table.1.selections.txt' : '.annotations.' + format);
             downloadBlob(blob, name);
-            // Even extended Audacity TXT omits IDs, tags, styles and metadata.
+            // Text exports omit IDs, structured tags, styles and other metadata.
             if (format === 'json' || format === 'csv')
                 app.dirty = false;
             status('Exported ' + app.markers.size + ' annotations as ' +
