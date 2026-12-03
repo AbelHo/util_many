@@ -106,14 +106,15 @@ Each imported set has a visibility toggle;
 hidden labels remain in the table, memory and exports.
 Source IDs, per-recording offsets and Raven extra fields round-trip in JSON/CSV;
 Audacity TXT and Raven tables omit unsupported tag/color/ID information.
-Double-click plotted label text/geometry or a table Tag/label cell to edit in place;
+Double-click plotted label text/geometry to edit in place; table double-click jumps,
+while F2/Enter on the Tag/label cell or Edit opens the same inline editor;
 edits propagate to every display, undo/redo and exports. Enter saves, Ctrl/Cmd+Enter
 inserts a label newline; Esc cancels. Bulk imports/edits use undoable Map snapshots.
-Sorted time indexes, cached canvas marker layers and a 100-row paged table keep
+Sorted time indexes, cached canvas marker layers and a configurable paged table keep
 navigation responsive with dense labels. Dense views show time-density bins that
 account for EVERY overlapping annotation, without a first-N display cutoff. Zoom
 for individual geometry; text is collision-limited and selection always draws on top.
-TXT files are decoded in bounded slices; imports and filters yield and cancel stale
+TXT/CSV and large JSON files are decoded in bounded slices; imports and filters yield and cancel stale
 work. Cancel import leaves the previous annotations intact. Imports remain atomic.
 The inspect() API caps returned marker objects at 50,000 by default; use
 inspect({ allMarkers: true }) for a deliberate full diagnostic copy.
@@ -4877,7 +4878,7 @@ self.onmessage = async ({ data: m }) => {
             const originalAtStart = partAtTime(Number(marker.start), originals);
             const fingerprint = marker.recordingFingerprint ||
                 (originalAtStart && filenameKey(originalAtStart.name) === filenameKey(oldPart.name) ? originalAtStart.fingerprint : null);
-            const matchKey = JSON.stringify([oldPart.name, fingerprint]);
+            const matchKey = oldPart.name + '\u0000' + (fingerprint || '');
             if (!matchCache.has(matchKey)) matchCache.set(matchKey, matchRecording(oldPart.name, target, fingerprint));
             const match = matchCache.get(matchKey);
             if (match.mismatch) throw Error('Recording content differs from the saved fingerprint for ' + oldPart.name + '. Load the correct recording or an explicitly converted file with a different extension.');
@@ -5707,6 +5708,48 @@ self.onmessage = async ({ data: m }) => {
             throw Error('Too many Audacity files for standard ZIP format.');
         return new Blob([...body, ...directory, end], { type: 'application/zip' });
     }
+    // Chunk each per-recording label file and CRC calculation, then combine
+    // Blob parts without building a second giant UTF-16 string or byte array.
+    async function zipAudacityRecordings(entries, extended, flatten, tagOptions, check) {
+        const encoder = new TextEncoder(), body = [], directory = [];
+        const table = zipStoredFiles.table || (zipStoredFiles.table = Uint32Array.from({length:256}, (_, n) => {
+            for (let i = 0; i < 8; i++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+            return n >>> 0;
+        }));
+        let position = 0;
+        for (const entry of entries) {
+            check();
+            const name = encoder.encode(entry.name);
+            const data = await buildAnnotationBlob(audacityExportRows(entry.markers, extended, flatten, true, tagOptions), 'text/plain;charset=utf-8', check);
+            if (name.length > 65535 || data.size > 0xffffffff || position + 30 + name.length + data.size > 0xffffffff)
+                throw Error('The Audacity ZIP is too large for standard ZIP format.');
+            let crc = 0xffffffff;
+            for (let offset = 0; offset < data.size; offset += 1024 * 1024) {
+                const bytes = new Uint8Array(await data.slice(offset, offset + 1024 * 1024).arrayBuffer());
+                for (const byte of bytes) crc = table[(crc ^ byte) & 255] ^ (crc >>> 8);
+                await yieldUI(); check();
+            }
+            crc = (crc ^ 0xffffffff) >>> 0;
+            const local = new Uint8Array(30 + name.length), l = new DataView(local.buffer);
+            l.setUint32(0, 0x04034b50, true); l.setUint16(4, 20, true); l.setUint16(6, 0x0800, true);
+            l.setUint32(14, crc, true); l.setUint32(18, data.size, true); l.setUint32(22, data.size, true);
+            l.setUint16(26, name.length, true); local.set(name, 30);
+            const central = new Uint8Array(46 + name.length), c = new DataView(central.buffer);
+            c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true);
+            c.setUint16(8, 0x0800, true); c.setUint32(16, crc, true); c.setUint32(20, data.size, true);
+            c.setUint32(24, data.size, true); c.setUint16(28, name.length, true); c.setUint32(42, position, true);
+            central.set(name, 46);
+            body.push(local, data); directory.push(central); position += local.length + data.size;
+        }
+        const directorySize = directory.reduce((sum, part) => sum + part.length, 0);
+        if (entries.length > 65535 || position + directorySize + 22 > 0xffffffff)
+            throw Error('Too many Audacity files for standard ZIP format.');
+        const end = new Uint8Array(22), e = new DataView(end.buffer);
+        e.setUint32(0, 0x06054b50, true); e.setUint16(8, entries.length, true); e.setUint16(10, entries.length, true);
+        e.setUint32(12, directorySize, true); e.setUint32(16, position, true);
+        check();
+        return new Blob([...body, ...directory, end], {type:'application/zip'});
+    }
     function downloadBlob(blob, filename) {
         const url = URL.createObjectURL(blob), a = document.createElement('a');
         a.href = url;
@@ -5833,7 +5876,8 @@ self.onmessage = async ({ data: m }) => {
         try {
             const parsed = await parseImport(saved.blob, 'json', true);
             if (generation !== draft.generation || epoch !== app.loadEpoch) return;
-            const markers = new Map(parsed.markers.map(m => [m.id, m]));
+            const markers = new Map();
+            for (const marker of parsed.markers) markers.set(marker.id, marker);
             if (markers.size !== parsed.markers.length) throw Error('Duplicate annotation IDs in recovery draft.');
             const sources = new Map(parsed.sources.map(source => [source.id, source]));
             transactSnapshot(markers, parsed.tags, null, true, sources);
@@ -5976,9 +6020,8 @@ self.onmessage = async ({ data: m }) => {
                 if (flatten && !confirm('Audacity TXT cannot represent tabs or line breaks inside labels or tag names. Replace them with spaces in the exported copy? JSON/CSV keep the original text.'))
                     return;
                 if ($('audacityExportScope').value === 'per-file' && app.files.length > 1) {
-                    const entries = audacityPerRecording(markers).map(item => ({
-                        name: item.name, text: exportAudacityLabels(item.markers, extended, flatten, true, tagOptions) }));
-                    blob = zipStoredFiles(entries);
+                    const entries = audacityPerRecording(markers);
+                    blob = await zipAudacityRecordings(entries, extended, flatten, tagOptions, checkExport);
                     name = base + '.audacity-labels.zip';
                 }
                 else blob = await buildAnnotationBlob(audacityExportRows(markers, extended, flatten, true, tagOptions), 'text/plain;charset=utf-8', checkExport);
