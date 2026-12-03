@@ -27,7 +27,11 @@ with sync_playwright() as p:
  for index,file in enumerate(files):
   checks=[];start=time.monotonic();print('UI START',file.name,flush=True)
   try:
-   page.locator('#fileInput').set_input_files(str(file));wait();s=state();dur=s['meta']['duration'];rate=s['meta']['sampleRate'];ny=rate/2
+   replacing=bool(state()['meta'])
+   page.locator('#fileInput').set_input_files(str(file))
+   if replacing:
+    page.locator('#audioChoiceDialog[open]').wait_for(timeout=30000);page.locator('#audioReplaceBtn').click()
+   wait();s=state();dur=s['meta']['duration'];rate=s['meta']['sampleRate'];ny=rate/2
    assert float(page.locator('#displayFreqMax').input_value())==ny;checks.append('native metadata and Nyquist auto-reset')
    page.locator('#tagInput').fill('');page.locator('#labelInput').fill('Click, "whistle" 海豚 <img src=x onerror=alert(1)>')
    page.locator('input[name=mode][value=point]').check()

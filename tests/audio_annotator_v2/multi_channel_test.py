@@ -363,6 +363,8 @@ with sync_playwright() as playwright:
 
     # Reset the selection and plots when opening a new recording.
     page.locator('#fileInput').set_input_files(str(audio))
+    page.locator('#audioChoiceDialog[open]').wait_for(timeout=30000)
+    page.locator('#audioReplaceBtn').click()
     page.wait_for_function('AudioAnnotatorV2.inspect().meta?.channels === 8')
     assert state()['selectedChannels'] == [0]
     assert state()['selectedWaveChannels'] == [0]

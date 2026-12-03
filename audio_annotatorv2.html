@@ -41,8 +41,15 @@ amplitude uses the preset selector plus one retained custom value, with no prese
 limits on wheel scaling (only JavaScript's finite numeric range). Navigate mode drags the view; other modes add points, time ranges, or
 frequency/time boxes. Shift+click removes a nearby marker; Delete removes selection.
 Hold an alphanumeric key when drawing for case-sensitive tags, like the video tool.
-JSON/CSV and Audacity TXT import is atomic (up to 1M markers / 256 MiB files) tags, metadata and all marker
-types.
+JSON/CSV, Raven Pro selection-table TSV and Audacity TXT imports are atomic
+(up to 1M markers / 256 MiB files), preserving tags and metadata where the
+format supports them. Raven Begin File and File Offset map to the current
+reordered or subset recording playlist; unknown filenames are reported and
+excluded. Imported Raven custom columns and peak measurements round-trip via
+JSON/CSV. File-relative Audacity labels can be assigned automatically from a
+matching filename or explicitly to a recording. Audacity exports can be one
+whole-timeline TXT or a single stored ZIP of per-recording TXT files; labels
+crossing file boundaries are split in those per-recording copies.
 Multi-channel view: each physical channel has two independent checkbox columns:
 left selects waveform/time-series visibility; right selects spectrogram visibility.
 At least one plot must stay selected. Playback includes the union of enabled
@@ -61,6 +68,12 @@ Both image and annotation raster caches have explicit byte budgets.
 Full-recording spectral overview indexing is currently per reference channel;
 other channels use bounded (up to 640-column) time sampling at very wide
 windows where exact all-FFT-hop coverage is too costly without an overview.
+Multiple WAV/FLAC files can form a virtual, sample-exact concatenated timeline
+without copying audio. A metadata-preview dialog sorts filenames naturally,
+shows proportional durations and lets users reorder/remove entries. Replace
+discards the old list; Concatenate appends to it. File sample rates must match
+to preserve native-rate analysis. Missing channels in an individual recording
+are silent while playback normalizes over the channels actually present.
 No Focus controls. Per-marker 0-based channel
 scope is optional: null means all displayed channels. Annotations created on a
 spectrogram are scoped to that channel; Audacity TXT remains all-channel.
@@ -81,7 +94,8 @@ file-wide tag). No selections preserve source tags without modifications.
 Every import is atomic/undoable and a cancelled dialog makes no changes.
 Each imported set has a visibility toggle;
 hidden labels remain in the table, memory and exports.
-Source IDs/provenance round-trip in JSON/CSV; Audacity TXT exports flattened labels.
+Source IDs, per-recording offsets and Raven extra fields round-trip in JSON/CSV;
+Audacity TXT and Raven tables omit unsupported tag/color/ID information.
 Double-click plotted label text/geometry or a table Tag/label cell to edit in place;
 edits propagate to every display, undo/redo and exports. Enter saves, Ctrl/Cmd+Enter
 inserts a label newline; Esc cancels. Bulk imports/edits use undoable Map snapshots.
@@ -105,8 +119,8 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Standalone, client-side audio annotation with synchronized native-sample-rate waveform and spectrogram views, bounded-memory WAV and FLAC reading, ultrasonic playback slowdown, editable point/time/frequency markers, case-sensitive tags, undo/redo and JSON/CSV/Audacity TXT import and export with opt-in keyword-based and whole-file color tagging.">
-<meta name="keywords" content="audio annotator, spectrogram, waveform, ultrasound, bioacoustics, WAV, RF64, FLAC, audio labeling, frequency annotation, keyword tagging, smart label import, bulk tagging">
+<meta name="description" content="Standalone browser audio annotation for synchronized native-rate waveforms and spectrograms, reordered virtual WAV/FLAC concatenation, multi-channel labels, native-rate playback, undo/redo, Raven Pro selection-table TXT/TSV import/export with filename and file-offset matching, per-recording Audacity label import and ZIP export, and lossless JSON/CSV annotations with recording-aware remapping.">
+<meta name="keywords" content="audio annotator, Raven Pro selection table, Raven selections TXT, Audacity label ZIP, multi file annotations, audio concatenation, file offset, virtual playlist, WAV, FLAC, spectrogram, waveform, ultrasound, bioacoustics, multi-channel audio labeling, frequency annotation, JSON CSV import export">
 <title>Audio Annotator v2</title>
 <style>
 :root{font:14px system-ui,sans-serif;color:#20252b;background:#f7f8fa;color-scheme:light}*{box-sizing:border-box}body{margin:18px auto;padding:0 16px;max-width:1800px}h1{font-size:23px;margin:0 0 6px}h2{font-size:16px;margin:8px 0}p{margin:6px 0}.row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}.grow{flex:1;min-width:120px}.panel{background:white;border:1px solid #d5dbe1;border-radius:5px;padding:10px;margin:10px 0}.hint{font-size:12px;color:#596570}.badge{font-size:12px;padding:3px 7px;background:#e8eef5;border-radius:4px}button,select,input,textarea{font:inherit}textarea{padding:5px 7px;resize:vertical}button,select,input:not([type=range]):not([type=radio]):not([type=checkbox]):not([type=color]){padding:5px 7px}button{cursor:pointer;border:1px solid #b8c2cc;background:#fff;border-radius:4px}button:hover:not(:disabled){background:#edf3f8}button:disabled{opacity:.45;cursor:default}input[type=number]{width:95px}#highPassHz,#lowPassHz{width:110px}#audioFilterInfo.error{color:#a32222}input[type=range]{vertical-align:middle}input[type=color]{width:38px;height:28px;padding:0}label{display:inline-flex;gap:5px;align-items:center}label.stack{display:flex;flex-direction:column;align-items:flex-start}#fileInput{max-width:360px}#status{min-height:22px;white-space:pre-wrap}#status.error{color:#a32222}#status.ok{color:#275b32}#fileInfo{overflow-wrap:anywhere}.plots{min-width:0}.plot{position:relative;width:100%;height:190px;overflow:hidden;border:1px solid #bfc9d1;background:#111b27}.plot.spectral{height:320px;margin-top:8px}.plot canvas{position:absolute;inset:0;width:100%;height:100%;display:block}.plot canvas.overlay{touch-action:none;cursor:crosshair}#scrollSlider,#scrubSlider{flex:1;min-width:160px}#tagInput{width:65px}#labelInput{width:180px}.split{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:12px}.side{min-width:0}.tableWrap{max-height:285px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:12px}th,td{padding:5px;text-align:left;border-bottom:1px solid #e0e5eb;vertical-align:top;overflow-wrap:anywhere}th{position:sticky;top:0;background:#f3f6f8}tr.selected{background:#e5f1ff}td button{padding:2px 5px}#tagsList .row{flex-wrap:nowrap}#tagsList input[type=text]{min-width:0;width:100%}#tagsList input[type=number]{width:55px}#tagFilter{width:100%}#editor input,#editor textarea{width:100%}#editor .row>label{flex:1;min-width:100px}summary{cursor:pointer;font-weight:600}body.dragging{outline:4px dashed #347cb5;outline-offset:-5px}.swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px}kbd{font:12px monospace;border:1px solid #c8cfd6;border-radius:3px;padding:1px 4px}progress{max-width:130px}#frequencyLegend{display:inline-block;width:85px;height:9px;background:linear-gradient(90deg,#080923,#322275,#96377a,#e7834a,#fcf3b0)}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}@media(max-width:1000px){.split{grid-template-columns:1fr}.plot.spectral{height:280px}body{padding:0 8px;margin:10px auto}.side{display:grid;grid-template-columns:1fr 1fr;gap:8px}}@media(max-width:600px){.side{display:block}input[type=range]{max-width:100%}}
@@ -139,6 +153,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 #importChoiceDialog .import-warning{background:#fff5df;border-left:3px solid #b9781b;padding:7px 10px;white-space:pre-line}
 #importChoiceDialog .import-error{color:#ac2631;font-weight:600}
 #importChoiceDialog .import-base-row{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-top:8px}
+#importAudioScopeRow[hidden]{display:none}
 #importChoiceDialog .import-base-row label{display:flex;flex-direction:column;gap:3px;min-width:0}
 #importChoiceDialog .import-base-row input[type=text]{width:min(280px,55vw)}
 #importChoiceDialog input[type=color]{width:42px;height:29px;padding:2px;cursor:pointer}
@@ -183,13 +198,27 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 .plot.channel-spec{height:210px}
 #channelViewInfo{flex-basis:100%}
 @media(max-width:600px){.channel-menu{max-height:270px}.channel-choice{grid-template-columns:minmax(72px,1fr) 70px 86px;gap:4px}.plot.channel-wave{height:110px}.plot.channel-spec{height:160px}}
+.audio-parts{display:flex;height:15px;overflow:hidden;border:1px solid #8aa3ba;border-radius:3px;background:#e1eaf3;margin:5px 0 8px}
+.audio-parts button{min-width:2px;flex-basis:0;padding:0;border:0;border-right:1px solid #fff;background:#7aa9cf;border-radius:0;cursor:pointer}
+.audio-parts button:nth-child(even){background:#4f86b6}.audio-parts button:hover{filter:brightness(1.2)}
+#audioChoiceDialog{width:min(94vw,860px);max-height:88vh;overflow:auto;border:1px solid #9eb4c7;border-radius:8px;padding:16px;box-shadow:0 8px 35px #0005}
+#audioChoiceDialog::backdrop{background:#071829aa}
+#audioFileList{display:flex;flex-direction:column;gap:6px;max-height:51vh;overflow:auto;margin:10px 0}
+.audio-file-row{display:grid;grid-template-columns:25px minmax(0,1fr) auto;align-items:center;gap:8px;border:1px solid #d1dce5;background:#f5f8fb;border-radius:5px;padding:6px}
+.audio-file-row.dragging{opacity:.5}.audio-file-row:focus-within{border-color:#3984c1}
+.audio-file-info{min-width:0}.audio-file-info strong{display:block;overflow-wrap:anywhere}
+.audio-file-info .hint{display:block;margin:3px 0}.audio-file-bar{height:10px;min-width:4px;max-width:100%;border-radius:2px;background:linear-gradient(90deg,#85b5da,#3d80b4)}
+.audio-file-actions{display:flex;gap:3px}.audio-file-actions button{padding:3px 7px;min-width:27px}
+#audioChoiceError{color:#a32222;white-space:pre-wrap}
+#audioChoiceDialog .import-actions{position:sticky;bottom:-16px;background:white;border-top:1px solid #d5e0ea;padding:10px 0 0}
 </style>
 </head>
 <body>
 <header><h1>Audio Annotator v2</h1><p class="hint">Local files only · Native-rate analysis · No upload or installation · WAV / RF64 / BW64 / FLAC</p></header>
 <section class="panel" aria-label="File and transport">
-<div class="row"><label>Audio <input id="fileInput" type="file" accept=".wav,.wave,.flac,audio/wav,audio/flac"></label><span class="hint">Or drop audio and JSON/CSV/Audacity label TXT files here.</span></div>
+<div class="row"><label>Audio <input id="fileInput" type="file" multiple accept=".wav,.wave,.flac,audio/wav,audio/flac"></label><span class="hint">Choose or drop one or more WAV/FLAC files; recordings can be rearranged before loading.</span></div>
 <div id="fileInfo">No audio loaded.</div><div id="status" role="status" aria-live="polite">Choose a recording to begin.</div>
+<div id="audioPartsPanel" hidden><div id="audioParts" class="audio-parts" aria-label="Audio file boundaries"></div><div id="audioPartsInfo" class="hint"></div></div>
 <div class="row"><button id="playPauseBtn" disabled>Play</button><button id="stopBtn" disabled>Stop</button><button id="prevBtn" disabled>◀ Step</button><button id="nextBtn" disabled>Step ▶</button><label>Step (s) <input id="stepInput" type="number" min="0.000001" value="1" step="any"></label><label>Speed <select id="speed"><option>0.01</option><option>0.025</option><option>0.05</option><option>0.1</option><option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option><option>4</option></select>×</label><label>Volume <input id="volume" type="range" min="-60" max="48" value="-12" step="1"><output id="volumeValue">−12 dB</output></label><label><input id="followPlayback" type="checkbox" checked> Follow playback</label></div>
 <div class="row"><input id="scrubSlider" aria-label="Playback position" type="range" min="0" max="1" value="0" step="any" disabled><output id="clock">00:00.000 / 00:00.000</output><label>Go to (s) <input id="gotoInput" type="number" min="0" step="any" value="0"></label><button id="gotoBtn" disabled>Go</button></div>
 <div id="outputInfo" class="hint">Playback output is separate from the file’s native analysis rate. Slow ultrasonic recordings down to hear them.</div>
@@ -219,10 +248,10 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <div class="row hint"><label><input id="showAnnotations" type="checkbox" checked> Show annotations</label><label><input id="showLabelText" type="checkbox" checked> Label text</label><span id="annotationRenderInfo" class="grow">No annotations in view.</span></div>
 <div id="importSourceControls" class="row hint" aria-label="Imported label file spectrogram overlays" hidden></div>
 <section class="panel" aria-label="Annotation import and export">
-<div class="row"><strong>Annotations</strong><button id="exportJson" disabled>Export JSON</button><button id="exportCsv" disabled>Export CSV</button><button id="exportTxt" disabled>Export Audacity TXT</button><label>Audacity style <select id="audacityLabelStyle" aria-label="Audacity TXT export style"><option value="extended" selected>Extended (frequencies)</option><option value="standard">Standard (time only)</option></select></label><label>Import <input id="importInput" type="file" multiple accept=".json,.csv,.txt,application/json,text/csv,text/plain"></label><button id="importBtn" disabled>Import</button></div>
+<div class="row"><strong>Annotations</strong><button id="exportJson" disabled>Export JSON</button><button id="exportCsv" disabled>Export CSV</button><button id="exportRaven" disabled>Export Raven TSV</button><button id="exportTxt" disabled>Export Audacity TXT</button><label>Audacity style <select id="audacityLabelStyle" aria-label="Audacity TXT export style"><option value="extended" selected>Extended (frequencies)</option><option value="standard">Standard (time only)</option></select></label><label>Audacity scope <select id="audacityExportScope" aria-label="Audacity TXT export recording scope"><option value="timeline" selected>Whole timeline</option><option value="per-file">One TXT per recording</option></select></label><label>Import <input id="importInput" type="file" multiple accept=".json,.csv,.txt,.tsv,application/json,text/csv,text/plain,text/tab-separated-values"></label><button id="importBtn" disabled>Import</button></div>
 <div class="row"><label>Filter <input id="markerFilter" type="search" placeholder="Tag, label or type"></label><label><input id="visibleOnly" type="checkbox"> Visible window only</label><span id="markerCount" class="grow">0 markers</span><button id="pagePrev">◀</button><span id="pageLabel">1 / 1</span><button id="pageNext">▶</button><label>Jump to page <input id="pageJump" type="number" min="1" value="1" step="1" style="width:75px" aria-label="Jump to annotation page"></label></div>
 <div class="row hint"><progress id="importProgress" max="1" value="0" hidden aria-label="Annotation import progress"></progress><button id="cancelImport" disabled>Cancel import</button><span id="tableStatus" role="status"></span></div>
-<div class="tableWrap"><table><thead><tr><th>Type</th><th>Time (s)</th><th>Frequency (Hz)</th><th>Tag / label</th><th>Actions</th></tr></thead><tbody id="markerRows"></tbody></table></div>
+<div class="tableWrap"><table><thead><tr><th>Type</th><th>Time (s)</th><th>Frequency (Hz)</th><th>Recording / local time</th><th>Tag / label</th><th>Actions</th></tr></thead><tbody id="markerRows"></tbody></table></div>
 </section>
 </main>
 <aside class="side">
@@ -230,9 +259,25 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <section id="editor" class="panel"><h2>Selected marker</h2><p id="selectionInfo" class="hint">Select a marker from the table, or click one in Navigate mode.</p><fieldset id="editFields" disabled style="border:0;padding:0;margin:0"><div class="row"><label class="stack">Start (s)<input id="editStart" type="number" step="any"></label><label class="stack">End (s)<input id="editEnd" type="number" step="any"></label></div><div class="row"><label class="stack">Frequency min / point (Hz)<input id="editMin" type="number" step="any"></label><label class="stack">Frequency max (Hz)<input id="editMax" type="number" step="any"></label></div><div class="row"><label class="stack">Channel scope<select id="editChannel"><option value="">All channels</option></select></label><label class="stack">Tag<input id="editTag" maxlength="64"></label></div><div class="row"><label class="stack">Label<textarea id="editLabel" rows="2" maxlength="2000"></textarea></label></div><div class="row"><button id="saveMarker">Save</button><button id="deleteMarker">Delete</button></div></fieldset></section>
 </aside>
 </div>
+<details class="panel"><summary>Concatenating audio recordings</summary><p>Choose or drop several WAV/FLAC files to preview a naturally filename-sorted playlist. The dialog shows per-file duration, size, sample rate, format and channels; longer recordings have longer bars. Drag rows, use ↑/↓, sort again, or remove a row with ×. Concatenate includes retained current recordings and new ones; Replace uses only newly chosen recordings, replacing the old audio. Enter selects Replace (multiple new files become one timeline); Escape cancels. A single file in an empty annotator opens directly.</p><p>Audio is read from the original files on demand, never written to a combined recording. Concatenation requires the <strong>same native sample rate</strong> throughout to preserve exact samples, FFT frequency analysis and ultrasound; differently sampled recordings must be converted first. Different channel counts are allowed: physical channel indices remain fixed, absent channels display silence, and playback averages only present selected channels. Boundaries appear on each plot and in a proportional, clickable audio bar. Appending without reordering/removing old recordings retains their existing annotation times; rearranging the existing timeline requires confirmation before clearing unsaved annotations. No merged WAV/FLAC file is exported.</p></details>
+<details class="panel"><summary>Raven, Audacity, JSON and CSV across multiple recordings</summary>
+<p><strong>Raven Pro:</strong> Import a <code>*.selections.txt</code> or TSV selection table (including tables containing multiple <code>Begin File</code> values). The importer matches each audio filename case-insensitively, also accepting converted WAV/FLAC files with the same stem. <code>File Offset (s)</code> positions each selection inside its matched recording, regardless of the original Raven sound-window time and the order of the currently concatenated files. Unmatched filenames and their row counts are reported before import; those rows are not imported. If filenames are duplicated and ambiguous, the rows cannot be matched safely. Channel numbers are converted from Raven’s one-based numbering to this app’s zero-based markers. Notes and extra Raven annotation/measurement columns are preserved through JSON/CSV round trips. Export produces Raven’s seven required columns first, with filename, offset, Notes and other fields. Browser security prevents discovering the current files’ absolute paths, so newly exported <code>Begin Path</code> is blank unless the marker retained a matching original Raven path. All-channel markers are expanded into one Raven row per physical channel. Raven does not preserve tag colors or internal marker IDs; use JSON/CSV for full backups. This is Raven <em>Pro selection-table text</em>, not Raven Expedition’s separate <code>.raventable</code> JSON format.</p>
+<p><strong>Audacity:</strong> For a single recording’s label TXT, the import dialog automatically suggests a matching audio filename and lets you choose that recording’s local zero-based times. If the TXT has no matching name, it defaults to the whole concatenated timeline; change the dropdown to assign it to a particular recording. Extended TXT supports spectral frequency lines, while Standard exports times only. Export Whole timeline as one TXT, or choose One TXT per recording to download a single ZIP of appropriately named Audacity label files; time ranges crossing recording joins are split at the boundary. Audacity TXT cannot retain recording filenames within its content, channel metadata, tag styles or multiline labels.</p>
+<p><strong>JSON/CSV:</strong> These formats retain annotation IDs, channel scopes, tag definitions, source visibility, Raven custom columns and recording-relative offsets. Import automatically rebases labels when the same recordings are loaded in a different order or only a subset is loaded. Unmatched rows are explicitly listed and excluded. A selection crossing a changed file boundary is rejected instead of silently landing on the wrong audio. All imports use Merge, Replace or Stack and can be undone.</p>
+</details>
+<dialog id="audioChoiceDialog" aria-labelledby="audioChoiceTitle">
+<h2 id="audioChoiceTitle">Arrange recordings</h2>
+<p class="hint">Drag rows or use ↑/↓ to change playback order. Bar widths show relative duration; × removes a recording from this operation (your original file is never deleted).</p>
+<div id="audioChoiceSummary" role="status"></div>
+<div id="audioFileList" aria-label="Audio recordings in timeline order"></div>
+<p id="audioChoiceError" role="alert"></p>
+<div class="row hint"><button type="button" id="audioSortBtn">Sort by filename</button><span>Initial order uses natural filename sorting (file2 before file10). Enter = Replace; Escape = Cancel</span></div>
+<div class="row import-actions"><button type="button" id="audioConcatBtn">Concatenate (keep current)</button><button type="button" id="audioReplaceBtn">Replace (use new files)</button><button type="button" id="audioCancelBtn">Cancel</button></div>
+</dialog>
 <dialog id="importChoiceDialog" aria-labelledby="importChoiceTitle">
 <strong id="importChoiceTitle">Choose how to import labels</strong>
 <p id="importChoiceSummary" class="hint"></p>
+<div id="importAudioScopeRow" class="import-base-row" hidden><label>Audacity label time reference<select id="importAudioScope" aria-label="Audacity time reference"></select></label><p id="importAudioScopeHint" class="hint"></p></div>
 <p class="hint">Merge overlays labels; Replace removes existing labels, tags and tracks (undoable); Stack adds a synchronized label row. Tagging below is optional, and nothing is tagged automatically.</p>
 <p id="importChoiceWarning" class="import-warning" role="note" hidden></p>
 <fieldset><legend>Optional tag for the entire imported file</legend>
@@ -287,7 +332,7 @@ class LRU {
     }
 }
 class Bytes {
-    constructor(file) { this.file = file; this.cache = new LRU(8 * MiB); this.readBytes = 0; }
+    constructor(file, cache = null, prefix = '') { this.file = file; this.cache = cache || new LRU(8 * MiB); this.prefix = prefix; this.readBytes = 0; }
     async range(offset, length) {
         if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || offset + length > this.file.size)
             throw Error('Truncated audio or invalid byte range.');
@@ -297,11 +342,12 @@ class Bytes {
         let done = 0;
         while (done < length) {
             const page = Math.floor((offset + done) / PAGE);
-            let data = this.cache.get(page);
+            const key = this.prefix + ':' + page;
+            let data = this.cache.get(key);
             if (!data) {
                 data = new Uint8Array(await this.file.slice(page * PAGE, Math.min(this.file.size, (page + 1) * PAGE)).arrayBuffer());
                 this.readBytes += data.length;
-                this.cache.put(page, data, data.byteLength);
+                this.cache.put(key, data, data.byteLength);
             }
             const from = (offset + done) % PAGE, n = Math.min(length - done, data.length - from);
             if (n <= 0)
@@ -501,7 +547,7 @@ class Bits {
     }
 }
 class FlacSource {
-    constructor(file, bytes) { this.file = file; this.bytes = bytes; this.seek = []; this.index = []; this.decoded = new LRU(12 * MiB); }
+    constructor(file, bytes, decoded = null) { this.file = file; this.bytes = bytes; this.seek = []; this.index = []; this.decoded = decoded || new LRU(12 * MiB); }
     async init() {
         let pos = 4, last = false, info = null;
         while (!last) {
@@ -617,7 +663,7 @@ class FlacSource {
             this.index = this.index.filter((_, i) => i % 2 === 0);
     }
     async decode(offset, channel) {
-        const key = offset + ':' + channel, cached = this.decoded.get(key);
+        const key = this.bytes.prefix + ':' + offset + ':' + channel, cached = this.decoded.get(key);
         if (cached)
             return cached;
         const b = await this.bytes.range(offset, Math.min(this.frameBound, this.file.size - offset)), h = { ...this.parseHeader(b), offset }, reader = new Bits(b, h.headerBytes), streams = [];
@@ -787,6 +833,79 @@ class FlacSource {
             }
         }
         return out;
+    }
+}
+async function openSource(file, cache = null, prefix = '', decoded = null) {
+    if (!(file instanceof File)) throw Error('Choose WAV/FLAC audio files.');
+    const bytes = new Bytes(file, cache, prefix), head = await bytes.range(0, Math.min(12, file.size));
+    return ascii(head, 0, 4) === 'fLaC' ? await new FlacSource(file, bytes, decoded).init()
+        : await new WavSource(file, bytes).init();
+}
+function sourceMeta(s) {
+    return { sampleRate: s.sampleRate, channels: s.channels, bits: s.bits,
+        frames: s.frames, duration: s.frames / s.sampleRate, format: s.format };
+}
+// Sample-exact virtual source: no materialized combined file, no resampling,
+// and bounded shared caches regardless of how many files are concatenated.
+class ConcatenatedSource {
+    constructor(sources) {
+        if (!sources.length || sources.length > 512) throw Error('Select 1–512 audio recordings.');
+        const sampleRate = sources[0].sampleRate;
+        if (sources.some(s => s.sampleRate !== sampleRate))
+            throw Error('Concatenation requires matching sample rates to preserve native samples and frequency analysis.');
+        let frames = 0;
+        this.parts = sources.map(s => {
+            const start = frames;
+            frames += s.frames;
+            if (!Number.isSafeInteger(frames)) throw Error('Combined duration exceeds precise sample indexing.');
+            return { source: s, start, end: frames };
+        });
+        this.file = sources[0].file;
+        this.files = sources.map(s => s.file);
+        this.frames = frames;
+        this.sampleRate = sampleRate;
+        this.channels = Math.max(...sources.map(s => s.channels));
+        this.bits = Math.max(...sources.map(s => s.bits));
+        this.format = 'Virtual concatenation (' + sources.length + ' recordings)';
+        // The same cache object is shared by every part.
+        this.bytes = { cache: sources[0].bytes.cache, get readBytes() {
+            return sources.reduce((total, s) => total + s.bytes.readBytes, 0);
+        } };
+        this.decoded = sources.find(s => s.decoded)?.decoded || null;
+    }
+    firstPart(frame) {
+        let lo = 0, hi = this.parts.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (this.parts[mid].end <= frame) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+    async read(start, count, channel) {
+        if (!Number.isInteger(start) || !Number.isInteger(count) || count < 0 || count > 4194304)
+            throw Error('Invalid concatenated audio read.');
+        const output = new Float32Array(count), from = Math.max(0, start), to = Math.min(this.frames, start + count);
+        for (let i = this.firstPart(from); i < this.parts.length && this.parts[i].start < to; i++) {
+            const part = this.parts[i];
+            const a = Math.max(from, part.start), b = Math.min(to, part.end);
+            if (b <= a || channel >= part.source.channels) continue; // physically missing channel is silent
+            const data = await part.source.read(a - part.start, b - a, channel);
+            output.set(data, a - start);
+        }
+        return output;
+    }
+    normalizePlaybackMix(data, first, channels) {
+        // Do not attenuate mono parts because the user selected channels that
+        // exist only in other recordings. Keep missing-channel waveforms silent.
+        for (let i = this.firstPart(first); i < this.parts.length && this.parts[i].start < first + data.length; i++) {
+            const part = this.parts[i];
+            const a = Math.max(first, part.start), b = Math.min(first + data.length, part.end);
+            if (b <= a) continue;
+            const present = channels.filter(ch => ch === -1 || ch < part.source.channels).length;
+            const factor = present ? 1 / present : 0;
+            for (let i = a - first; i < b - first; i++) data[i] *= factor;
+        }
     }
 }
 let source = null, renderBusy = false, secondaryBusy = false, pendingRender = null,
@@ -1475,14 +1594,20 @@ async function overviewStorage(operation, key, record, generation = overviewStor
 async function recordingOverviewKey() {
     if (!overviewIdentity) overviewIdentity = (async () => {
         if (!globalThis.crypto?.subtle) throw Error('File fingerprinting unavailable');
-        const file = source.file, size = file.size;
-        const metadata = new TextEncoder().encode(JSON.stringify([OVERVIEW_VERSION, file.name, size, file.lastModified,
-            source.frames, source.sampleRate, source.channels, source.format]));
+        const files = source.files || [source.file];
+        const metadata = new TextEncoder().encode(JSON.stringify(files.length === 1
+            ? [OVERVIEW_VERSION, files[0].name, files[0].size, files[0].lastModified,
+                source.frames, source.sampleRate, source.channels, source.format]
+            : [OVERVIEW_VERSION, files.map(file => [file.name, file.size, file.lastModified]),
+                source.frames, source.sampleRate, source.channels, source.format]));
         // Metadata plus SHA-256 of bounded samples at four positions. This avoids
         // rescanning multi-GB audio on reopen; it is not a whole-file content hash.
-        const offsets = [...new Set([0, Math.floor(size / 3), Math.floor(size * 2 / 3), Math.max(0, size - PAGE)])];
         const parts = [metadata];
-        for (const offset of offsets) parts.push(new Uint8Array(await file.slice(offset, Math.min(size, offset + PAGE)).arrayBuffer()));
+        for (const file of files) {
+            const size = file.size;
+            const offsets = [...new Set([0, Math.floor(size / 3), Math.floor(size * 2 / 3), Math.max(0, size - PAGE)])];
+            for (const offset of offsets) parts.push(new Uint8Array(await file.slice(offset, Math.min(size, offset + PAGE)).arrayBuffer()));
+        }
         const bytes = new Uint8Array(parts.reduce((n, a) => n + a.length, 0));
         let offset = 0; for (const part of parts) { bytes.set(part, offset); offset += part.length; }
         const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
@@ -1598,8 +1723,9 @@ async function audioChunk(p) {
             const next = await filteredRead(first, count, channels[c]);
             for (let i = 0; i < count; i++) a[i] += next[i];
         }
-        for (let i = 0; i < count; i++) a[i] /= channels.length;
     }
+    if (source.normalizePlaybackMix) source.normalizePlaybackMix(a, first, channels);
+    else if (channels.length > 1) for (let i = 0; i < count; i++) a[i] /= channels.length;
     const out = new Float32Array(frames);
     if (ratio === 1 && Number.isInteger(p.position))
         out.set(a.subarray(32, 32 + frames));
@@ -1617,15 +1743,32 @@ async function audioChunk(p) {
 }
 self.onmessage = async ({ data: m }) => {
     try {
+        if (m.type === 'probe') {
+            const inspected = await openSource(m.params);
+            postMessage({ id: m.id, result: sourceMeta(inspected) });
+            return;
+        }
         if (m.type === 'init') {
             overviewToken++;
             overviewBatchToken++;
             overviewBatch = null;
             overview = null;
             overviewsByChannel.clear();
-            const bytes = new Bytes(m.file), head = await bytes.range(0, Math.min(12, m.file.size));
-            source = ascii(head, 0, 4) === 'fLaC' ? await new FlacSource(m.file, bytes).init() : await new WavSource(m.file, bytes).init();
-            postMessage({ id: m.id, result: { sampleRate: source.sampleRate, channels: source.channels, bits: source.bits, frames: source.frames, duration: source.frames / source.sampleRate, format: source.format } });
+            const files = Array.isArray(m.file) ? m.file : [m.file];
+            if (!files.length || files.length > 512) throw Error('Select 1–512 audio recordings.');
+            if (files.length === 1) source = await openSource(files[0]);
+            else {
+                const byteCache = new LRU(8 * MiB), decoded = new LRU(12 * MiB), sources = [];
+                for (let i = 0; i < files.length; i++)
+                    sources.push(await openSource(files[i], byteCache, String(i), decoded));
+                source = new ConcatenatedSource(sources);
+            }
+            const meta = sourceMeta(source);
+            if (source.parts) meta.parts = source.parts.map(p => ({ name: p.source.file.name,
+                start: p.start / source.sampleRate, duration: p.source.frames / source.sampleRate,
+                sampleRate: p.source.sampleRate, channels: p.source.channels, frames: p.source.frames, bits: p.source.bits,
+                size: p.source.file.size, format: p.source.format }));
+            postMessage({ id: m.id, result: meta });
             return;
         }
         if (!source)
@@ -1814,7 +1957,7 @@ self.onmessage = async ({ data: m }) => {
 (() => {
     const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), finite = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
     const MAX_MARKERS = 1000000, HISTORY_BYTES = 256 * 1048576, MAX_IMPORT_BYTES = 256 * 1048576;
-    const app = { file: null, meta: null, loadEpoch: 0, analysis: null, playback: null, start: 0, span: 10, cursor: 0, playing: false, playEpoch: 0, context: null, gain: null, analyser: null, nodes: new Set(), segments: [], nextPosition: 0, nextWhen: 0, pumpBusy: false, renderSerial: 0, renderTimer: 0, refineTimer: 0, renderFrame: 0, renderTarget: null, prefetchTimer: 0, prefetchTarget: null, zoomHint: null, renderCache: [], renderCacheBytes: 0, lastRender: null, renderPending: false, markers: new Map(), tags: new Map(), selected: null, undo: [], redo: [], historyBytes: 0, dirty: false, page: 0, markerVersion: 0, markerIndex: null, filteredIndices: new Map(), tableCache: null, overlayLayers: {}, annotationViews: new Map(), importSources: new Map(), spectralOverlayVisibility: new Map(), sourceVersion: 0, trackHeights: new Map(), resizeObserver: null, plotRenderTimer: 0, tableTimer: 0, tableSerial: 0, importBusy: false, importSerial: 0, held: null, gesture: null, overview: { active: false, progress: 0 }, overviewBatch: null, viewChannel: 0, overviewRequest: 0, audioFilter: null, filterSerial: 0, filterUpdating: false, filterQueued: false, filterResumePlayback: false, filterTaps: 0, selectedChannels: new Set([0]), selectedWaveChannels: new Set([0]), selectedSpecChannels: new Set([0]), secondaryViews: new Map(), secondaryFrameCounter: 0, secondaryAnalysis: null, secondaryRunning: false, secondaryCancelPending: false, secondarySerial: 0, secondaryTimer: 0, visibleSecondary: new Set(), secondaryObserver: null, focusSerial: 0 };
+    const app = { file: null, files: [], meta: null, loadEpoch: 0, analysis: null, playback: null, start: 0, span: 10, cursor: 0, playing: false, playEpoch: 0, context: null, gain: null, analyser: null, nodes: new Set(), segments: [], nextPosition: 0, nextWhen: 0, pumpBusy: false, renderSerial: 0, renderTimer: 0, refineTimer: 0, renderFrame: 0, renderTarget: null, prefetchTimer: 0, prefetchTarget: null, zoomHint: null, renderCache: [], renderCacheBytes: 0, lastRender: null, renderPending: false, markers: new Map(), tags: new Map(), selected: null, undo: [], redo: [], historyBytes: 0, dirty: false, page: 0, markerVersion: 0, markerIndex: null, filteredIndices: new Map(), tableCache: null, overlayLayers: {}, annotationViews: new Map(), importSources: new Map(), spectralOverlayVisibility: new Map(), sourceVersion: 0, trackHeights: new Map(), resizeObserver: null, plotRenderTimer: 0, tableTimer: 0, tableSerial: 0, importBusy: false, importSerial: 0, held: null, gesture: null, overview: { active: false, progress: 0 }, overviewBatch: null, viewChannel: 0, overviewRequest: 0, audioFilter: null, filterSerial: 0, filterUpdating: false, filterQueued: false, filterResumePlayback: false, filterTaps: 0, selectedChannels: new Set([0]), selectedWaveChannels: new Set([0]), selectedSpecChannels: new Set([0]), secondaryViews: new Map(), secondaryFrameCounter: 0, secondaryAnalysis: null, secondaryRunning: false, secondaryCancelPending: false, secondarySerial: 0, secondaryTimer: 0, visibleSecondary: new Set(), secondaryObserver: null, focusSerial: 0 };
     const workerURL = URL.createObjectURL(new Blob([$('audio-worker').textContent], { type: 'text/javascript' }));
     class RPC {
         constructor() {
@@ -2011,6 +2154,133 @@ self.onmessage = async ({ data: m }) => {
     }
     function formatTime(seconds) { seconds = Math.max(0, finite(seconds)); const ms = Math.round(seconds * 1000), h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60; return (h ? String(h).padStart(2, '0') + ':' : '') + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + String(ms % 1000).padStart(3, '0'); }
     function fmt(v, digits = 6) { return Number(v.toFixed(digits)).toString(); }
+    const filenameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    function sortRecordingEntries(rows) {
+        return rows.sort((a, b) => filenameCollator.compare(a.file.name, b.file.name) ||
+            a.file.lastModified - b.file.lastModified);
+    }
+    function updateAudioParts() {
+        const root = $('audioParts'), panel = $('audioPartsPanel'), parts = app.meta?.parts;
+        root.replaceChildren();
+        panel.hidden = !parts?.length || parts.length < 2;
+        if (panel.hidden) return;
+        for (let i = 0; i < parts.length; i++) {
+            const part = parts[i], button = document.createElement('button');
+            button.type = 'button';
+            button.style.flexGrow = String(part.frames);
+            button.title = (i + 1) + '. ' + part.name + ' · ' + formatTime(part.start) + '–' + formatTime(part.start + part.duration);
+            button.setAttribute('aria-label', 'Seek to recording ' + (i + 1) + ': ' + part.name);
+            button.addEventListener('click', () => seek(part.start));
+            root.append(button);
+        }
+        $('audioPartsInfo').textContent = parts.length + ' recordings · select a section to jump to that file · boundaries are marked in every waveform and spectrogram.';
+    }
+    async function chooseAudioFiles(incoming) {
+        if (!incoming.length) return false;
+        if (app.audioChoiceBusy || app.importBusy || $('importChoiceDialog').open)
+            throw Error('Finish or cancel the current file import before choosing more recordings.');
+        app.audioChoiceBusy = true;
+        try {
+        if (incoming.length + app.files.length > 512) throw Error('The timeline supports at most 512 files.');
+        const probe = new RPC(), fresh = [];
+        try {
+            for (let i = 0; i < incoming.length; i++) {
+                status('Checking audio header ' + (i + 1) + ' / ' + incoming.length + ': ' + incoming[i].name);
+                fresh.push({ file: incoming[i], meta: await probe.call('probe', incoming[i]), current: false });
+            }
+        }
+        finally { probe.close(); }
+        const old = app.files.map((file, i) => ({ file, meta: app.meta?.parts?.[i] || app.meta, current: true }));
+        let rows = [...old, ...sortRecordingEntries(fresh)];
+        const dialog = $('audioChoiceDialog'), list = $('audioFileList'), error = $('audioChoiceError');
+        let dragging = null;
+        const render = () => {
+            list.replaceChildren();
+            const durations = rows.map(row => row.meta.duration), total = durations.reduce((a, b) => a + b, 0);
+            const longest = Math.max(1e-9, ...durations);
+            const rates = new Set(rows.map(row => row.meta.sampleRate));
+            const newRows = rows.filter(row => !row.current);
+            const newRates = new Set(newRows.map(row => row.meta.sampleRate));
+            $('audioChoiceSummary').textContent = rows.length + ' selected · ' + formatTime(total) + ' total · ' +
+                fmt(rows.reduce((sum, row) => sum + row.file.size, 0) / 1048576, 1) + ' MiB · ' +
+                'max ' + Math.max(0, ...rows.map(row => row.meta.channels)) + ' channels';
+            error.textContent = rates.size > 1 ? 'Sample rates differ: Concatenate is unavailable. Native-rate analysis requires identical rates.' : '';
+            $('audioConcatBtn').disabled = !newRows.length || rates.size > 1 || rows.length > 512;
+            $('audioReplaceBtn').disabled = !newRows.length || newRates.size > 1;
+            for (const [i, row] of rows.entries()) {
+                const div = document.createElement('div');
+                div.className = 'audio-file-row';
+                div.draggable = true;
+                div.dataset.index = String(i);
+                const grip = document.createElement('span'); grip.textContent = '⠿'; grip.title = 'Drag to reorder';
+                const details = document.createElement('div'); details.className = 'audio-file-info';
+                const title = document.createElement('strong'); title.textContent = (i + 1) + '. ' + row.file.name;
+                const desc = document.createElement('span'); desc.className = 'hint';
+                desc.textContent = (row.current ? 'Current · ' : 'New · ') + formatTime(row.meta.duration) +
+                    ' · ' + row.meta.sampleRate.toLocaleString() + ' Hz · ' + row.meta.channels + ' ch · ' +
+                    row.meta.format + ' · ' + fmt(row.file.size / 1048576, 2) + ' MiB';
+                const bar = document.createElement('div'); bar.className = 'audio-file-bar';
+                bar.style.width = Math.max(.4, row.meta.duration / longest * 100) + '%';
+                bar.title = fmt(row.meta.duration / total * 100, 2) + '% of the selected timeline';
+                details.append(title, desc, bar);
+                const actions = document.createElement('div'); actions.className = 'audio-file-actions';
+                for (const [glyph, label, action, disabled] of [
+                    ['↑', 'Move up', () => { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; render(); }, i === 0],
+                    ['↓', 'Move down', () => { [rows[i], rows[i + 1]] = [rows[i + 1], rows[i]]; render(); }, i === rows.length - 1],
+                    ['×', 'Remove from operation', () => { rows.splice(i, 1); render(); }, false]]) {
+                    const button = document.createElement('button'); button.type = 'button'; button.textContent = glyph;
+                    button.title = label; button.setAttribute('aria-label', label + ': ' + row.file.name); button.disabled = disabled;
+                    button.addEventListener('click', action); actions.append(button);
+                }
+                div.append(grip, details, actions);
+                div.addEventListener('dragstart', e => { dragging = row; div.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', row.file.name); });
+                div.addEventListener('dragend', () => { dragging = null; div.classList.remove('dragging'); });
+                div.addEventListener('dragover', e => {
+                    if (!dragging) return;
+                    e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move';
+                });
+                div.addEventListener('drop', e => {
+                    if (!dragging) return;
+                    e.preventDefault(); e.stopPropagation();
+                    const from = rows.indexOf(dragging), to = rows.indexOf(row);
+                    if (from !== to && from >= 0 && to >= 0) { rows.splice(from, 1); rows.splice(to, 0, dragging); }
+                    dragging = null; render();
+                });
+                list.append(div);
+            }
+        };
+        render();
+        status('Review recording order and choose Concatenate, Replace, or Cancel.');
+        const choice = await new Promise(resolve => {
+            const finish = mode => { cleanup(); resolve(mode); };
+            const concat = () => finish('concat'), replace = () => finish('replace'), cancel = () => finish(null);
+            const sort = () => { sortRecordingEntries(rows); render(); };
+            const onCancel = e => { e.preventDefault(); cancel(); };
+            const onKey = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); if (!$('audioReplaceBtn').disabled) replace(); } };
+            const cleanup = () => {
+                $('audioConcatBtn').removeEventListener('click', concat);
+                $('audioReplaceBtn').removeEventListener('click', replace);
+                $('audioCancelBtn').removeEventListener('click', cancel);
+                $('audioSortBtn').removeEventListener('click', sort);
+                dialog.removeEventListener('cancel', onCancel); dialog.removeEventListener('keydown', onKey);
+                if (dialog.open) dialog.close();
+            };
+            $('audioConcatBtn').addEventListener('click', concat);
+            $('audioReplaceBtn').addEventListener('click', replace);
+            $('audioCancelBtn').addEventListener('click', cancel);
+            $('audioSortBtn').addEventListener('click', sort);
+            dialog.addEventListener('cancel', onCancel); dialog.addEventListener('keydown', onKey);
+            dialog.showModal();
+        });
+        if (!choice) { status('Audio import cancelled. Current recording unchanged.'); return false; }
+        const selected = choice === 'replace' ? rows.filter(row => !row.current) : rows;
+        const preserve = choice === 'concat' && app.files.length &&
+            selected.length > app.files.length && app.files.every((file, i) => selected[i].file === file);
+        if (!selected.length) return false;
+        return await loadAudio(selected.map(row => row.file), !!preserve);
+        }
+        finally { app.audioChoiceBusy = false; }
+    }
     function uid() { return globalThis.crypto?.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2); }
     function channel() { return app.viewChannel; }
     function channelName(ch) { return ch === -1 ? 'Mix (average)' : 'Channel ' + (ch + 1); }
@@ -2480,7 +2750,7 @@ self.onmessage = async ({ data: m }) => {
         $('displayFreqMin').max = $('displayFreqMax').max = app.meta ? app.meta.sampleRate / 2 : 48000;
         return f;
     }
-    const readyControls = ['highPassHz', 'lowPassHz', 'channelSelectAll', 'channelSolo', 'playPauseBtn', 'stopBtn', 'prevBtn', 'nextBtn', 'gotoBtn', 'scrubSlider', 'zoomIn', 'zoomOut', 'fitBtn', 'panLeft', 'panRight', 'scrollSlider', 'fullBandBtn', 'overviewBtn', 'clearSavedOverviews', 'addPointBtn', 'exportJson', 'exportCsv', 'exportTxt', 'importBtn'];
+    const readyControls = ['highPassHz', 'lowPassHz', 'channelSelectAll', 'channelSolo', 'playPauseBtn', 'stopBtn', 'prevBtn', 'nextBtn', 'gotoBtn', 'scrubSlider', 'zoomIn', 'zoomOut', 'fitBtn', 'panLeft', 'panRight', 'scrollSlider', 'fullBandBtn', 'overviewBtn', 'clearSavedOverviews', 'addPointBtn', 'exportJson', 'exportCsv', 'exportRaven', 'exportTxt', 'importBtn'];
     function ready(enabled) {
         for (const id of readyControls)
             $(id).disabled = !enabled;
@@ -2488,11 +2758,13 @@ self.onmessage = async ({ data: m }) => {
         $('channelPicker').classList.toggle('is-disabled', !enabled);
         if (!enabled) $('channelPicker').open = false;
     }
-    async function loadAudio(file) {
-        if (!(file instanceof File))
-            throw Error('Choose an audio file.');
-        if (app.dirty && !confirm('Discard unexported annotation changes and load a different recording?'))
+    async function loadAudio(files, preserveAnnotations = false) {
+        files = Array.isArray(files) ? files : [files];
+        if (!files.length || files.length > 512 || files.some(file => !(file instanceof File)))
+            throw Error('Choose 1–512 audio files.');
+        if (app.dirty && !preserveAnnotations && !confirm('Discard unexported annotation changes and load different recordings?'))
             return false;
+        const file = files[0];
         closeInlineMarkerEditor();
         cancelPendingPoint();
         cancelZoomPrefetch();
@@ -2524,7 +2796,9 @@ self.onmessage = async ({ data: m }) => {
         app.secondaryAnalysis?.close();
         app.analysis = app.playback = app.secondaryAnalysis = null;
         app.file = null;
+        app.files = [];
         app.meta = null;
+        updateAudioParts();
         app.cursor = 0;
         app.start = 0;
         updateTransport();
@@ -2542,19 +2816,21 @@ self.onmessage = async ({ data: m }) => {
         ready(false);
         status('Reading audio metadata…');
         $('fileInfo').textContent = file.name;
-        app.markers = new Map();
-        app.tags = new Map();
-        app.importSources = new Map();
-        app.spectralOverlayVisibility.clear();
-        invalidateMarkers();
-        rebuildLabelTracks();
+        if (!preserveAnnotations) {
+            app.markers = new Map();
+            app.tags = new Map();
+            app.importSources = new Map();
+            app.spectralOverlayVisibility.clear();
+            invalidateMarkers();
+            rebuildLabelTracks();
+            renderImportSourceControls();
+            app.selected = null;
+            app.undo = [];
+            app.redo = [];
+            app.historyBytes = 0;
+            app.dirty = false;
+        }
         rebuildChannelPlots();
-        renderImportSourceControls();
-        app.selected = null;
-        app.undo = [];
-        app.redo = [];
-        app.historyBytes = 0;
-        app.dirty = false;
         app.held = null;
         app.overview = { active: false, progress: 0 };
         app.overviewBatch = null;
@@ -2566,18 +2842,20 @@ self.onmessage = async ({ data: m }) => {
         app.analysis = analysis;
         app.playback = playback;
         try {
-            const meta = await analysis.call('init', file);
+            const initFiles = files.length === 1 ? file : files;
+            const meta = await analysis.call('init', initFiles);
             if (epoch !== app.loadEpoch) return false;
             // One dedicated secondary worker for the entire multichannel
             // recording. Its bounded caches are shared by all additional
             // channels; mono files do not allocate a third worker.
             const secondary = meta.channels > 1 ? new RPC() : null;
             if (secondary) app.secondaryAnalysis = secondary;
-            await Promise.all([playback.call('init', file),
-                ...(secondary ? [secondary.call('init', file)] : [])]);
+            await Promise.all([playback.call('init', initFiles),
+                ...(secondary ? [secondary.call('init', initFiles)] : [])]);
             if (epoch !== app.loadEpoch)
                 return false;
             app.file = file;
+            app.files = files.slice();
             app.meta = meta;
             app.cursor = 0;
             app.start = 0;
@@ -2597,13 +2875,15 @@ self.onmessage = async ({ data: m }) => {
             $('gotoInput').max = meta.duration;
             $('scrubSlider').max = meta.duration;
             $('scrubSlider').step = 1 / meta.sampleRate;
-            $('fileInfo').textContent = file.name + ' · ' + fmt(file.size / 1048576, 2) + ' MiB · ' + meta.format + ' · ' + meta.channels + ' channel' + (meta.channels > 1 ? 's' : '') + ' · Native ' + meta.sampleRate.toLocaleString() + ' Hz · Nyquist ' + (meta.sampleRate / 2).toLocaleString() + ' Hz · ' + formatTime(meta.duration);
+            const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+            $('fileInfo').textContent = (files.length === 1 ? file.name : files.length + ' files · virtual concatenation') + ' · ' + fmt(totalBytes / 1048576, 2) + ' MiB · ' + meta.format + ' · up to ' + meta.channels + ' channel' + (meta.channels > 1 ? 's' : '') + ' · Native ' + meta.sampleRate.toLocaleString() + ' Hz · Nyquist ' + (meta.sampleRate / 2).toLocaleString() + ' Hz · ' + formatTime(meta.duration);
+            updateAudioParts();
             $('outputInfo').textContent = 'Native analysis: ' + meta.sampleRate.toLocaleString() + ' Hz. Press Play to initialize playback output.';
             ready(true);
             updateFreqControls();
             setView(0, app.span);
             updateTransport();
-            status('Ready. Audio stays on this device; export annotations to save them.');
+            status('Ready. Audio stays on this device; export annotations to save them.' + (preserveAnnotations ? ' Existing annotations retained at their original times.' : ''));
             restoreOverview().catch(report);
             return true;
         }
@@ -2614,7 +2894,9 @@ self.onmessage = async ({ data: m }) => {
                 app.secondaryAnalysis?.close();
                 app.analysis = app.playback = app.secondaryAnalysis = null;
                 app.file = null;
+                app.files = [];
                 app.meta = null;
+                updateAudioParts();
                 ready(false);
                 status('Cannot open ' + file.name + ': ' + e.message, true);
                 paintAll();
@@ -2733,7 +3015,9 @@ self.onmessage = async ({ data: m }) => {
                 return;
             app.playing = true;
             app.nextPosition = app.cursor * app.meta.sampleRate;
-            app.nextWhen = context.currentTime + .07;
+            // Allow FLAC decoding and multi-file boundaries time to fill the
+            // queue before the first sample reaches the audio hardware.
+            app.nextWhen = context.currentTime + .4;
             app.segments = [];
             $('playPauseBtn').textContent = 'Pause';
             pump(epoch);
@@ -2752,8 +3036,8 @@ self.onmessage = async ({ data: m }) => {
         app.pumpBusy = true;
         try {
             const context = app.context;
-            while (app.playing && epoch === app.playEpoch && app.nextWhen < context.currentTime + .9 && app.nextPosition < app.meta.frames) {
-                const position = app.nextPosition, speed = Number($('speed').value), result = await app.playback.call('audio', { position, frames: Math.max(1, Math.round(context.sampleRate * .3)), speed, outputRate: context.sampleRate, channels: orderedChannels() });
+            while (app.playing && epoch === app.playEpoch && app.nextWhen < context.currentTime + 2 && app.nextPosition < app.meta.frames) {
+                const position = app.nextPosition, speed = Number($('speed').value), result = await app.playback.call('audio', { position, frames: Math.max(1, Math.round(context.sampleRate * .45)), speed, outputRate: context.sampleRate, channels: orderedChannels() });
                 if (!app.playing || epoch !== app.playEpoch)
                     return;
                 if (!result.data.length) {
@@ -2765,7 +3049,7 @@ self.onmessage = async ({ data: m }) => {
                 const node = context.createBufferSource();
                 node.buffer = buffer;
                 node.connect(app.gain);
-                const when = Math.max(app.nextWhen, context.currentTime + .03);
+                const when = Math.max(app.nextWhen, context.currentTime + .05);
                 const segment = { when, start: position / app.meta.sampleRate, end: result.next / app.meta.sampleRate, duration: buffer.duration, speed };
                 app.segments.push(segment);
                 app.nodes.add(node);
@@ -3311,6 +3595,20 @@ self.onmessage = async ({ data: m }) => {
                 drawWaveformTrace(ctx, g, r, x, w, Number($('amplitude').value), app.meta.sampleRate);
             }
         }
+        if (app.meta?.parts) {
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = '#ffd67f';
+            ctx.fillStyle = '#fff0c5';
+            ctx.font = '10px system-ui';
+            ctx.textAlign = 'left';
+            for (let i = 1; i < app.meta.parts.length; i++) {
+                const at = app.meta.parts[i].start;
+                if (at < app.start || at > app.start + app.span) continue;
+                const x = tX(at, g);
+                ctx.beginPath(); ctx.moveTo(x, g.top); ctx.lineTo(x, g.top + g.h); ctx.stroke();
+                if (g.w > 180) ctx.fillText('File ' + (i + 1), x + 3, g.top + 12);
+            }
+        }
         ctx.restore();
         ctx.font = '11px system-ui';
         ctx.lineWidth = 1;
@@ -3743,6 +4041,24 @@ self.onmessage = async ({ data: m }) => {
         const alpha = raw.alpha === undefined ? .75 : requiredNumber(raw.alpha, 'Alpha');
         if (alpha < 0 || alpha > 1)
             throw Error('Alpha must be between zero and one.');
+        const raven = raw.raven == null ? null : (() => {
+            if (typeof raw.raven !== 'object' || Array.isArray(raw.raven)) throw Error('Invalid Raven metadata.');
+            const extras = {};
+            const entries = Object.entries(raw.raven.extras || {});
+            if (entries.length > 48) throw Error('Too many Raven metadata columns.');
+            for (const [key, value] of entries) {
+                if (key === '__proto__' || key === 'constructor' || key === 'prototype')
+                    throw Error('Invalid Raven column name.');
+                extras[cleanText(key, 128, 'Raven column name')] = cleanText(value, 2000, 'Raven field');
+            }
+            const peak = raw.raven.peakFrequency;
+            return { view: cleanText(raw.raven.view ?? 'Spectrogram 1', 128, 'Raven view'),
+                peakFrequency: peak === null || peak === undefined || peak === '' ? null : requiredNumber(peak, 'Raven peak frequency'),
+                labelColumn: cleanText(raw.raven.labelColumn ?? 'Notes', 128, 'Raven label column'),
+                beginPath: cleanText(raw.raven.beginPath ?? '', 2000, 'Raven begin path'),
+                endFile: cleanText(raw.raven.endFile ?? '', 512, 'Raven end file'),
+                endPath: cleanText(raw.raven.endPath ?? '', 2000, 'Raven end path'), extras };
+        })();
         return { id: raw.id ? cleanText(raw.id, 128, 'Marker id') : uid(), type: raw.type, start, end, frequency, freqMin, freqMax, tag: cleanText(raw.tag ?? '', 64, 'Tag'), label: cleanText(raw.label ?? '', 2000, 'Label'), color, alpha, createdAt: cleanText(raw.createdAt ?? new Date().toISOString(), 100, 'Creation timestamp'),
             sourceId: raw.sourceId ? cleanText(raw.sourceId, 128, 'Label file id') : null,
             channel: (() => {
@@ -3751,7 +4067,7 @@ self.onmessage = async ({ data: m }) => {
                 if (!Number.isInteger(ch) || ch < 0 || ch >= app.meta.channels)
                     throw Error('Annotation channel must be a zero-based index in this recording.');
                 return ch;
-            })() };
+            })(), ...(raven ? { raven } : {}) };
     }
     function normalizeTag(raw) {
         const key = cleanText(raw.key, 64, 'Tag key');
@@ -4017,7 +4333,8 @@ self.onmessage = async ({ data: m }) => {
             const rows = [];
             const matches = m => !query ||
                 m.type.toLowerCase().includes(query) || m.tag.toLowerCase().includes(query) ||
-                m.label.toLowerCase().includes(query) || styleFor(m).name.toLowerCase().includes(query);
+                m.label.toLowerCase().includes(query) || styleFor(m).name.toLowerCase().includes(query) ||
+                partAtTime(m.start)?.name.toLowerCase().includes(query);
             if (!visible && !query)
                 app.tableCache = { key, rows: markerIndex().items };
             else {
@@ -4067,6 +4384,11 @@ self.onmessage = async ({ data: m }) => {
                 td.textContent = text;
                 tr.append(td);
             }
+            const part = partAtTime(m.start);
+            const recording = document.createElement('td');
+            recording.textContent = part ? part.name + ' · +' + fmt(m.start - part.start, 4) + ' s' : '—';
+            recording.title = 'Recording containing the start of this annotation (time from file start)';
+            tr.append(recording);
             const desc = document.createElement('td'), swatch = document.createElement('span');
             desc.className = 'marker-description';
             desc.tabIndex = 0;
@@ -4173,14 +4495,315 @@ self.onmessage = async ({ data: m }) => {
             throw Error('Load audio first.');
         return { schema: 'audio-annotator-v2', version: 1,
             meta: { filename: app.file.name, fileSize: app.file.size, lastModified: app.file.lastModified, ...app.meta,
+                playlist: app.files.map((file, i) => ({ filename: file.name, fileSize: file.size,
+                    lastModified: file.lastModified, start: app.meta.parts?.[i]?.start || 0,
+                    duration: app.meta.parts?.[i]?.duration || app.meta.duration })),
                 nyquist: app.meta.sampleRate / 2, exportedAt: new Date().toISOString() },
             view: { start: app.start, span: app.span, channel: channel(), fftSize: Number($('fftSize').value),
                 frequencyScale: currentScale(), frequency: getDisplayFreqRange() },
             sources: Array.from(app.importSources.values(), source => ({ ...source })),
             tags: Array.from(app.tags, ([key, value]) => ({ key, ...value })),
             markers: Array.from(app.markers.values(), m => { const style = styleFor(m);
-                return { ...m, tagName: style.name, color: style.color, alpha: style.alpha }; }) };
+                const part = partAtTime(m.start);
+                return { ...m, tagName: style.name, color: style.color, alpha: style.alpha,
+                    recordingFile: part?.name || app.file.name,
+                    fileOffsetSeconds: part ? m.start - part.start : m.start }; }) };
     }
+    // ANNOTATION_MULTI_FILE_IO_START
+    // Raven Pro selection tables are TSV, NOT Raven Expedition's JSON .raventable.
+    // Begin Time is relative to Raven's original sound window; File Offset is
+    // relative to Begin File. Use the latter when mapping a reordered/subset WAV
+    // playlist, including recordings with gaps in the original Raven sequence.
+    const RAVEN_COLUMNS = ['Selection', 'View', 'Channel', 'Begin Time (s)', 'End Time (s)',
+        'Low Freq (Hz)', 'High Freq (Hz)', 'Begin File', 'Begin Path', 'File Offset (s)',
+        'Peak Freq (Hz)', 'Delta Time (s)', 'Notes'];
+    const RAVEN_CORE_COLUMNS = new Set([...RAVEN_COLUMNS, 'End File', 'End Path']);
+    let cachedRecordingParts = null, cachedRecordingMeta = null, cachedRecordingFiles = null;
+    function recordingParts() {
+        if (!app.meta) return [];
+        if (cachedRecordingMeta === app.meta && cachedRecordingFiles === app.files)
+            return cachedRecordingParts;
+        const parts = app.files.map((file, i) => {
+            const part = app.meta.parts?.[i];
+            const start = part?.start ?? 0, duration = part?.duration ?? app.meta.duration;
+            return { name: file.name, start, duration, end: start + duration,
+                channels: part?.channels ?? app.meta.channels };
+        });
+        cachedRecordingMeta = app.meta; cachedRecordingFiles = app.files; cachedRecordingParts = parts;
+        return parts;
+    }
+    function partIndexAtTime(time, parts = recordingParts()) {
+        if (!parts.length) return -1;
+        // At an exact join, annotations belong to the following recording.
+        let lo = 0, hi = parts.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (parts[mid].end <= time && mid < parts.length - 1) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+    function partAtTime(time, parts = recordingParts()) {
+        const index = partIndexAtTime(time, parts);
+        return index < 0 ? null : parts[index];
+    }
+    const basename = name => String(name ?? '').replaceAll('\\', '/').split('/').pop().normalize('NFKC').trim();
+    const filenameKey = name => basename(name).toLowerCase();
+    const filenameStem = name => filenameKey(name).replace(/\.(wav|wave|flac|aif|aiff|mp3)$/i, '');
+    function matchRecording(name, parts = recordingParts()) {
+        if (!name) return { index: -1, ambiguous: false };
+        const key = filenameKey(name);
+        let matches = parts.map((p, i) => i).filter(i => filenameKey(parts[i].name) === key);
+        if (!matches.length) matches = parts.map((p, i) => i)
+            .filter(i => filenameStem(parts[i].name) === filenameStem(key));
+        return { index: matches.length === 1 ? matches[0] : -1, ambiguous: matches.length > 1 };
+    }
+    function suggestedAudacityPart(name, parts = recordingParts()) {
+        const base = basename(name).replace(/\.txt$/i, '').replace(/\.(labels?|annotations?)$/i, '');
+        return matchRecording(base, parts).index;
+    }
+    function ravenTableHeader(text) {
+        const first = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/, 1)[0];
+        const headings = first.split('\t').map(s => s.trim());
+        // Cornell documents a minimal valid third-party Raven table with only
+        // Begin Time and End Time; do not require the other five default fields.
+        return headings.includes('Begin Time (s)') && headings.includes('End Time (s)');
+    }
+    function annotationTextEncoding(bytes) {
+        return bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' :
+            bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
+    }
+    async function annotationHeaderText(file) {
+        const bytes = new Uint8Array(await file.slice(0, 16384).arrayBuffer());
+        // A preview may end halfway through a multibyte character; full-file
+        // parsing uses a strict streaming decoder and reports invalid bytes.
+        return new TextDecoder(annotationTextEncoding(bytes)).decode(bytes);
+    }
+    function safeRavenText(value) {
+        return String(value ?? '').replace(/[\t\r\n]+/g, ' ');
+    }
+    function ravenNumber(value, label, row, optional = false) {
+        if ((value === '' || value === undefined) && optional) return null;
+        if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(String(value).trim()) || !Number.isFinite(Number(value)))
+            throw Error('Raven row ' + row + ': invalid ' + label + '.');
+        return Number(value);
+    }
+    function ravenChannels(value, maximum, row) {
+        if (!value || /^all$/i.test(value)) return [null];
+        const channels = [];
+        for (const segment of String(value).split(/[,;]+/)) {
+            const m = /^\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*$/.exec(segment);
+            if (!m) throw Error('Raven row ' + row + ': unsupported channel value.');
+            const from = Number(m[1]), to = m[2] ? Number(m[2]) : from;
+            if (from < 1 || to < from || to > maximum || to - from > 255)
+                throw Error('Raven row ' + row + ': channel is not present in the audio file.');
+            for (let channel = from; channel <= to; channel++)
+                if (!channels.includes(channel - 1)) channels.push(channel - 1);
+        }
+        return channels;
+    }
+    async function parseRavenSelectionTable(input, epoch = app.loadEpoch, serial = app.importSerial) {
+        if ((typeof input === 'string' ? input.length : input.size) > MAX_IMPORT_BYTES)
+            throw Error('Annotation text exceeds the import memory limit.');
+        // Reuse the UTF-8, CRLF/CR and cancellation-aware chunk reader. Raven
+        // tables can be as large as Audacity label files; don't split the
+        // entire source into a second million-element array of text lines.
+        const lines = audacityLines(input, epoch, serial), first = await lines.next();
+        if (first.done) throw Error('Empty Raven selection table.');
+        const headings = first.value.line.split('\t').map(s => s.trim());
+        if (new Set(headings).size !== headings.length || headings.some(h => !h ||
+            ['__proto__', 'constructor', 'prototype'].includes(h)) ||
+            !headings.includes('Begin Time (s)') || !headings.includes('End Time (s)'))
+            throw Error('Invalid Raven selection table header.');
+        const extraColumns = headings.filter(h => !RAVEN_CORE_COLUMNS.has(h));
+        if (extraColumns.length > 48 || headings.length > 80)
+            throw Error('Raven selection table has too many custom columns.');
+        const parts = recordingParts(), markers = [], unmatched = new Map(), matchCache = new Map(), createdAt = new Date().toISOString();
+        const idPrefix = uid() + '-';
+        let matchedRows = 0, skippedRows = 0;
+        for await (const { line, number: rowNumber } of lines) {
+            if (!line) throw Error('Raven row ' + rowNumber + ': blank lines are not allowed.');
+            const values = line.split('\t');
+            if (values.length !== headings.length)
+                throw Error('Raven row ' + rowNumber + ': expected ' + headings.length + ' columns, got ' + values.length + '.');
+            const get = name => { const idx = headings.indexOf(name); return idx < 0 ? '' : values[idx]; };
+            const oldStart = ravenNumber(get('Begin Time (s)'), 'Begin Time (s)', rowNumber);
+            const oldEnd = ravenNumber(get('End Time (s)'), 'End Time (s)', rowNumber);
+            if (oldStart < 0 || oldEnd < oldStart)
+                throw Error('Raven row ' + rowNumber + ': expected 0 ≤ Begin Time ≤ End Time.');
+            const fileName = get('Begin File') || basename(get('Begin Path'));
+            if (fileName && !matchCache.has(fileName))
+                matchCache.set(fileName, matchRecording(fileName, parts));
+            const fileMatch = fileName ? matchCache.get(fileName) : { index: -1, ambiguous: false };
+            if (fileName && fileMatch.index < 0) {
+                unmatched.set(fileName, (unmatched.get(fileName) || 0) + 1);
+                skippedRows++;
+                continue;
+            }
+            const part = fileName ? parts[fileMatch.index] : null;
+            const offset = ravenNumber(get('File Offset (s)'), 'File Offset (s)', rowNumber, true);
+            // Without a filename, Raven's times are already relative to the
+            // concatenated sound window. The file offset alone cannot locate it.
+            if (part && offset === null && filenameKey(partAtTime(oldStart)?.name) !== filenameKey(part.name))
+                throw Error('Raven row ' + rowNumber + ': File Offset (s) is needed to align this recording after reordering.');
+            const start = part && offset !== null ? part.start + offset : oldStart;
+            const end = start + (oldEnd - oldStart);
+            if (part && (start < part.start - 1e-5 || start > part.end + 1e-5 ||
+                end > app.meta.duration + 1e-5))
+                throw Error('Raven row ' + rowNumber + ': file-relative time exceeds the loaded recording.');
+            if (part && end > part.end + 1e-5 &&
+                (!get('End File') || matchRecording(get('End File'), parts).index !==
+                    parts.indexOf(partAtTime(Math.max(start, end - 1e-8), parts))))
+                throw Error('Raven row ' + rowNumber + ': selection crosses file boundaries without a matching End File.');
+            const low = ravenNumber(get('Low Freq (Hz)'), 'Low Freq (Hz)', rowNumber, true);
+            const high = ravenNumber(get('High Freq (Hz)'), 'High Freq (Hz)', rowNumber, true);
+            if (low !== null && high !== null && low > high)
+                throw Error('Raven row ' + rowNumber + ': inverted frequency bounds.');
+            const spectral = low !== null || high !== null, point = start === end;
+            const peak = ravenNumber(get('Peak Freq (Hz)'), 'Peak Freq (Hz)', rowNumber, true);
+            const extras = {};
+            for (const col of extraColumns) {
+                const value = get(col);
+                if (col.length > 128 || value.length > 2000)
+                    throw Error('Raven row ' + rowNumber + ': custom column text is too long.');
+                extras[col] = value;
+            }
+            const labelColumn = ['Notes', 'Label', 'Annotation'].find(col => headings.includes(col) && get(col)) ||
+                ['Notes', 'Label', 'Annotation'].find(col => headings.includes(col)) || 'Notes';
+            const raven = { view: get('View') || 'Spectrogram 1', peakFrequency: peak, labelColumn,
+                beginPath: get('Begin Path').slice(0, 2000),
+                endFile: get('End File'), endPath: get('End Path'), extras };
+            const channels = ravenChannels(get('Channel'), part?.channels || app.meta.channels, rowNumber);
+            for (const channel of channels) {
+                markers.push(normalizeMarker({ type: point ? 'point' : spectral ? 'frequency_range' : 'time_range',
+                    start, end, frequency: point && low !== null && low === high ? low : null,
+                    freqMin: point && low !== null && low === high ? null : low,
+                    freqMax: point && low !== null && low === high ? null : high,
+                    channel, label: get(labelColumn),
+                    id: idPrefix + (markers.length + 1).toString(36), createdAt, raven }));
+                if (markers.length > MAX_MARKERS)
+                    throw Error('Raven selection table exceeds the annotation limit.');
+            }
+            matchedRows++;
+            if ((rowNumber & 2047) === 0) {
+                checkImport(epoch, serial);
+                status('Reading Raven selections… ' + rowNumber.toLocaleString());
+            }
+        }
+        checkImport(epoch, serial);
+        if (!markers.length && unmatched.size)
+            throw Error('No Raven selections match the loaded recording filenames: ' + [...unmatched.keys()].slice(0, 5).join(', '));
+        return { markers, tags: new Map(), skippedRows, matchedRows,
+            unmappedFiles: [...unmatched.entries()], format: 'raven' };
+    }
+    function exportRavenSelectionTable(markers) {
+        const parts = recordingParts(), extras = new Set();
+        let rowCount = 0;
+        for (const m of markers) {
+            for (const key of Object.keys(m.raven?.extras || {}))
+                if (!RAVEN_CORE_COLUMNS.has(key)) extras.add(key);
+            const part = partAtTime(m.start, parts);
+            rowCount += m.channel === null ? part?.channels || app.meta.channels : 1;
+            if (rowCount > MAX_MARKERS)
+                throw Error('Raven would need over ' + MAX_MARKERS.toLocaleString() +
+                    ' per-channel rows. Use JSON/CSV for this very large export.');
+        }
+        // Raven requires its seven default fields first for reliable re-opening.
+        const endColumns = markers.some(m => m.raven?.endFile || m.raven?.endPath ||
+            partAtTime(Math.max(m.start, m.end - 1e-8), parts) !== partAtTime(m.start, parts))
+            ? ['End File', 'End Path'] : [];
+        const headers = [...RAVEN_COLUMNS, ...endColumns, ...extras], lines = [headers.join('\t')];
+        let serial = 0;
+        for (const m of markers) {
+            const part = partAtTime(m.start, parts), localStart = part ? m.start - part.start : m.start;
+            const endPart = partAtTime(Math.max(m.start, m.end - 1e-8), parts);
+            const [low, high] = audacityBounds(m), channels = m.channel === null ?
+                Array.from({ length: part?.channels || app.meta.channels }, (_, i) => i + 1) : [m.channel + 1];
+            for (const ch of channels) {
+                const values = {
+                    'Selection': ++serial, 'View': m.raven?.view || 'Spectrogram 1', 'Channel': ch,
+                    'Begin Time (s)': m.start, 'End Time (s)': m.end,
+                    'Low Freq (Hz)': low ?? 0, 'High Freq (Hz)': high ?? app.meta.sampleRate / 2,
+                    'Begin File': part?.name || app.file.name,
+                    // Browser File objects deliberately do not expose local paths.
+                    'Begin Path': m.raven?.beginPath && filenameKey(m.raven.beginPath) === filenameKey(part?.name) ? m.raven.beginPath : '',
+                    'End File': endPart?.name || app.file.name,
+                    'End Path': m.raven?.endPath && filenameKey(m.raven.endPath) === filenameKey(endPart?.name) ? m.raven.endPath : '',
+                    'File Offset (s)': localStart, 'Peak Freq (Hz)': m.raven?.peakFrequency ?? '',
+                    'Delta Time (s)': m.end - m.start, 'Notes': m.label,
+                };
+                if (m.raven?.labelColumn && extras.has(m.raven.labelColumn))
+                    values[m.raven.labelColumn] = m.label;
+                lines.push(headers.map(h => safeRavenText(values[h] ?? m.raven?.extras?.[h] ?? '')).join('\t'));
+            }
+        }
+        return lines.join('\r\n') + '\r\n';
+    }
+    function rebaseAudacityMarkers(markers, index) {
+        if (index === -1) return markers;
+        const part = recordingParts()[index];
+        if (!part) throw Error('The selected audio recording is no longer loaded.');
+        return markers.map(marker => {
+            if (marker.end > part.duration + 1 / app.meta.sampleRate)
+                throw Error('Audacity label extends past the end of ' + part.name + '. Choose Whole timeline if its times are global.');
+            return normalizeMarker({ ...marker, start: marker.start + part.start,
+                end: marker.end + part.start });
+        });
+    }
+    function rebaseDocumentMarkers(data) {
+        const target = recordingParts(), meta = data.meta || {};
+        const originals = Array.isArray(meta.playlist) && meta.playlist.length ? meta.playlist.map(p => ({
+            name: p.filename, start: Number(p.start), duration: Number(p.duration),
+            end: Number(p.start) + Number(p.duration) })) :
+            meta.filename ? [{ name: meta.filename, start: 0, duration: Number(meta.duration), end: Number(meta.duration) }] : [];
+        const skipped = new Map(), mapped = [], matchCache = new Map();
+        for (const marker of data.markers) {
+            let oldPart;
+            if (typeof marker.recordingFile === 'string' && marker.recordingFile)
+                oldPart = { name: marker.recordingFile, start: 0,
+                    offset: marker.fileOffsetSeconds === null || marker.fileOffsetSeconds === undefined ||
+                        marker.fileOffsetSeconds === '' ? NaN : Number(marker.fileOffsetSeconds) };
+            else if (originals.length)
+                oldPart = partAtTime(Number(marker.start), originals);
+            if (!oldPart?.name) {
+                // Very old documents lacking any recording identity use global time.
+                mapped.push(marker);
+                continue;
+            }
+            if (!matchCache.has(oldPart.name)) matchCache.set(oldPart.name, matchRecording(oldPart.name, target));
+            const match = matchCache.get(oldPart.name);
+            if (match.index < 0) {
+                skipped.set(oldPart.name, (skipped.get(oldPart.name) || 0) + 1);
+                continue;
+            }
+            const dest = target[match.index];
+            const offset = Number.isFinite(oldPart.offset) ? oldPart.offset : Number(marker.start) - oldPart.start;
+            const duration = Number(marker.end) - Number(marker.start);
+            if (!Number.isFinite(offset) || !Number.isFinite(duration) || offset < -1e-5 ||
+                offset > dest.duration + 1e-5)
+                throw Error('Annotation from ' + oldPart.name + ' exceeds the matched recording; check file durations and order.');
+            if (offset + duration > dest.duration + 1e-5) {
+                // An interval may legitimately cross a concatenation boundary.
+                // Preserve it only if its original end file is still the end
+                // file at the new position; otherwise reordering could silently
+                // place part of a label on the wrong physical recording.
+                const oldEnd = partAtTime(Number(marker.end) - 1e-8, originals);
+                const newEnd = dest.start + offset + duration;
+                const newEndPart = partAtTime(newEnd - 1e-8, target);
+                if (newEnd > app.meta.duration + 1e-5)
+                    throw Error('Annotation time is outside this recording.');
+                if (!oldEnd || !newEndPart ||
+                    filenameKey(oldEnd.name) !== filenameKey(newEndPart.name))
+                    throw Error('Annotation crosses a changed file boundary after reordering. Import with the original recording order or split the label.');
+            }
+            mapped.push({ ...marker, start: dest.start + offset, end: dest.start + offset + duration });
+        }
+        if (!mapped.length && skipped.size)
+            throw Error('No JSON/CSV annotations match the loaded recordings: ' + [...skipped.keys()].slice(0, 5).join(', '));
+        return { markers: mapped, skippedRows: [...skipped.values()].reduce((a, b) => a + b, 0),
+            unmappedFiles: [...skipped.entries()] };
+    }
+    // ANNOTATION_MULTI_FILE_IO_END
     // AUDACITY_LABEL_IO_START
     // Source: https://manual.audacityteam.org/man/importing_and_exporting_labels.html
     // Audacity's LabelStruct::Import/Export, au3/libraries/au3-label-track/LabelTrack.cpp
@@ -4197,7 +4820,9 @@ self.onmessage = async ({ data: m }) => {
     }
     async function* audacityLines(input, epoch, serial) {
         const isText = typeof input === 'string', size = isText ? input.length : input.size;
-        const decoder = new TextDecoder('utf-8', { fatal: true });
+        const encoding = isText ? 'utf-8' : annotationTextEncoding(
+            new Uint8Array(await input.slice(0, 2).arrayBuffer()));
+        const decoder = new TextDecoder(encoding, { fatal: true });
         const chunkSize = 256 * 1024;
         let buffer = '', number = 0;
         for (let offset = 0; offset < size; offset += chunkSize) {
@@ -4310,7 +4935,7 @@ self.onmessage = async ({ data: m }) => {
         return lines.length ? lines.join('\n') + '\n' : '';
     }
     // AUDACITY_LABEL_IO_END
-    const csvHeader = ['record_type', 'id', 'type', 'start_seconds', 'end_seconds', 'frequency_hz', 'freq_min_hz', 'freq_max_hz', 'tag', 'tag_name', 'label', 'color', 'alpha', 'created_at', 'metadata_json', 'source_id', 'channel'];
+    const csvHeader = ['record_type', 'id', 'type', 'start_seconds', 'end_seconds', 'frequency_hz', 'freq_min_hz', 'freq_max_hz', 'tag', 'tag_name', 'label', 'color', 'alpha', 'created_at', 'metadata_json', 'source_id', 'channel', 'recording_file', 'file_offset_seconds', 'raven_json'];
     const csvCell = value => '"' + String(value ?? '').replaceAll('"', '""') + '"';
     function exportCSV() {
         const data = exportObject(), metadata = { ...data, csvTextEncoding: 'apostrophe-prefix' };
@@ -4321,7 +4946,8 @@ self.onmessage = async ({ data: m }) => {
         const lines = [csvHeader.map(csvCell).join(','), row.map(csvCell).join(',')];
         for (const m of data.markers) {
             const text = v => "'" + v;
-            lines.push(['marker', text(m.id), m.type, m.start, m.end, m.frequency, m.freqMin, m.freqMax, text(m.tag), text(m.tagName), text(m.label), m.color, m.alpha, text(m.createdAt), '', text(m.sourceId || ''), m.channel].map(csvCell).join(','));
+            lines.push(['marker', text(m.id), m.type, m.start, m.end, m.frequency, m.freqMin, m.freqMax, text(m.tag), text(m.tagName), text(m.label), m.color, m.alpha, text(m.createdAt), '', text(m.sourceId || ''), m.channel,
+                text(m.recordingFile), m.fileOffsetSeconds, text(m.raven ? JSON.stringify(m.raven) : '')].map(csvCell).join(','));
         }
         return lines.join('\r\n') + '\r\n';
     }
@@ -4396,7 +5022,7 @@ self.onmessage = async ({ data: m }) => {
             if (!rows.length)
                 throw Error('Empty CSV.');
             const header = rows.shift(), col = name => header.indexOf(name);
-            if (new Set(header).size !== header.length || csvHeader.slice(0, -2).some(h => col(h) < 0))
+            if (new Set(header).size !== header.length || csvHeader.slice(0, 15).some(h => col(h) < 0))
                 throw Error('CSV needs the Audio Annotator v2 column headers.');
             const metadataRows = rows.filter(r => r[col('record_type')] === 'metadata');
             if (metadataRows.length !== 1)
@@ -4422,16 +5048,20 @@ self.onmessage = async ({ data: m }) => {
                 };
                 data.markers.push({ id: textField('id'), type: get('type'), start: get('start_seconds'), end: get('end_seconds'), frequency: get('frequency_hz') === '' ? null : get('frequency_hz'), freqMin: get('freq_min_hz') === '' ? null : get('freq_min_hz'), freqMax: get('freq_max_hz') === '' ? null : get('freq_max_hz'), tag: textField('tag'), label: textField('label'), color: get('color'), alpha: get('alpha'), createdAt: textField('created_at'),
                     sourceId: col('source_id') >= 0 ? textField('source_id') : null,
-                    channel: col('channel') >= 0 && get('channel') !== '' ? get('channel') : null });
+                    channel: col('channel') >= 0 && get('channel') !== '' ? get('channel') : null,
+                    recordingFile: col('recording_file') >= 0 ? textField('recording_file') : null,
+                    fileOffsetSeconds: col('file_offset_seconds') >= 0 && get('file_offset_seconds') !== '' ? get('file_offset_seconds') : null,
+                    raven: col('raven_json') >= 0 && textField('raven_json') ? JSON.parse(textField('raven_json')) : null });
             }
         }
         if (!data || data.schema !== 'audio-annotator-v2' || data.version !== 1 || !Array.isArray(data.markers) || !Array.isArray(data.tags) || !data.meta)
             throw Error('Not an Audio Annotator v2 annotation document.');
-        if (data.markers.length > MAX_MARKERS || data.tags.length > 2000)
+        if (data.markers.length > MAX_MARKERS || data.tags.length > 2000 ||
+            data.sources != null && (!Array.isArray(data.sources) || data.sources.length > 2000))
             throw Error('Too many markers or tags.');
-        const markers = [], tags = new Map();
-        for (let i = 0; i < data.markers.length; i++) {
-            markers.push(normalizeMarker(data.markers[i]));
+        const rebased = rebaseDocumentMarkers(data), markers = [], tags = new Map();
+        for (let i = 0; i < rebased.markers.length; i++) {
+            markers.push(normalizeMarker(rebased.markers[i]));
             if (i && i % 8192 === 0) {
                 status('Validating annotations… ' + i.toLocaleString());
                 await yieldUI();
@@ -4446,7 +5076,17 @@ self.onmessage = async ({ data: m }) => {
         for (const m of markers)
             if (m.tag && !tags.has(m.tag))
                 tags.set(m.tag, { name: m.tag, color: m.color, alpha: m.alpha });
-        return { meta: data.meta, markers, tags };
+        const sources = [], ids = new Set();
+        for (const item of data.sources || []) {
+            if (!item || typeof item !== 'object') throw Error('Invalid JSON/CSV source definition.');
+            const id = cleanText(item.id, 128, 'Import source id');
+            if (!id || ids.has(id)) throw Error('Duplicate or empty import source id.');
+            ids.add(id);
+            sources.push({ id, filename: cleanText(item.filename ?? '', 512, 'Import source filename'),
+                mode: item.mode === 'stack' ? 'stack' : 'merge', visible: item.visible !== false });
+        }
+        return { meta: data.meta, markers, tags, skippedRows: rebased.skippedRows,
+            unmappedFiles: rebased.unmappedFiles, sources };
     }
 
     // Import keyword suggestions use label-document frequency, never raw token counts.
@@ -4576,9 +5216,20 @@ self.onmessage = async ({ data: m }) => {
             throw Error('The annotation limit is ' + MAX_MARKERS.toLocaleString() + '.');
         const markers = new Map(replace ? [] : app.markers), tags = new Map(replace ? [] : app.tags);
         const sources = new Map(replace ? [] : app.importSources);
+        const restoreSources = replace && (format === 'json' || format === 'csv') && data.sources?.length;
+        const sourceMapping = new Map(), usedSources = new Set();
+        for (const item of data.markers) if (item.sourceId) usedSources.add(item.sourceId);
+        if (restoreSources)
+            for (const source of data.sources) {
+                if (!usedSources.has(source.id)) continue;
+                const id = uid();
+                sourceMapping.set(source.id, id);
+                sources.set(id, { ...source, id });
+            }
         const sourceId = uid();
-        sources.set(sourceId, { id: sourceId, filename: cleanText(filename, 512, 'Import filename'),
-            mode: mode === 'stack' ? 'stack' : 'merge', visible: true });
+        if (!restoreSources || data.markers.some(item => item.sourceId && !sourceMapping.has(item.sourceId)))
+            sources.set(sourceId, { id: sourceId, filename: cleanText(filename, 512, 'Import filename'),
+                mode: mode === 'stack' ? 'stack' : 'merge', visible: true });
         const usedTags = plan.definitions.size ? new Set() : null;
         const needsInsensitiveWords = plan.rules.some(rule => rule.matcher.word !== undefined && !rule.matcher.caseSensitive);
         const needsSensitiveWords = plan.rules.some(rule => rule.matcher.word !== undefined && rule.matcher.caseSensitive);
@@ -4596,7 +5247,9 @@ self.onmessage = async ({ data: m }) => {
                     }
                 }
             }
-            const m = { ...item, id: markers.has(item.id) ? uid() : item.id, sourceId, tag };
+            const m = { ...item, id: markers.has(item.id) ? uid() : item.id,
+                sourceId: restoreSources ? item.sourceId ? sourceMapping.get(item.sourceId) || sourceId : null : sourceId,
+                tag };
             usedTags?.add(tag);
             markers.set(m.id, m);
             if (markers.size > MAX_MARKERS)
@@ -4622,6 +5275,7 @@ self.onmessage = async ({ data: m }) => {
         transactSnapshot(markers, tags, null, true, sources);
         status((replace ? 'Replaced with ' : mode === 'stack' ? 'Stacked ' : 'Merged ') +
             data.markers.length.toLocaleString() + ' annotations from ' + filename +
+            (data.skippedRows ? ' (' + data.skippedRows.toLocaleString() + ' unmatched source rows excluded)' : '') +
             (plan.definitions.size ? ' using ' + plan.definitions.size + ' selected tag(s).' : '.') + ' Undo is available.');
         return true;
     }
@@ -4631,8 +5285,8 @@ self.onmessage = async ({ data: m }) => {
         if (file.size > MAX_IMPORT_BYTES)
             throw Error('Annotation file exceeds ' + (MAX_IMPORT_BYTES / 1048576) + ' MiB.');
         const ext = file.name.split('.').pop().toLowerCase();
-        if (!['json', 'csv', 'txt'].includes(ext))
-            throw Error('Choose JSON, CSV or Audacity TXT annotations.');
+        if (!['json', 'csv', 'txt', 'tsv'].includes(ext))
+            throw Error('Choose JSON, CSV, Raven selection-table TSV/TXT or Audacity TXT annotations.');
         const epoch = app.loadEpoch, serial = ++app.importSerial;
         app.importBusy = true;
         cancelZoomPrefetch();
@@ -4642,14 +5296,19 @@ self.onmessage = async ({ data: m }) => {
         $('importProgress').value = 0;
         status('Reading annotation file…');
         try {
-            const text = ext === 'txt' ? file : await file.text();
+            const isRaven = ext === 'tsv' || ext === 'txt' &&
+                ravenTableHeader(await annotationHeaderText(file));
+            const text = isRaven || ext === 'txt' ? file : await file.text();
             checkImport(epoch, serial);
-            const data = ext === 'txt'
-                ? { markers: await parseAudacityLabels(text, epoch, serial), tags: new Map() }
+            const data = isRaven ? await parseRavenSelectionTable(text, epoch, serial) : ext === 'txt'
+                ? { markers: await parseAudacityLabels(text, epoch, serial), tags: new Map(), format: 'audacity' }
                 : await parseImport(text, ext);
             checkImport(epoch, serial);
             const meta = data.meta;
-            const mismatch = ext !== 'txt' && (meta.filename !== app.file.name ||
+            const mismatch = meta && (meta.playlist && JSON.stringify(meta.playlist) !==
+                JSON.stringify(app.files.map((file, i) => ({ filename: file.name, fileSize: file.size,
+                    lastModified: file.lastModified, start: app.meta.parts?.[i]?.start || 0,
+                    duration: app.meta.parts?.[i]?.duration || app.meta.duration }))) || meta.filename !== app.file.name ||
                 Number(meta.fileSize) !== app.file.size || Number(meta.sampleRate) !== app.meta.sampleRate ||
                 Number(meta.frames) !== app.meta.frames);
             // A file can contain unused tag definitions but no tagged labels.
@@ -4664,7 +5323,10 @@ self.onmessage = async ({ data: m }) => {
             if (!choice) { status('Cancelled import of ' + file.name + '.'); return false; }
             $('importProgress').hidden = false;
             $('cancelImport').disabled = false;
-            return await applyImportedAnnotations(data, ext, choice, epoch, serial, file.name);
+            if (data.format === 'audacity' && choice.audioScope !== -1)
+                data.markers = rebaseAudacityMarkers(data.markers, choice.audioScope);
+            checkImport(epoch, serial);
+            return await applyImportedAnnotations(data, data.format || ext, choice, epoch, serial, file.name);
         }
         finally {
             app.importBusy = false;
@@ -4673,9 +5335,85 @@ self.onmessage = async ({ data: m }) => {
             $('importProgress').hidden = true;
         }
     }
+    function audacityPerRecording(markers) {
+        const parts = recordingParts(), buckets = parts.map(() => []);
+        const counts = new Map();
+        for (const part of parts) {
+            const key = filenameKey(part.name);
+            counts.set(key, (counts.get(key) || 0) + 1);
+        }
+        for (const m of markers) {
+            for (let i = partIndexAtTime(m.start, parts); i < parts.length && i >= 0; i++) {
+                const part = parts[i];
+                if (part.start > m.end || part.start === m.end && m.start !== m.end) break;
+                if (m.start === m.end ? partAtTime(m.start, parts) !== part :
+                    m.end <= part.start || m.start >= part.end) continue;
+                // Split an interval crossing a file boundary. The resulting
+                // labels are valid independently in Audacity's file-local time.
+                buckets[i].push({ ...m, start: Math.max(0, m.start - part.start),
+                    end: Math.min(part.duration, m.end - part.start) });
+            }
+        }
+        return parts.map((part, i) => {
+            const safeName = basename(part.name).replace(/[\x00-\x1f<>:"|?*]/g, '_');
+            const duplicate = counts.get(filenameKey(part.name)) > 1;
+            return { name: (duplicate ? String(i + 1).padStart(3, '0') + '-' : '') +
+                safeName + '.labels.txt', markers: buckets[i] };
+        });
+    }
+    function zipStoredFiles(entries) {
+        // Small, dependency-free ZIP (stored, no compression). One download is
+        // much more reliable than triggering hundreds of browser downloads.
+        const encoder = new TextEncoder(), body = [], directory = [];
+        let position = 0;
+        const crcTable = zipStoredFiles.table || (zipStoredFiles.table = Uint32Array.from({ length: 256 }, (_, n) => {
+            for (let i = 0; i < 8; i++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+            return n >>> 0;
+        }));
+        for (const entry of entries) {
+            const name = encoder.encode(entry.name), bytes = encoder.encode(entry.text);
+            if (name.length > 65535 || bytes.length > 0xffffffff || position + bytes.length > 0xffffffff)
+                throw Error('The Audacity ZIP is too large for standard ZIP format.');
+            let crc = 0xffffffff;
+            for (const byte of bytes) crc = crcTable[(crc ^ byte) & 255] ^ (crc >>> 8);
+            crc = (crc ^ 0xffffffff) >>> 0;
+            const local = new Uint8Array(30 + name.length), l = new DataView(local.buffer);
+            l.setUint32(0, 0x04034b50, true); l.setUint16(4, 20, true);
+            l.setUint16(6, 0x0800, true); l.setUint32(14, crc, true);
+            l.setUint32(18, bytes.length, true); l.setUint32(22, bytes.length, true);
+            l.setUint16(26, name.length, true); local.set(name, 30);
+            const central = new Uint8Array(46 + name.length), c = new DataView(central.buffer);
+            c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true);
+            c.setUint16(8, 0x0800, true); c.setUint32(16, crc, true);
+            c.setUint32(20, bytes.length, true); c.setUint32(24, bytes.length, true);
+            c.setUint16(28, name.length, true); c.setUint32(42, position, true);
+            central.set(name, 46);
+            body.push(local, bytes); directory.push(central);
+            position += local.length + bytes.length;
+        }
+        const end = new Uint8Array(22), e = new DataView(end.buffer);
+        e.setUint32(0, 0x06054b50, true); e.setUint16(8, entries.length, true);
+        e.setUint16(10, entries.length, true);
+        const directorySize = directory.reduce((sum, part) => sum + part.length, 0);
+        e.setUint32(12, directorySize, true); e.setUint32(16, position, true);
+        if (entries.length > 65535 || position + directorySize > 0xffffffff)
+            throw Error('Too many Audacity files for standard ZIP format.');
+        return new Blob([...body, ...directory, end], { type: 'application/zip' });
+    }
+    function downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob), a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+    }
     function downloadAnnotations(format) {
         try {
-            let text;
+            let text, blob, name;
+            const base = app.file.name.replace(/\.[^.]+$/, '') +
+                (app.files.length > 1 ? '+' + (app.files.length - 1) + '-files' : '');
             if (format === 'txt') {
                 const markers = markerIndex().items;
                 const extended = $('audacityLabelStyle').value === 'extended';
@@ -4685,22 +5423,35 @@ self.onmessage = async ({ data: m }) => {
                 const flatten = markers.some(m => /[\t\r\n]/.test(m.label));
                 if (flatten && !confirm('Audacity TXT cannot represent tabs or line breaks inside labels. Replace them with spaces in the exported copy? JSON/CSV keep the original text.'))
                     return;
-                text = exportAudacityLabels(markers, extended, flatten, true);
+                if ($('audacityExportScope').value === 'per-file' && app.files.length > 1) {
+                    const entries = audacityPerRecording(markers).map(item => ({
+                        name: item.name, text: exportAudacityLabels(item.markers, extended, flatten, true) }));
+                    blob = zipStoredFiles(entries);
+                    name = base + '.audacity-labels.zip';
+                }
+                else text = exportAudacityLabels(markers, extended, flatten, true);
             }
-            else
-                text = format === 'json' ? JSON.stringify(exportObject(), null, 2) : exportCSV();
-            const mime = format === 'json' ? 'application/json' : format === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8';
-            const url = URL.createObjectURL(new Blob([text], { type: mime })), a = document.createElement('a');
-            a.href = url;
-            a.download = app.file.name.replace(/\.[^.]+$/, '') + (format === 'txt' ? '.labels.txt' : '.annotations.' + format);
-            document.body.append(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            else if (format === 'raven') {
+                const markers = markerIndex().items;
+                if (markers.some(m => /[\t\r\n]/.test(m.label) ||
+                    Object.values(m.raven?.extras || {}).some(v => /[\t\r\n]/.test(v))) &&
+                    !confirm('Raven selection tables require single-line tab-delimited fields. Replace tabs/newlines with spaces in the exported copy? JSON/CSV preserve the originals.'))
+                    return;
+                text = exportRavenSelectionTable(markers);
+            }
+            else text = format === 'json' ? JSON.stringify(exportObject(), null, 2) : exportCSV();
+            if (!blob) {
+                const mime = format === 'json' ? 'application/json' : format === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8';
+                blob = new Blob([text], { type: mime });
+            }
+            name ||= base + (format === 'txt' ? '.labels.txt' : format === 'raven' ? '.Table.1.selections.txt' : '.annotations.' + format);
+            downloadBlob(blob, name);
             // Even extended Audacity TXT omits IDs, tags, styles and metadata.
-            if (format !== 'txt')
+            if (format === 'json' || format === 'csv')
                 app.dirty = false;
-            status('Exported ' + app.markers.size + ' annotations as ' + (format === 'txt' ? 'Audacity TXT (not a full backup).' : format.toUpperCase() + '.'));
+            status('Exported ' + app.markers.size + ' annotations as ' +
+                (format === 'txt' ? 'Audacity TXT' + (name.endsWith('.zip') ? ' ZIP (one file per recording)' : '') + ' (not a full backup).' :
+                    format === 'raven' ? 'Raven Pro selection table (not a full backup).' : format.toUpperCase() + '.'));
         }
         catch (e) {
             report(e);
@@ -4985,10 +5736,10 @@ self.onmessage = async ({ data: m }) => {
         });
     }
     handle('fileInput', 'change', () => {
-        const file = $('fileInput').files[0];
+        const files = Array.from($('fileInput').files);
         $('fileInput').value = '';
-        if (file)
-            return loadAudio(file);
+        if (files.length === 1 && !app.meta) return loadAudio(files[0]);
+        if (files.length) return chooseAudioFiles(files);
     });
     window.addEventListener('message', event => {
         if (window.parent !== window && event.source === window.parent &&
@@ -5150,6 +5901,7 @@ self.onmessage = async ({ data: m }) => {
     });
     handle('exportJson', 'click', () => downloadAnnotations('json'));
     handle('exportCsv', 'click', () => downloadAnnotations('csv'));
+    handle('exportRaven', 'click', () => downloadAnnotations('raven'));
     handle('exportTxt', 'click', () => downloadAnnotations('txt'));
     function chooseImportMode(file, data, keywords, mismatch) {
         const dialog = $('importChoiceDialog');
@@ -5157,12 +5909,16 @@ self.onmessage = async ({ data: m }) => {
         selected.replaceChildren();
         suggested.replaceChildren();
         $('importChoiceTitle').textContent = 'Import ' + file.name;
-        $('importChoiceSummary').textContent = data.markers.length.toLocaleString() + ' labels · ' +
-            data.tags.size.toLocaleString() + ' existing tag definitions';
+        $('importChoiceSummary').textContent = data.markers.length.toLocaleString() + ' matched labels · ' +
+            data.tags.size.toLocaleString() + ' existing tag definitions' +
+            (data.skippedRows ? ' · ' + data.skippedRows.toLocaleString() + ' unmatched rows excluded' : '');
         const conflicts = [...data.tags].filter(([key, value]) =>
             app.tags.has(key) && JSON.stringify(app.tags.get(key)) !== JSON.stringify(value)).length;
         const warnings = [];
-        if (mismatch) warnings.push('Recording metadata differs from the currently loaded audio. Check time and frequency coordinates before importing.');
+        if (mismatch) warnings.push('JSON/CSV recording metadata differs. Annotations have been matched and moved by recording filename and file-relative time. Verify the recordings have not changed.');
+        if (data.skippedRows) warnings.push(data.skippedRows.toLocaleString() + ' rows refer to recordings not loaded here and will NOT be imported: ' +
+            (data.unmappedFiles || []).slice(0, 8).map(([name, count]) => name + ' (' + count + ')').join(', ') +
+            ((data.unmappedFiles || []).length > 8 ? ', …' : '') + '. Load those recordings to include their annotations.');
         if (app.markers.size || app.importSources.size)
             warnings.push('Replace will clear all existing annotations, tags and label tracks. Undo is available.');
         if (conflicts)
@@ -5172,7 +5928,19 @@ self.onmessage = async ({ data: m }) => {
         $('importChoiceError').hidden = true;
         $('importChoiceError').textContent = '';
         const batch = $('importBatchTag'), batchName = $('importBatchTagName'), batchColor = $('importBatchTagColor');
-        const suggestedName = file.name.replace(/\.(json|csv|txt)$/i, '').slice(0, 64) || 'Imported';
+        const suggestedName = file.name.replace(/\.(json|csv|txt|tsv)$/i, '').slice(0, 64) || 'Imported';
+        const scopeRow = $('importAudioScopeRow'), scope = $('importAudioScope'), parts = recordingParts();
+        scopeRow.hidden = data.format !== 'audacity' || parts.length < 2;
+        scope.replaceChildren(new Option('Whole concatenated timeline (times unchanged)', '-1'));
+        if (data.format === 'audacity') {
+            for (let i = 0; i < parts.length; i++)
+                scope.add(new Option(parts[i].name + ' · ' + formatTime(parts[i].duration) + ' (file-relative)', String(i)));
+            const suggested = suggestedAudacityPart(file.name, parts);
+            scope.value = String(suggested);
+            $('importAudioScopeHint').textContent = suggested >= 0 ?
+                'Matched this label filename to ' + parts[suggested].name + '. Change it if label times cover the whole timeline.' :
+                'Audacity TXT contains no audio filename metadata. Choose the source recording when times start at 0 for one file.';
+        }
         batch.checked = false;
         batchName.value = suggestedName;
         batchColor.value = app.tags.get(suggestedName)?.color || data.tags.get(suggestedName)?.color || tagColor(suggestedName);
@@ -5435,7 +6203,7 @@ self.onmessage = async ({ data: m }) => {
                         }))
                     };
                     importTagPlan(data, plan); // Validate before closing; keep modal for correction.
-                    complete({ mode, tagPlan: plan });
+                    complete({ mode, tagPlan: plan, audioScope: data.format === 'audacity' ? Number(scope.value) : -1 });
                 }
                 catch (error) {
                     $('importChoiceError').textContent = error.message;
@@ -5578,10 +6346,8 @@ self.onmessage = async ({ data: m }) => {
         e.preventDefault();
         document.body.classList.remove('dragging');
         try {
-            const files = Array.from(e.dataTransfer?.files || []), annotations = files.filter(f => /\.(json|csv|txt)$/i.test(f.name)), audio = files.filter(f => !annotations.includes(f));
-            if (audio.length > 1)
-                throw Error('Drop one audio recording at a time.');
-            if (audio.length && !await loadAudio(audio[0]))
+            const files = Array.from(e.dataTransfer?.files || []), annotations = files.filter(f => /\.(json|csv|txt|tsv)$/i.test(f.name)), audio = files.filter(f => !annotations.includes(f));
+            if (audio.length && !(await (audio.length === 1 && !app.meta ? loadAudio(audio[0]) : chooseAudioFiles(audio))))
                 return;
             if (annotations.length)
                 await importFiles(annotations);
@@ -5658,7 +6424,8 @@ self.onmessage = async ({ data: m }) => {
         tracks: Array.from(app.importSources.values()).filter(source => source.mode === 'stack')
             .map(source => ({ id: source.id, filename: source.filename,
                 count: filteredMarkerIndex('track:' + source.id).items.length })),
-    }), inspect: (options = {}) => ({ meta: app.meta ? { ...app.meta } : null, file: app.file?.name, selectedChannels: orderedChannels(), selectedWaveChannels: [...app.selectedWaveChannels].sort((a, b) => a - b),
+    }), inspect: (options = {}) => ({ meta: app.meta ? { ...app.meta } : null, file: app.file?.name,
+        files: app.files.map(file => file.name), selectedChannels: orderedChannels(), selectedWaveChannels: [...app.selectedWaveChannels].sort((a, b) => a - b),
         selectedSpectrogramChannels: [...app.selectedSpecChannels].sort((a, b) => a - b),
         referenceChannel: channel(), focusChannel: channel(), playbackChannels: orderedChannels(),
         spectrumOverlayVisibility: Object.fromEntries(Array.from(app.importSources.keys(), id =>
