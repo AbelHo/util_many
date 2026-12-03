@@ -135,6 +135,7 @@ def main():
         # The selected scale is recorded as view metadata, not marker coordinates.
         with page.expect_download() as event:
             page.locator('#exportJson').click()
+            page.locator('#jsonExportYes').click()
         location = OUT / 'frequency-axis-annotations.json'
         event.value.save_as(location)
         data = json.loads(location.read_text(encoding='utf8'))
