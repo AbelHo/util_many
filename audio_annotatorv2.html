@@ -287,10 +287,16 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <p id="bracketError" role="alert" style="color:#a32222"></p>
 <div class="row import-actions"><button type="button" id="bracketYes">Yes — import checked</button><button type="button" id="bracketNo">No — keep label text</button><button type="button" id="bracketCancel">Cancel import</button></div>
 </dialog>
+<dialog id="jsonExportDialog" aria-labelledby="jsonExportTitle">
+<h2 id="jsonExportTitle">Export JSON</h2>
+<fieldset style="margin:10px 0"><legend>Optional native sample indices</legend><div class="row"><label><input type="checkbox" id="jsonStartSample"> Start sample</label><label><input type="checkbox" id="jsonEndSample"> End sample</label><label><input type="checkbox" id="jsonOffsetSample"> File offset sample</label></div><p class="hint">All off by default. Seconds are always exported.</p></fieldset>
+<div class="row import-actions"><button type="button" id="jsonExportYes">Export (Enter)</button><button type="button" id="jsonExportCancel">Cancel</button></div>
+</dialog>
 <dialog id="csvExportDialog" aria-labelledby="csvExportTitle">
 <h2 id="csvExportTitle">Choose CSV format</h2>
 <p><strong>Raw:</strong> exact text values for Python, Julia and other data tools. Spreadsheet apps may execute formulas or convert text into dates/numbers.</p>
 <p><strong>Spreadsheet-safe:</strong> existing apostrophe-prefixed text encoding for spreadsheet use. Both formats re-import here.</p>
+<fieldset style="margin:10px 0"><legend>Optional native sample indices</legend><div class="row"><label><input type="checkbox" id="csvStartSample"> Start sample</label><label><input type="checkbox" id="csvEndSample"> End sample</label><label><input type="checkbox" id="csvOffsetSample"> File offset sample</label></div><p class="hint">All off by default. Seconds are always exported.</p></fieldset>
 <div class="row import-actions"><button type="button" id="csvRaw">Raw (default)</button><button type="button" id="csvSafe">Spreadsheet-safe</button><button type="button" id="csvCancel">Cancel</button></div>
 <p class="hint">Enter = Raw · Escape = Cancel</p>
 </dialog>
@@ -4733,18 +4739,19 @@ self.onmessage = async ({ data: m }) => {
             sources: Array.from(app.importSources.values(), source => ({ ...source })),
             tags: Array.from(app.tags, ([key, value]) => ({ key, ...value })) };
     }
-    function exportMarker(m) {
+    function exportMarker(m, options = {}) {
         const style = styleFor(m), part = partAtTime(m.start), rate = app.meta.sampleRate;
         const offset = part ? m.start - part.start : m.start;
         // Keep exact external timestamps; integers identify nearest native samples.
         return { ...m, tagName: style.name, color: style.color, alpha: style.alpha,
             recordingFile: part?.name || app.file.name, fileOffsetSeconds: offset,
-            startSample: Math.round(m.start * rate), endSample: Math.round(m.end * rate),
-            fileOffsetSamples: Math.round(offset * rate),
+            ...(options.startSample ? { startSample: Math.round(m.start * rate) } : {}),
+            ...(options.endSample ? { endSample: Math.round(m.end * rate) } : {}),
+            ...(options.fileOffsetSamples ? { fileOffsetSamples: Math.round(offset * rate) } : {}),
             ...(part?.fingerprint ? { recordingFingerprint: part.fingerprint } : {}) };
     }
-    function exportObject() {
-        return { ...exportDocumentHeader(), markers: Array.from(app.markers.values(), exportMarker) };
+    function exportObject(options = {}) {
+        return { ...exportDocumentHeader(), markers: Array.from(app.markers.values(), m => exportMarker(m, options)) };
     }
     // ANNOTATION_MULTI_FILE_IO_START
     // Raven Pro selection tables are TSV, NOT Raven Expedition's JSON .raventable.
@@ -5086,16 +5093,17 @@ self.onmessage = async ({ data: m }) => {
     }
     async function* audacityLines(input, epoch, serial) {
         const isText = typeof input === 'string', size = isText ? input.length : input.size;
-        const encoding = isText ? 'utf-8' : annotationTextEncoding(
+        const smallBytes = !isText && size <= 2 * 1048576 ? new Uint8Array(await input.arrayBuffer()) : null;
+        const encoding = isText ? 'utf-8' : annotationTextEncoding(smallBytes ||
             new Uint8Array(await input.slice(0, 2).arrayBuffer()));
         const decoder = new TextDecoder(encoding, { fatal: true });
-        const chunkSize = 256 * 1024;
+        const chunkSize = size <= 2 * 1048576 ? Math.max(1, size) : 256 * 1024;
         let buffer = '', number = 0;
         for (let offset = 0; offset < size; offset += chunkSize) {
             checkImport(epoch, serial);
             const final = offset + chunkSize >= size;
             buffer += isText ? input.slice(offset, offset + chunkSize) :
-                decoder.decode(await input.slice(offset, offset + chunkSize).arrayBuffer(), { stream: !final });
+                decoder.decode(smallBytes || await input.slice(offset, offset + chunkSize).arrayBuffer(), { stream: !final });
             checkImport(epoch, serial);
             if (!offset && buffer.charCodeAt(0) === 0xFEFF) buffer = buffer.slice(1);
             let from = 0, end = 0;
@@ -5205,27 +5213,36 @@ self.onmessage = async ({ data: m }) => {
     // AUDACITY_LABEL_IO_END
     const csvHeader = ['record_type', 'id', 'type', 'start_seconds', 'end_seconds', 'frequency_hz', 'freq_min_hz', 'freq_max_hz', 'tag', 'tag_name', 'label', 'color', 'alpha', 'created_at', 'metadata_json', 'source_id', 'channel', 'recording_file', 'file_offset_seconds', 'raven_json', 'start_sample', 'end_sample', 'file_offset_samples', 'recording_fingerprint'];
     const csvCell = value => '"' + String(value ?? '').replaceAll('"', '""') + '"';
-    function* csvExportRows(metadata, markers, spreadsheetSafe) {
+    function* csvExportRows(metadata, markers, spreadsheetSafe, options = {}) {
         metadata = { ...metadata, csvTextEncoding: spreadsheetSafe ? 'apostrophe-prefix' : 'raw' };
         delete metadata.markers;
-        const row = Array(csvHeader.length).fill('');
+        const columns = csvHeader.slice(0, 20);
+        if (options.startSample) columns.push('start_sample');
+        if (options.endSample) columns.push('end_sample');
+        if (options.fileOffsetSamples) columns.push('file_offset_samples');
+        const fingerprint = metadata.meta?.playlist?.some(p => p.fingerprint);
+        if (fingerprint) columns.push('recording_fingerprint');
+        const row = Array(columns.length).fill('');
         row[0] = 'metadata';
         row[14] = JSON.stringify(metadata);
-        yield csvHeader.map(csvCell).join(',') + '\r\n';
+        yield columns.map(csvCell).join(',') + '\r\n';
         yield row.map(csvCell).join(',') + '\r\n';
         const text = v => (spreadsheetSafe ? "'" : '') + String(v ?? '');
         for (const m of markers)
             yield ['marker', text(m.id), m.type, m.start, m.end, m.frequency, m.freqMin, m.freqMax, text(m.tag), text(m.tagName), text(m.label), m.color, m.alpha, text(m.createdAt), '', text(m.sourceId || ''), m.channel,
                 text(m.recordingFile), m.fileOffsetSeconds, text(m.raven ? JSON.stringify(m.raven) : ''),
-                m.startSample, m.endSample, m.fileOffsetSamples, text(m.recordingFingerprint)].map(csvCell).join(',') + '\r\n';
+                ...(options.startSample ? [m.startSample] : []), ...(options.endSample ? [m.endSample] : []),
+                ...(options.fileOffsetSamples ? [m.fileOffsetSamples] : []), ...(fingerprint ? [text(m.recordingFingerprint)] : [])].map(csvCell).join(',') + '\r\n';
     }
-    function exportCSV(spreadsheetSafe = true) {
-        const data = exportObject();
-        return Array.from(csvExportRows(data, data.markers, spreadsheetSafe)).join('');
+    function exportCSV(spreadsheetSafe = true, options = {}) {
+        const data = exportObject(options);
+        return Array.from(csvExportRows(data, data.markers, spreadsheetSafe, options)).join('');
     }
     async function* annotationTextChunks(input, epoch = app.loadEpoch, serial = app.importSerial) {
         const isText = typeof input === 'string', size = isText ? input.length : input.size;
-        const decoder = new TextDecoder('utf-8', { fatal: true }), chunkSize = 256 * 1024;
+        const decoder = new TextDecoder('utf-8', { fatal: true });
+        // Small CSV/JSON reads need no slice loop or timer yield.
+        const chunkSize = size <= 2 * 1048576 ? Math.max(1, size) : 256 * 1024;
         for (let at = 0; at < size; at += chunkSize) {
             checkImport(epoch, serial);
             const final = at + chunkSize >= size;
@@ -5233,7 +5250,7 @@ self.onmessage = async ({ data: m }) => {
                 decoder.decode(await input.slice(at, at + chunkSize).arrayBuffer(), { stream: !final });
             if (!at) chunk = chunk.replace(/^\uFEFF/, '');
             yield chunk;
-            await yieldUI(); checkImport(epoch, serial);
+            if (size > chunkSize) { await yieldUI(); checkImport(epoch, serial); }
         }
     }
     // CSV parser carries quote/CRLF state across slices, including escaped
@@ -6107,61 +6124,68 @@ self.onmessage = async ({ data: m }) => {
     }
     // Lazily serialize records in bounded chunks. Blob retains output bytes,
     // but avoids a second full marker array and a giant joined string.
-    function* exportedMarkers() { for (const marker of app.markers.values()) yield exportMarker(marker); }
+    function* exportedMarkers(options) { for (const marker of app.markers.values()) yield exportMarker(marker, options); }
     function* jsonExportRows(header, markers) {
         yield JSON.stringify(header).slice(0, -1) + ',"markers":[\n';
         let first = true;
         for (const marker of markers) { yield (first ? '' : ',\n') + JSON.stringify(marker); first = false; }
         yield '\n]}\n';
     }
+    // Fast path: collect small output once, then create a Blob directly.
+    // Switch to bounded encoding/yields only beyond 1 MiB or 4096 rows.
     async function buildAnnotationBlob(rows, mime, check, onProgress = null) {
-        const chunks = [], encoder = new TextEncoder();
-        let buffer = '', count = 0;
+        const chunks = [];
+        let encoder = null, buffer = '', count = 0, batch = 0;
         for (const row of rows) {
-            buffer += row; count++;
-            if (buffer.length >= 512 * 1024 || (count & 2047) === 0) {
+            buffer += row; count++; batch++;
+            if (buffer.length >= (encoder ? 512 : 1024) * 1024 || batch >= 4096) {
+                encoder ||= new TextEncoder();
                 if (buffer) chunks.push(encoder.encode(buffer));
-                buffer = '';
+                buffer = ''; batch = 0;
                 check(); if (onProgress) onProgress(count);
                 await yieldUI(); check();
             }
         }
         check();
+        if (!encoder) return new Blob([buffer], { type: mime });
         if (buffer) chunks.push(encoder.encode(buffer));
         return new Blob(chunks, { type: mime });
     }
-    function annotationExportBlob(format, spreadsheetSafe, draft = false, meta = app.meta) {
+    function annotationExportBlob(format, spreadsheetSafe, draft = false, meta = app.meta, options = {}) {
         const revision = app.annotationRevision, epoch = app.loadEpoch, header = exportDocumentHeader();
         if (draft) header.draftOverlayVisibility = [...app.spectralOverlayVisibility];
-        const rows = format === 'json' ? jsonExportRows(header, exportedMarkers()) :
-            csvExportRows(header, exportedMarkers(), spreadsheetSafe);
+        const rows = format === 'json' ? jsonExportRows(header, exportedMarkers(options)) :
+            csvExportRows(header, exportedMarkers(options), spreadsheetSafe, options);
         return buildAnnotationBlob(rows, format === 'json' ? 'application/json' : 'text/csv;charset=utf-8', () => {
             if (app.meta !== meta || app.loadEpoch !== epoch || revision !== app.annotationRevision ||
                 draft && (app.playing || app.importBusy || app.gesture || app.overview.active || document.hidden))
                 throw Error('Annotations changed or application became busy during serialization; retry.');
         }, draft ? null : count => status('Preparing ' + format.toUpperCase() + ' export… ' + Math.min(count, app.markers.size).toLocaleString()));
     }
-    function chooseCSVEncoding() {
-        const dialog = $('csvExportDialog'), raw = $('csvRaw'), safe = $('csvSafe'), cancel = $('csvCancel');
+    function chooseCSVEncoding(format = 'csv') {
+        const json = format === 'json', prefix = json ? 'json' : 'csv';
+        const dialog = $(prefix + 'ExportDialog'), raw = $(json ? 'jsonExportYes' : 'csvRaw'), safe = json ? null : $('csvSafe'), cancel = $(json ? 'jsonExportCancel' : 'csvCancel');
+        const start = $(prefix + 'StartSample'), end = $(prefix + 'EndSample'), offset = $(prefix + 'OffsetSample');
         if (dialog.open) return Promise.resolve(null);
+        start.checked = end.checked = offset.checked = false;
         return new Promise(resolve => {
             const finish = value => {
-                raw.removeEventListener('click', onRaw); safe.removeEventListener('click', onSafe);
+                raw.removeEventListener('click', onRaw); safe?.removeEventListener('click', onSafe);
                 cancel.removeEventListener('click', onCancel); dialog.removeEventListener('cancel', escape);
-                dialog.removeEventListener('keydown', key); dialog.close(); resolve(value);
+                dialog.removeEventListener('keydown', key); dialog.close(); resolve(value === null ? null : { encoding: value, startSample: start.checked, endSample: end.checked, fileOffsetSamples: offset.checked });
             };
             const onRaw = () => finish('raw'), onSafe = () => finish('safe'), onCancel = () => finish(null);
             const escape = e => { e.preventDefault(); onCancel(); };
             const key = e => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing && e.target !== safe && e.target !== cancel) { e.preventDefault(); if (!e.repeat) onRaw(); } };
-            raw.addEventListener('click', onRaw); safe.addEventListener('click', onSafe); cancel.addEventListener('click', onCancel);
+            raw.addEventListener('click', onRaw); safe?.addEventListener('click', onSafe); cancel.addEventListener('click', onCancel);
             dialog.addEventListener('cancel', escape); dialog.addEventListener('keydown', key); dialog.showModal(); raw.focus();
         });
     }
     async function downloadAnnotations(format) {
         try {
-            let text, blob, name, tagOptions = null, csvEncoding = null;
+            let text, blob, name, tagOptions = null, exportOptions = null;
             const meta = app.meta;
-            if (format === 'csv') { csvEncoding = await chooseCSVEncoding(); if (!csvEncoding || app.meta !== meta) return; }
+            if (format === 'csv' || format === 'json') { exportOptions = await chooseCSVEncoding(format); if (!exportOptions || app.meta !== meta) return; }
             if (format === 'txt' || format === 'raven') {
                 if ($('exportTagDialog').open) return;
                 tagOptions = await chooseExportTags(markerIndex().items);
@@ -6182,7 +6206,17 @@ self.onmessage = async ({ data: m }) => {
                     return;
                 if ($('audacityExportScope').value === 'per-file' && app.files.length > 1) {
                     const entries = audacityPerRecording(markers);
-                    blob = await zipAudacityRecordings(entries, extended, flatten, tagOptions, checkExport);
+                    // For small ZIPs the synchronous stored ZIP path avoids CRC slice reads and timer yields.
+                    // Cap the estimate by label lengths (including tag names) and row count.
+                    let estimate = 0, rowCount = 0;
+                    for (const entry of entries) {
+                        rowCount += entry.markers.length;
+                        for (const m of entry.markers) { estimate += 100 + 3 * annotationExportLabel(m, tagOptions).length; if (estimate > 1024 * 1024) break; }
+                        if (estimate > 1024 * 1024 || rowCount > 4096) break;
+                    }
+                    if (estimate <= 1024 * 1024 && rowCount <= 4096) {
+                        blob = zipStoredFiles(entries.map(item => ({ name: item.name, text: exportAudacityLabels(item.markers, extended, flatten, true, tagOptions) })));
+                    } else blob = await zipAudacityRecordings(entries, extended, flatten, tagOptions, checkExport);
                     name = base + '.audacity-labels.zip';
                 }
                 else blob = await buildAnnotationBlob(audacityExportRows(markers, extended, flatten, true, tagOptions), 'text/plain;charset=utf-8', checkExport);
@@ -6195,7 +6229,7 @@ self.onmessage = async ({ data: m }) => {
                     return;
                 blob = await buildAnnotationBlob(ravenExportRows(markers, tagOptions), 'text/plain;charset=utf-8', checkExport);
             }
-            else blob = await annotationExportBlob(format, csvEncoding === 'safe', false, meta);
+            else blob = await annotationExportBlob(format, exportOptions.encoding === 'safe', false, meta, exportOptions);
             if (!blob) {
                 const mime = format === 'json' ? 'application/json' : format === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8';
                 blob = new Blob([text], { type: mime });
