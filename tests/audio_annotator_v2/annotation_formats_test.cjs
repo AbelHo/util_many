@@ -23,10 +23,11 @@ const code = [
     extract('const csvHeader = ', '// Import keyword suggestions'),
     extract('async function applyImportedAnnotations(data', 'async function importFile(file)'),
     extract('function audacityPerRecording(markers)', 'function downloadBlob(blob, filename)'),
+    extract('function* jsonExportRows(', 'function chooseCSVEncoding()'),
 ].join('\n') + `\nthis.formats = { recordingParts, partAtTime, matchRecording, suggestedAudacityPart,
     ravenTableHeader, parseRavenSelectionTable, exportRavenSelectionTable,
     annotationHeaderText, rebaseAudacityMarkers, audacityPerRecording, zipStoredFiles, rebaseDocumentMarkers,
-    exportCSV, parseImport, parseCSV, parseLargeAnnotationJSON, applyImportedAnnotations, normalizeMarker, annotationExportLabel, exportAudacityLabels, discoverBracketTags, applyBracketTags };`;
+    exportCSV, parseImport, parseCSV, parseLargeAnnotationJSON, applyImportedAnnotations, normalizeMarker, annotationExportLabel, exportAudacityLabels, discoverBracketTags, applyBracketTags, zipAudacityRecordings, buildAnnotationBlob, jsonExportRows };`;
 
 function harness(names = ['alpha.wav', 'beta.flac'], seconds = [4, 5], channels = [2, 1], rate = 48000) {
     const parts = [], files = names.map(name => ({ name, size: 1000, lastModified: 1 }));
@@ -379,6 +380,21 @@ test('fingerprints match renamed files and reject same-name changed content', ()
     assert.equal(f.matchRecording('old.wav', [{ name: 'renamed.wav', fingerprint: 'a' }], 'a').index, 0);
     assert.equal(f.matchRecording('old.wav', [{ name: 'old.wav', fingerprint: 'b' }], 'a').mismatch, true);
     assert.equal(f.matchRecording('old.wav', [{ name: 'old.flac', fingerprint: 'b' }], 'a').index, 0);
+});
+
+
+test('chunked Audacity ZIP matches standard ZIP bytes and JSON output preserves rows', async () => {
+    const { f } = harness();
+    const marker = f.normalizeMarker({ type: 'point', start: 1, label: 'Click 🐬' });
+    const blob = await f.zipAudacityRecordings([{ name: 'alpha.wav.labels.txt', markers: [marker] },
+        { name: 'beta.flac.labels.txt', markers: [] }], true, false, null, () => {});
+    const reference = f.zipStoredFiles([{ name: 'alpha.wav.labels.txt', text: '1\t1\tClick 🐬\n' },
+        { name: 'beta.flac.labels.txt', text: '' }]);
+    assert.deepEqual(Buffer.from(await blob.arrayBuffer()), Buffer.from(await reference.arrayBuffer()));
+    const header = { schema: 'audio-annotator-v2', version: 1 };
+    const markers = [{ id: '1', label: 'quoted " \n' }, { id: '2', label: '🐬' }];
+    const json = await f.buildAnnotationBlob(f.jsonExportRows(header, markers), 'application/json', () => {});
+    assert.deepEqual(JSON.parse(await json.text()), { ...header, markers });
 });
 
 // The optional genuine Raven table remains outside the repository and is never committed.
