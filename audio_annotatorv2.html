@@ -4796,7 +4796,7 @@ self.onmessage = async ({ data: m }) => {
         const prefix = options.brackets ? '[' + tagName + ']' : tagName;
         return label ? prefix + ' ' + label : prefix;
     }
-    function exportRavenSelectionTable(markers, tagOptions = null) {
+    function* ravenExportRows(markers, tagOptions = null) {
         const parts = recordingParts(), extras = new Set();
         let rowCount = 0;
         for (const m of markers) {
@@ -4812,7 +4812,8 @@ self.onmessage = async ({ data: m }) => {
         const endColumns = markers.some(m => m.raven?.endFile || m.raven?.endPath ||
             partAtTime(Math.max(m.start, m.end - 1e-8), parts) !== partAtTime(m.start, parts))
             ? ['End File', 'End Path'] : [];
-        const headers = [...RAVEN_COLUMNS, ...endColumns, ...extras], lines = [headers.join('\t')];
+        const headers = [...RAVEN_COLUMNS, ...endColumns, ...extras];
+        yield headers.join('\t') + '\r\n';
         let serial = 0;
         for (const m of markers) {
             const part = partAtTime(m.start, parts), localStart = part ? m.start - part.start : m.start;
@@ -4835,10 +4836,12 @@ self.onmessage = async ({ data: m }) => {
                 };
                 if (m.raven?.labelColumn && extras.has(m.raven.labelColumn))
                     values[m.raven.labelColumn] = label;
-                lines.push(headers.map(h => safeRavenText(values[h] ?? m.raven?.extras?.[h] ?? '')).join('\t'));
+                yield headers.map(h => safeRavenText(values[h] ?? m.raven?.extras?.[h] ?? '')).join('\t') + '\r\n';
             }
         }
-        return lines.join('\r\n') + '\r\n';
+    }
+    function exportRavenSelectionTable(markers, tagOptions = null) {
+        return Array.from(ravenExportRows(markers, tagOptions)).join('');
     }
     function rebaseAudacityMarkers(markers, index) {
         if (index === -1) return markers;
@@ -5025,19 +5028,21 @@ self.onmessage = async ({ data: m }) => {
         checkImport(epoch, serial);
         return markers;
     }
-    function exportAudacityLabels(markers, extended = true, flattenText = false, alreadySorted = false, tagOptions = null) {
-        const lines = [], sorted = alreadySorted ? markers : Array.from(markers).sort((a, b) => a.start - b.start || a.end - b.end);
+    function* audacityExportRows(markers, extended = true, flattenText = false, alreadySorted = false, tagOptions = null) {
+        const sorted = alreadySorted ? markers : Array.from(markers).sort((a, b) => a.start - b.start || a.end - b.end);
         for (const marker of sorted) {
             const label = annotationExportLabel(marker, tagOptions);
             if (/[\t\r\n]/.test(label) && !flattenText)
                 throw Error('Audacity TXT cannot represent tabs/newlines in a label. Confirm conversion or use JSON/CSV.');
             const plainLabel = flattenText ? label.replace(/[\t\r\n]+/g, ' ') : label;
-            lines.push(String(marker.start) + '\t' + String(marker.end) + '\t' + plainLabel);
+            yield String(marker.start) + '\t' + String(marker.end) + '\t' + plainLabel + '\n';
             const [low, high] = audacityBounds(marker);
             if (extended && (low !== null || high !== null))
-                lines.push('\\\t' + String(low ?? -1) + '\t' + String(high ?? -1));
+                yield '\\\t' + String(low ?? -1) + '\t' + String(high ?? -1) + '\n';
         }
-        return lines.length ? lines.join('\n') + '\n' : '';
+    }
+    function exportAudacityLabels(markers, extended = true, flattenText = false, alreadySorted = false, tagOptions = null) {
+        return Array.from(audacityExportRows(markers, extended, flattenText, alreadySorted, tagOptions)).join('');
     }
     // AUDACITY_LABEL_IO_END
     const csvHeader = ['record_type', 'id', 'type', 'start_seconds', 'end_seconds', 'frequency_hz', 'freq_min_hz', 'freq_max_hz', 'tag', 'tag_name', 'label', 'color', 'alpha', 'created_at', 'metadata_json', 'source_id', 'channel', 'recording_file', 'file_offset_seconds', 'raven_json', 'start_sample', 'end_sample', 'file_offset_samples', 'recording_fingerprint'];
@@ -5926,8 +5931,9 @@ self.onmessage = async ({ data: m }) => {
         const rows = format === 'json' ? jsonExportRows(header, exportedMarkers()) :
             csvExportRows(header, exportedMarkers(), spreadsheetSafe);
         return buildAnnotationBlob(rows, format === 'json' ? 'application/json' : 'text/csv;charset=utf-8', () => {
-            if (app.meta !== meta || app.loadEpoch !== epoch || revision !== app.annotationRevision)
-                throw Error('Annotations changed during serialization; retry.');
+            if (app.meta !== meta || app.loadEpoch !== epoch || revision !== app.annotationRevision ||
+                draft && (app.playing || app.importBusy || app.gesture || app.overview.active || document.hidden))
+                throw Error('Annotations changed or application became busy during serialization; retry.');
         }, draft ? null : count => status('Preparing ' + format.toUpperCase() + ' export… ' + Math.min(count, app.markers.size).toLocaleString()));
     }
     function chooseCSVEncoding() {
@@ -5956,6 +5962,8 @@ self.onmessage = async ({ data: m }) => {
                 tagOptions = await chooseExportTags(markerIndex().items);
                 if (!tagOptions || app.meta !== meta) return;
             }
+            const revision = app.annotationRevision;
+            const checkExport = () => { if (app.meta !== meta || app.annotationRevision !== revision) throw Error('Annotations changed during export; retry.'); };
             const base = app.file.name.replace(/\.[^.]+$/, '') +
                 (app.files.length > 1 ? '+' + (app.files.length - 1) + '-files' : '');
             if (format === 'txt') {
@@ -5973,7 +5981,7 @@ self.onmessage = async ({ data: m }) => {
                     blob = zipStoredFiles(entries);
                     name = base + '.audacity-labels.zip';
                 }
-                else text = exportAudacityLabels(markers, extended, flatten, true, tagOptions);
+                else blob = await buildAnnotationBlob(audacityExportRows(markers, extended, flatten, true, tagOptions), 'text/plain;charset=utf-8', checkExport);
             }
             else if (format === 'raven') {
                 const markers = markerIndex().items;
@@ -5981,7 +5989,7 @@ self.onmessage = async ({ data: m }) => {
                     Object.values(m.raven?.extras || {}).some(v => /[\t\r\n]/.test(v))) &&
                     !confirm('Raven selection tables require single-line tab-delimited fields. Replace tabs/newlines with spaces in the exported copy? JSON/CSV preserve the originals.'))
                     return;
-                text = exportRavenSelectionTable(markers, tagOptions);
+                blob = await buildAnnotationBlob(ravenExportRows(markers, tagOptions), 'text/plain;charset=utf-8', checkExport);
             }
             else blob = await annotationExportBlob(format, csvEncoding === 'safe', false, meta);
             if (!blob) {
@@ -5989,7 +5997,7 @@ self.onmessage = async ({ data: m }) => {
                 blob = new Blob([text], { type: mime });
             }
             name ||= base + (format === 'txt' ? '.labels.txt' : format === 'raven' ? '.Table.1.selections.txt' : '.annotations.' + format);
-            if (app.meta !== meta) return;
+            checkExport();
             downloadBlob(blob, name);
             // Text exports omit IDs, structured tags, styles and other metadata.
             if (format === 'json' || format === 'csv')
