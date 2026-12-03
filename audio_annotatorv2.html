@@ -50,6 +50,10 @@ JSON/CSV. File-relative Audacity labels can be assigned automatically from a
 matching filename or explicitly to a recording. Audacity exports can be one
 whole-timeline TXT or a single stored ZIP of per-recording TXT files; labels
 crossing file boundaries are split in those per-recording copies.
+Imports offer bracket-prefix extraction before keyword discovery; explicit extracted
+keys win over later keyword/batch rules. CSV offers raw and spreadsheet-safe formats.
+Horizontal scrolling scrubs time; annotation row double-click jumps; F2/Enter or Edit
+opens the label editor. The annotation table has an adjustable page size.
 Audacity/Raven exports optionally prefix labels with the current tag display name
 (default [Tag name] Label); a shared dialog offers Yes, No, optional brackets,
 and cancellation. Text flattening is confirmed for the final composed labels.
@@ -241,7 +245,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <section class="panel" aria-label="Annotation tools">
 <div class="row"><strong>Mode</strong><label><input type="radio" name="mode" value="navigate" checked> Navigate</label><label><input type="radio" name="mode" value="point"> Point</label><label><input type="radio" name="mode" value="time_range"> Time range</label><label><input type="radio" name="mode" value="frequency_range"> Frequency range</label></div>
 <div class="row"><label>Tag <input id="tagInput" type="text" maxlength="64" placeholder="Key"></label><label>Label <textarea id="labelInput" rows="1" maxlength="2000" placeholder="Optional note"></textarea></label><button id="addPointBtn" disabled>Add point at cursor</button><button id="undoBtn" disabled>Undo</button><button id="redoBtn" disabled>Redo</button><button id="clearBtn" disabled>Clear markers</button></div>
-<p class="hint">Wheel: pan · Ctrl/Cmd+wheel: time zoom · Alt+wheel: fine waveform amplitude / spectrogram frequency zoom · Shift+wheel: scrub · Shift+click: remove nearby · Hold an alphanumeric key while drawing to tag.</p>
+<p class="hint">Vertical wheel: pan · Horizontal scroll: scrub time · Ctrl/Cmd+wheel: time zoom · Alt+wheel: fine waveform amplitude / spectrogram frequency zoom · Shift+wheel: scrub · Shift+click: remove nearby · Hold an alphanumeric key while drawing to tag.</p>
 </section>
 <div class="plot-stack" id="plotStack" aria-label="Synchronized audio and label tracks">
 <div class="plot" id="wavePlot"><canvas id="waveCanvas" aria-hidden="true"></canvas><canvas id="waveOverlay" class="overlay" tabindex="0" aria-label="Waveform annotation surface"></canvas></div>
@@ -252,7 +256,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <div id="importSourceControls" class="row hint" aria-label="Imported label file spectrogram overlays" hidden></div>
 <section class="panel" aria-label="Annotation import and export">
 <div class="row"><strong>Annotations</strong><button id="exportJson" disabled>Export JSON</button><button id="exportCsv" disabled>Export CSV</button><button id="exportRaven" disabled>Export Raven TSV</button><button id="exportTxt" disabled>Export Audacity TXT</button><label>Audacity style <select id="audacityLabelStyle" aria-label="Audacity TXT export style"><option value="extended" selected>Extended (frequencies)</option><option value="standard">Standard (time only)</option></select></label><label>Audacity scope <select id="audacityExportScope" aria-label="Audacity TXT export recording scope"><option value="timeline" selected>Whole timeline</option><option value="per-file">One TXT per recording</option></select></label><label>Import <input id="importInput" type="file" multiple accept=".json,.csv,.txt,.tsv,application/json,text/csv,text/plain,text/tab-separated-values"></label><button id="importBtn" disabled>Import</button></div>
-<div class="row"><label>Filter <input id="markerFilter" type="search" placeholder="Tag, label or type"></label><label><input id="visibleOnly" type="checkbox"> Visible window only</label><span id="markerCount" class="grow">0 markers</span><button id="pagePrev">◀</button><span id="pageLabel">1 / 1</span><button id="pageNext">▶</button><label>Jump to page <input id="pageJump" type="number" min="1" value="1" step="1" style="width:75px" aria-label="Jump to annotation page"></label></div>
+<div class="row"><label>Filter <input id="markerFilter" type="search" placeholder="Tag, label or type"></label><label><input id="visibleOnly" type="checkbox"> Visible window only</label><span id="markerCount" class="grow">0 markers</span><button id="pagePrev">◀</button><span id="pageLabel">1 / 1</span><button id="pageNext">▶</button><label>Max rows <input id="maxRows" type="number" min="1" max="1000" value="100" step="1" style="width:80px" title="Maximum annotation rows per page (1–1000)"></label><label>Jump to page <input id="pageJump" type="number" min="1" value="1" step="1" style="width:75px" aria-label="Jump to annotation page"></label></div>
 <div class="row hint"><progress id="importProgress" max="1" value="0" hidden aria-label="Annotation import progress"></progress><button id="cancelImport" disabled>Cancel import</button><span id="tableStatus" role="status"></span></div>
 <div class="tableWrap"><table><thead><tr><th>Type</th><th>Time (s)</th><th>Frequency (Hz)</th><th>Recording / local time</th><th>Tag / label</th><th>Actions</th></tr></thead><tbody id="markerRows"></tbody></table></div>
 </section>
@@ -265,9 +269,25 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <details class="panel"><summary>Concatenating audio recordings</summary><p>Choose or drop several WAV/FLAC files to preview a naturally filename-sorted playlist. The dialog shows per-file duration, size, sample rate, format and channels; longer recordings have longer bars. Drag rows, use ↑/↓, sort again, or remove a row with ×. Concatenate includes retained current recordings and new ones; Replace uses only newly chosen recordings, replacing the old audio. Enter selects Replace (multiple new files become one timeline); Escape cancels. A single file in an empty annotator opens directly.</p><p>Audio is read from the original files on demand, never written to a combined recording. Concatenation requires the <strong>same native sample rate</strong> throughout to preserve exact samples, FFT frequency analysis and ultrasound; differently sampled recordings must be converted first. Different channel counts are allowed: physical channel indices remain fixed, absent channels display silence, and playback averages only present selected channels. Boundaries appear on each plot and in a proportional, clickable audio bar. Appending without reordering/removing old recordings retains their existing annotation times; rearranging the existing timeline requires confirmation before clearing unsaved annotations. No merged WAV/FLAC file is exported.</p></details>
 <details class="panel"><summary>Raven, Audacity, JSON and CSV across multiple recordings</summary>
 <p><strong>Raven Pro:</strong> Import a <code>*.selections.txt</code> or TSV selection table (including tables containing multiple <code>Begin File</code> values). The importer matches each audio filename case-insensitively, also accepting converted WAV/FLAC files with the same stem. <code>File Offset (s)</code> positions each selection inside its matched recording, regardless of the original Raven sound-window time and the order of the currently concatenated files. Unmatched filenames and their row counts are reported before import; those rows are not imported. If filenames are duplicated and ambiguous, the rows cannot be matched safely. Channel numbers are converted from Raven’s one-based numbering to this app’s zero-based markers. Notes and extra Raven annotation/measurement columns are preserved through JSON/CSV round trips. Export produces Raven’s seven required columns first, with filename, offset, Notes and other fields. Browser security prevents discovering the current files’ absolute paths, so newly exported <code>Begin Path</code> is blank unless the marker retained a matching original Raven path. All-channel markers are expanded into one Raven row per physical channel. Raven does not preserve tag colors or internal marker IDs; use JSON/CSV for full backups. This is Raven <em>Pro selection-table text</em>, not Raven Expedition’s separate <code>.raventable</code> JSON format.</p>
-<p><strong>Audacity:</strong> For a single recording’s label TXT, the import dialog automatically suggests a matching audio filename and lets you choose that recording’s local zero-based times. If the TXT has no matching name, it defaults to the whole concatenated timeline; change the dropdown to assign it to a particular recording. Extended TXT supports spectral frequency lines, while Standard exports times only. Export Whole timeline as one TXT, or choose One TXT per recording to download a single ZIP of appropriately named Audacity label files; time ranges crossing recording joins are split at the boundary. Audacity TXT cannot retain recording filenames within its content, channel metadata, tag styles or multiline labels.</p><p><strong>Tag names in text exports:</strong> When any marker has a tag name, both Audacity and Raven offer to prefix labels with the current display name (for example <code>[Click] Echolocation</code>), with optional brackets. No leaves labels unchanged; Cancel stops the export. These prefixes are ordinary label text when re-imported, not separate tag definitions. JSON/CSV retain structured tags.</p>
+<p><strong>Audacity:</strong> For a single recording’s label TXT, the import dialog automatically suggests a matching audio filename and lets you choose that recording’s local zero-based times. If the TXT has no matching name, it defaults to the whole concatenated timeline; change the dropdown to assign it to a particular recording. Extended TXT supports spectral frequency lines, while Standard exports times only. Export Whole timeline as one TXT, or choose One TXT per recording to download a single ZIP of appropriately named Audacity label files; time ranges crossing recording joins are split at the boundary. Audacity TXT cannot retain recording filenames within its content, channel metadata, tag styles or multiline labels.</p><p><strong>Tag names in text exports:</strong> When any marker has a tag name, both Audacity and Raven offer to prefix labels with the current display name (for example <code>[Click] Echolocation</code>), with optional brackets. No leaves labels unchanged; Cancel stops the export. On import, a first-stage dialog offers to restore leading bracketed prefixes as structured tags before the existing keyword recommendations. JSON/CSV retain structured tags.</p>
 <p><strong>JSON/CSV:</strong> These formats retain annotation IDs, channel scopes, tag definitions, source visibility, Raven custom columns and recording-relative offsets. Import automatically rebases labels when the same recordings are loaded in a different order or only a subset is loaded. Unmatched rows are explicitly listed and excluded. A selection crossing a changed file boundary is rejected instead of silently landing on the wrong audio. All imports use Merge, Replace or Stack and can be undone.</p>
 </details>
+<dialog id="bracketImportDialog" aria-labelledby="bracketImportTitle">
+<h2 id="bracketImportTitle">Import bracketed tag names?</h2>
+<p class="hint">Select prefixes to convert to structured tags. Edit the suggested tag key if needed. Selected prefixes are removed before keyword discovery; unselected prefixes stay in the label. Existing structured tags are preserved.</p>
+<div class="row"><button type="button" id="bracketAll">Check all</button><button type="button" id="bracketNone">Uncheck all</button><label>Filter <input id="bracketFilter" type="search"></label><span id="bracketCount" role="status"></span></div>
+<div id="bracketRows" style="max-height:45vh;overflow:auto"></div>
+<div class="row"><button type="button" id="bracketPrev">◀</button><span id="bracketPage"></span><button type="button" id="bracketNext">▶</button></div>
+<p id="bracketError" role="alert" style="color:#a32222"></p>
+<div class="row import-actions"><button type="button" id="bracketYes">Yes — import checked</button><button type="button" id="bracketNo">No — keep label text</button><button type="button" id="bracketCancel">Cancel import</button></div>
+</dialog>
+<dialog id="csvExportDialog" aria-labelledby="csvExportTitle">
+<h2 id="csvExportTitle">Choose CSV format</h2>
+<p><strong>Raw:</strong> exact text values for Python, Julia and other data tools. Spreadsheet apps may execute formulas or convert text into dates/numbers.</p>
+<p><strong>Spreadsheet-safe:</strong> existing apostrophe-prefixed text encoding for spreadsheet use. Both formats re-import here.</p>
+<div class="row import-actions"><button type="button" id="csvRaw">Raw (default)</button><button type="button" id="csvSafe">Spreadsheet-safe</button><button type="button" id="csvCancel">Cancel</button></div>
+<p class="hint">Enter = Raw · Escape = Cancel</p>
+</dialog>
 <dialog id="exportTagDialog" aria-labelledby="exportTagTitle">
 <h2 id="exportTagTitle">Include tag names in exported labels?</h2>
 <p id="exportTagDescription">Use the current tag display name before each label. Markers without a tag name are unchanged.</p>
@@ -1967,7 +1987,7 @@ self.onmessage = async ({ data: m }) => {
 (() => {
     const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), finite = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
     const MAX_MARKERS = 1000000, HISTORY_BYTES = 256 * 1048576, MAX_IMPORT_BYTES = 256 * 1048576;
-    const app = { file: null, files: [], meta: null, loadEpoch: 0, analysis: null, playback: null, start: 0, span: 10, cursor: 0, playing: false, playEpoch: 0, context: null, gain: null, analyser: null, nodes: new Set(), segments: [], nextPosition: 0, nextWhen: 0, pumpBusy: false, renderSerial: 0, renderTimer: 0, refineTimer: 0, renderFrame: 0, renderTarget: null, prefetchTimer: 0, prefetchTarget: null, zoomHint: null, renderCache: [], renderCacheBytes: 0, lastRender: null, renderPending: false, markers: new Map(), tags: new Map(), selected: null, undo: [], redo: [], historyBytes: 0, dirty: false, page: 0, markerVersion: 0, markerIndex: null, filteredIndices: new Map(), tableCache: null, overlayLayers: {}, annotationViews: new Map(), importSources: new Map(), spectralOverlayVisibility: new Map(), sourceVersion: 0, trackHeights: new Map(), resizeObserver: null, plotRenderTimer: 0, tableTimer: 0, tableSerial: 0, importBusy: false, importSerial: 0, held: null, gesture: null, overview: { active: false, progress: 0 }, overviewBatch: null, viewChannel: 0, overviewRequest: 0, audioFilter: null, filterSerial: 0, filterUpdating: false, filterQueued: false, filterResumePlayback: false, filterTaps: 0, selectedChannels: new Set([0]), selectedWaveChannels: new Set([0]), selectedSpecChannels: new Set([0]), secondaryViews: new Map(), secondaryFrameCounter: 0, secondaryAnalysis: null, secondaryRunning: false, secondaryCancelPending: false, secondarySerial: 0, secondaryTimer: 0, visibleSecondary: new Set(), secondaryObserver: null, focusSerial: 0 };
+    const app = { file: null, files: [], meta: null, loadEpoch: 0, analysis: null, playback: null, start: 0, span: 10, cursor: 0, playing: false, playEpoch: 0, context: null, gain: null, analyser: null, nodes: new Set(), segments: [], nextPosition: 0, nextWhen: 0, pumpBusy: false, renderSerial: 0, renderTimer: 0, refineTimer: 0, renderFrame: 0, renderTarget: null, prefetchTimer: 0, prefetchTarget: null, zoomHint: null, renderCache: [], renderCacheBytes: 0, lastRender: null, renderPending: false, markers: new Map(), tags: new Map(), selected: null, undo: [], redo: [], historyBytes: 0, dirty: false, page: 0, pageSize: 100, markerVersion: 0, markerIndex: null, filteredIndices: new Map(), tableCache: null, overlayLayers: {}, annotationViews: new Map(), importSources: new Map(), spectralOverlayVisibility: new Map(), sourceVersion: 0, trackHeights: new Map(), resizeObserver: null, plotRenderTimer: 0, tableTimer: 0, tableSerial: 0, importBusy: false, importSerial: 0, held: null, gesture: null, overview: { active: false, progress: 0 }, overviewBatch: null, viewChannel: 0, overviewRequest: 0, audioFilter: null, filterSerial: 0, filterUpdating: false, filterQueued: false, filterResumePlayback: false, filterTaps: 0, selectedChannels: new Set([0]), selectedWaveChannels: new Set([0]), selectedSpecChannels: new Set([0]), secondaryViews: new Map(), secondaryFrameCounter: 0, secondaryAnalysis: null, secondaryRunning: false, secondaryCancelPending: false, secondarySerial: 0, secondaryTimer: 0, visibleSecondary: new Set(), secondaryObserver: null, focusSerial: 0 };
     const workerURL = URL.createObjectURL(new Blob([$('audio-worker').textContent], { type: 'text/javascript' }));
     class RPC {
         constructor() {
@@ -4372,10 +4392,10 @@ self.onmessage = async ({ data: m }) => {
         $('tableStatus').textContent = '';
         $('markerRows').removeAttribute('aria-busy');
         const rows = app.tableCache.rows;
-        const pages = Math.max(1, Math.ceil(rows.length / 100));
+        const pages = Math.max(1, Math.ceil(rows.length / app.pageSize));
         app.page = clamp(app.page, 0, pages - 1);
         $('markerCount').textContent = app.markers.size.toLocaleString() + ' loaded · ' + rows.length.toLocaleString() + ' matching · ' +
-            (rows.length ? (app.page * 100 + 1).toLocaleString() + '–' + Math.min(rows.length, (app.page + 1) * 100).toLocaleString() : '0') + ' on this page';
+            (rows.length ? (app.page * app.pageSize + 1).toLocaleString() + '–' + Math.min(rows.length, (app.page + 1) * app.pageSize).toLocaleString() : '0') + ' on this page';
         $('pageLabel').textContent = (app.page + 1) + ' / ' + pages;
         $('pageJump').max = String(pages);
         if (document.activeElement !== $('pageJump'))
@@ -4383,10 +4403,14 @@ self.onmessage = async ({ data: m }) => {
         $('pagePrev').disabled = app.page === 0;
         $('pageNext').disabled = app.page === pages - 1;
         const fragment = document.createDocumentFragment();
-        for (const m of rows.slice(app.page * 100, (app.page + 1) * 100)) {
+        for (const m of rows.slice(app.page * app.pageSize, (app.page + 1) * app.pageSize)) {
             const tr = document.createElement('tr');
             tr.dataset.id = m.id;
-            tr.title = m.channel == null ? 'All channels' : channelName(m.channel) + ' only';
+            tr.title = (m.channel == null ? 'All channels' : channelName(m.channel) + ' only') + ' · Double-click to go to marker';
+            tr.addEventListener('dblclick', event => {
+                if (event.target.closest('button,input,textarea,select,a')) return;
+                event.preventDefault(); selectMarker(m.id, true);
+            });
             if (m.id === app.selected)
                 tr.className = 'selected';
             for (const text of [m.type.replaceAll('_', ' '), m.type === 'point' ? fmt(m.start) : fmt(m.start) + ' – ' + fmt(m.end), markerFrequencyText(m)]) {
@@ -4402,15 +4426,11 @@ self.onmessage = async ({ data: m }) => {
             const desc = document.createElement('td'), swatch = document.createElement('span');
             desc.className = 'marker-description';
             desc.tabIndex = 0;
-            desc.title = 'Double-click to edit tag and label';
+            desc.title = 'Double-click to go; F2 or Enter to edit tag and label';
             desc.setAttribute('aria-label', 'Edit tag and label for marker ' + m.id);
-            desc.addEventListener('dblclick', event => {
-                event.preventDefault();
-                openInlineMarkerEditor(m.id, event.clientX, event.clientY);
-            });
             desc.addEventListener('keydown', event => {
                 if (event.key === 'F2' || event.key === 'Enter') {
-                    event.preventDefault();
+                    event.preventDefault(); event.stopPropagation();
                     const rect = desc.getBoundingClientRect();
                     openInlineMarkerEditor(m.id, rect.left + 22, rect.top + rect.height / 2);
                 }
@@ -4420,7 +4440,7 @@ self.onmessage = async ({ data: m }) => {
             desc.append(swatch, document.createTextNode((m.tag ? '[' + m.tag + '] ' + styleFor(m).name + ' ' : '') + m.label));
             tr.append(desc);
             const actions = document.createElement('td');
-            actions.append(button('Select', () => selectMarker(m.id), 'Select marker'), document.createTextNode(' '), button('Go', () => selectMarker(m.id, true), 'Jump to marker'), document.createTextNode(' '), button('×', () => removeMarker(m.id), 'Delete marker'));
+            actions.append(button('Select', () => selectMarker(m.id), 'Select marker'), document.createTextNode(' '), button('Go', () => selectMarker(m.id, true), 'Jump to marker'), document.createTextNode(' '), button('Edit', () => { const rect = desc.getBoundingClientRect(); openInlineMarkerEditor(m.id, rect.left + 22, rect.top + rect.height / 2); }, 'Edit tag and label'), document.createTextNode(' '), button('×', () => removeMarker(m.id), 'Delete marker'));
             tr.append(actions);
             fragment.append(tr);
         }
@@ -4959,15 +4979,15 @@ self.onmessage = async ({ data: m }) => {
     // AUDACITY_LABEL_IO_END
     const csvHeader = ['record_type', 'id', 'type', 'start_seconds', 'end_seconds', 'frequency_hz', 'freq_min_hz', 'freq_max_hz', 'tag', 'tag_name', 'label', 'color', 'alpha', 'created_at', 'metadata_json', 'source_id', 'channel', 'recording_file', 'file_offset_seconds', 'raven_json'];
     const csvCell = value => '"' + String(value ?? '').replaceAll('"', '""') + '"';
-    function exportCSV() {
-        const data = exportObject(), metadata = { ...data, csvTextEncoding: 'apostrophe-prefix' };
+    function exportCSV(spreadsheetSafe = true) {
+        const data = exportObject(), metadata = { ...data, csvTextEncoding: spreadsheetSafe ? 'apostrophe-prefix' : 'raw' };
         delete metadata.markers;
         const row = Array(csvHeader.length).fill('');
         row[0] = 'metadata';
         row[14] = JSON.stringify(metadata);
         const lines = [csvHeader.map(csvCell).join(','), row.map(csvCell).join(',')];
         for (const m of data.markers) {
-            const text = v => "'" + v;
+            const text = v => (spreadsheetSafe ? "'" : '') + String(v ?? '');
             lines.push(['marker', text(m.id), m.type, m.start, m.end, m.frequency, m.freqMin, m.freqMax, text(m.tag), text(m.tagName), text(m.label), m.color, m.alpha, text(m.createdAt), '', text(m.sourceId || ''), m.channel,
                 text(m.recordingFile), m.fileOffsetSeconds, text(m.raven ? JSON.stringify(m.raven) : '')].map(csvCell).join(','));
         }
@@ -5259,8 +5279,9 @@ self.onmessage = async ({ data: m }) => {
             const item = data.markers[i];
             // Whole-file tag is a fallback. First matching (top-priority) keyword
             // overrides it; a no-options import preserves every original tag.
-            let tag = plan.baseTag ? plan.baseTag.key : item.tag;
-            if (plan.rules.length) {
+            const bracketTag = data.bracketMarkerIds?.has(item.id);
+            let tag = !bracketTag && plan.baseTag ? plan.baseTag.key : item.tag;
+            if (!bracketTag && plan.rules.length) {
                 const terms = needsInsensitiveWords ? importLabelTerms(item.label) : null;
                 const caseTerms = needsSensitiveWords ? importLabelTerms(item.label, true) : null;
                 for (const rule of plan.rules) {
@@ -5301,6 +5322,104 @@ self.onmessage = async ({ data: m }) => {
             (plan.definitions.size ? ' using ' + plan.definitions.size + ' selected tag(s).' : '.') + ' Undo is available.');
         return true;
     }
+    // Only an initial [name] followed by whitespace or end-of-label is a
+    // candidate. Never interpret literal interior brackets or existing tags.
+    function bracketedLabel(marker) {
+        if (marker.tag) return null;
+        const match = /^\[([^\[\]\r\n]{1,256})\](?:[ \t]+|$)/.exec(marker.label);
+        return match && match[1].trim() ? { name: match[1], label: marker.label.slice(match[0].length) } : null;
+    }
+    async function discoverBracketTags(data, epoch, serial) {
+        const names = new Map(), existing = new Map([...app.tags, ...data.tags]), byName = new Map();
+        for (const [key, def] of existing) if (!byName.has(def.name)) byName.set(def.name, key);
+        for (let i = 0; i < data.markers.length; i++) {
+            const hit = bracketedLabel(data.markers[i]);
+            if (hit) {
+                if (!names.has(hit.name)) names.set(hit.name, { name: hit.name, count: 0, checked: true, key: '' });
+                names.get(hit.name).count++;
+            }
+            if (i && (i & 8191) === 0) { await yieldUI(); checkImport(epoch, serial); }
+        }
+        const used = new Set(existing.keys());
+        for (const entry of names.values()) {
+            if (byName.has(entry.name)) { entry.key = byName.get(entry.name); continue; }
+            const base = entry.name.trim().slice(0, 64);
+            let key = base, n = 2;
+            while (used.has(key)) { const suffix = '-' + n++; key = base.slice(0, 64 - suffix.length) + suffix; }
+            used.add(key); entry.key = key;
+        }
+        return [...names.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    }
+    function chooseBracketTags(entries) {
+        const dialog = $('bracketImportDialog'), filter = $('bracketFilter'), root = $('bracketRows');
+        const error = $('bracketError'), yes = $('bracketYes'), no = $('bracketNo'), cancel = $('bracketCancel');
+        let page = 0, matches = entries, checked = entries.length;
+        filter.value = ''; error.textContent = '';
+        const count = () => { $('bracketCount').textContent = checked.toLocaleString() + ' / ' + entries.length.toLocaleString() + ' checked'; };
+        const render = () => {
+            const pages = Math.max(1, Math.ceil(matches.length / 100));
+            page = clamp(page, 0, pages - 1);
+            $('bracketPage').textContent = (page + 1) + ' / ' + pages;
+            $('bracketPrev').disabled = page === 0; $('bracketNext').disabled = page === pages - 1;
+            const frag = document.createDocumentFragment();
+            for (const item of matches.slice(page * 100, (page + 1) * 100)) {
+                const row = document.createElement('div'); row.className = 'row';
+                const label = document.createElement('label'); label.className = 'grow';
+                const box = document.createElement('input'); box.type = 'checkbox'; box.checked = item.checked;
+                box.addEventListener('change', () => { checked += box.checked ? 1 : -1; item.checked = box.checked; key.disabled = !item.checked; count(); });
+                label.append(box, document.createTextNode('[' + item.name + '] · ' + item.count.toLocaleString()));
+                const key = document.createElement('input'); key.type = 'text'; key.maxLength = 64; key.value = item.key; key.disabled = !item.checked;
+                key.setAttribute('aria-label', 'Tag key for ' + item.name);
+                key.addEventListener('input', () => { item.key = key.value; error.textContent = ''; });
+                row.append(label, key); frag.append(row);
+            }
+            root.replaceChildren(frag); count();
+        };
+        const all = value => { for (const item of entries) item.checked = value; checked = value ? entries.length : 0; render(); };
+        const onAll = () => all(true), onNone = () => all(false);
+        const onFilter = () => { const q = filter.value.toLowerCase(); matches = entries.filter(x => x.name.toLowerCase().includes(q) || x.key.toLowerCase().includes(q)); page = 0; render(); };
+        const prev = () => { page--; render(); }, next = () => { page++; render(); };
+        return new Promise(resolve => {
+            const handlers = [['bracketAll','click',onAll], ['bracketNone','click',onNone], ['bracketFilter','input',onFilter],
+                ['bracketPrev','click',prev], ['bracketNext','click',next], ['bracketYes','click',accept],
+                ['bracketNo','click',decline], ['bracketCancel','click',abort]];
+            function finish(value) {
+                for (const [id, event, cb] of handlers) $(id).removeEventListener(event, cb);
+                dialog.removeEventListener('cancel', escape); dialog.close(); root.replaceChildren(); resolve(value);
+            }
+            function accept() {
+                const selected = new Map(), keys = new Set();
+                for (const item of entries) if (item.checked) {
+                    const key = item.key.trim();
+                    if (!key || key.length > 64) { error.textContent = 'Every checked prefix needs a tag key (1–64 characters).'; return; }
+                    keys.add(key); selected.set(item.name, key);
+                }
+                if (keys.size > 2000) { error.textContent = 'Select at most 2,000 distinct tag keys.'; return; }
+                finish(selected);
+            }
+            function decline() { finish(new Map()); }
+            function abort() { finish(null); }
+            function escape(e) { e.preventDefault(); abort(); }
+            for (const [id, event, cb] of handlers) $(id).addEventListener(event, cb);
+            dialog.addEventListener('cancel', escape);
+            render(); dialog.showModal(); yes.focus();
+        });
+    }
+    async function applyBracketTags(data, selected, epoch, serial) {
+        if (!selected.size) return;
+        const protectedIds = new Set();
+        for (let i = 0; i < data.markers.length; i++) {
+            const marker = data.markers[i], hit = bracketedLabel(marker), key = hit && selected.get(hit.name);
+            if (key) {
+                if (!data.tags.has(key)) data.tags.set(key, app.tags.get(key) || { ...tagDefinition(key), name: hit.name });
+                data.markers[i] = { ...marker, tag: key, label: hit.label };
+                protectedIds.add(marker.id);
+            }
+            if (i && (i & 8191) === 0) { await yieldUI(); checkImport(epoch, serial); }
+        }
+        if (data.tags.size > 2000) throw Error('Too many tag definitions after bracket extraction.');
+        data.bracketMarkerIds = protectedIds;
+    }
     async function importFile(file) {
         if (!app.meta) throw Error('Load the matching audio before importing annotations.');
         if (app.importBusy) throw Error('An annotation import is already in progress.');
@@ -5335,8 +5454,20 @@ self.onmessage = async ({ data: m }) => {
                 Number(meta.frames) !== app.meta.frames);
             // A file can contain unused tag definitions but no tagged labels.
             // Suggest keywords whenever its actual annotations are untagged.
+            const brackets = await discoverBracketTags(data, epoch, serial);
+            checkImport(epoch, serial);
+            if (brackets.length) {
+                $('importProgress').hidden = true; $('cancelImport').disabled = true;
+                const selected = await chooseBracketTags(brackets);
+                checkImport(epoch, serial);
+                if (selected === null) { status('Cancelled import of ' + file.name + '.'); return false; }
+                $('importProgress').hidden = false; $('cancelImport').disabled = false;
+                await applyBracketTags(data, selected, epoch, serial);
+            }
             const hasTaggedLabels = data.markers.some(marker => !!marker.tag);
-            const keywords = hasTaggedLabels ? null : await suggestImportKeywords(data.markers, epoch, serial);
+            // Force stage two after a bracket prompt, even when stage one
+            // populated structured tags; scan the cleaned label texts.
+            const keywords = hasTaggedLabels && !brackets.length ? null : await suggestImportKeywords(data.markers, epoch, serial);
             checkImport(epoch, serial);
             $('importProgress').hidden = true;
             $('cancelImport').disabled = true; // Modal has Cancel / Escape.
@@ -5473,10 +5604,27 @@ self.onmessage = async ({ data: m }) => {
             yes.focus();
         });
     }
+    function chooseCSVEncoding() {
+        const dialog = $('csvExportDialog'), raw = $('csvRaw'), safe = $('csvSafe'), cancel = $('csvCancel');
+        if (dialog.open) return Promise.resolve(null);
+        return new Promise(resolve => {
+            const finish = value => {
+                raw.removeEventListener('click', onRaw); safe.removeEventListener('click', onSafe);
+                cancel.removeEventListener('click', onCancel); dialog.removeEventListener('cancel', escape);
+                dialog.removeEventListener('keydown', key); dialog.close(); resolve(value);
+            };
+            const onRaw = () => finish('raw'), onSafe = () => finish('safe'), onCancel = () => finish(null);
+            const escape = e => { e.preventDefault(); onCancel(); };
+            const key = e => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing && e.target !== safe && e.target !== cancel) { e.preventDefault(); if (!e.repeat) onRaw(); } };
+            raw.addEventListener('click', onRaw); safe.addEventListener('click', onSafe); cancel.addEventListener('click', onCancel);
+            dialog.addEventListener('cancel', escape); dialog.addEventListener('keydown', key); dialog.showModal(); raw.focus();
+        });
+    }
     async function downloadAnnotations(format) {
         try {
-            let text, blob, name, tagOptions = null;
+            let text, blob, name, tagOptions = null, csvEncoding = null;
             const meta = app.meta;
+            if (format === 'csv') { csvEncoding = await chooseCSVEncoding(); if (!csvEncoding || app.meta !== meta) return; }
             if (format === 'txt' || format === 'raven') {
                 if ($('exportTagDialog').open) return;
                 tagOptions = await chooseExportTags(markerIndex().items);
@@ -5509,7 +5657,7 @@ self.onmessage = async ({ data: m }) => {
                     return;
                 text = exportRavenSelectionTable(markers, tagOptions);
             }
-            else text = format === 'json' ? JSON.stringify(exportObject(), null, 2) : exportCSV();
+            else text = format === 'json' ? JSON.stringify(exportObject(), null, 2) : exportCSV(csvEncoding === 'safe');
             if (!blob) {
                 const mime = format === 'json' ? 'application/json' : format === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8';
                 blob = new Blob([text], { type: mime });
@@ -5758,7 +5906,19 @@ self.onmessage = async ({ data: m }) => {
             e.preventDefault();
             if (app.gesture)
                 cancelGesture();
-            const p = canvasPoint(e, canvas), delta = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? p.g.h : 1);
+            const p = canvasPoint(e, canvas), horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+            const delta = (horizontal ? e.deltaX : e.deltaY) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? (horizontal ? p.g.w : p.g.h) : 1);
+            // Horizontal wheel/trackpad gestures scrub the playhead and keep the
+            // same screen-relative position where possible. Vertical wheel still pans.
+            if (horizontal && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                const oldCursor = app.cursor, next = clamp(oldCursor + delta / Math.max(1, p.g.w) * app.span, 0, app.meta.duration);
+                if (app.playing) pause();
+                app.cursor = next;
+                setView(app.start + next - oldCursor, app.span);
+                if (next < app.start || next > app.start + app.span) setView(next - app.span / 2, app.span);
+                updateTransport(); paintOverlays();
+                return;
+            }
             if (e.ctrlKey || e.metaKey)
                 zoom(Math.exp(clamp(delta * .002, -1, 1)), p.time);
             else if (e.altKey && !isSpec && !trackId) {
@@ -6023,7 +6183,7 @@ self.onmessage = async ({ data: m }) => {
         $('importKeywordSummary').textContent = nonempty.toLocaleString() + ' non-empty labels · ' +
             (keywords ? keywords.suggestions.length + ' frequent candidate(s).' :
                 'already-tagged labels; automatic suggestions are skipped.') +
-            ' Coverage is measured across all non-empty labels.';
+            ' Coverage is measured across all non-empty labels.' + (data.bracketMarkerIds?.size ? ' ' + data.bracketMarkerIds.size.toLocaleString() + ' bracket-tagged labels keep their explicit tags; keyword/batch rules affect other labels.' : '');
         const coverageCache = new Map();
         const cacheKey = (term, sensitive) => (sensitive ? 's:' : 'i:') + term.trim().normalize('NFKC');
         const coverageText = count => count.toLocaleString() + ' (' +
@@ -6307,6 +6467,7 @@ self.onmessage = async ({ data: m }) => {
     handle('tagFilter', 'input', renderTags);
     handle('pagePrev', 'click', () => { app.page--; renderMarkerTable(); });
     handle('pageNext', 'click', () => { app.page++; renderMarkerTable(); });
+    handle('maxRows', 'change', () => { const first = app.page * app.pageSize; app.pageSize = clamp(Math.floor(finite($('maxRows').value, 100)) || 100, 1, 1000); $('maxRows').value = String(app.pageSize); app.page = Math.floor(first / app.pageSize); renderMarkerTable(); });
     handle('pageJump', 'change', () => { app.page = Math.max(0, Math.floor(finite($('pageJump').value, 1)) - 1); renderMarkerTable(); $('pageJump').value = String(app.page + 1); });
     handle('deleteMarker', 'click', () => removeMarker(app.selected));
     handle('saveMarker', 'click', () => {
@@ -6327,7 +6488,7 @@ self.onmessage = async ({ data: m }) => {
     });
     const editing = target => target instanceof HTMLElement && (target.matches('textarea,select,input:not([type=radio]):not([type=checkbox]):not([type=file])') || target.isContentEditable);
     document.addEventListener('keydown', e => {
-        if (editing(e.target) || !app.meta || (e.target instanceof HTMLElement && e.target.matches('button,input[type=radio],input[type=checkbox],input[type=file]') && [' ', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)))
+        if (document.querySelector('dialog[open]') || editing(e.target) || !app.meta || (e.target instanceof HTMLElement && e.target.matches('button,input[type=radio],input[type=checkbox],input[type=file]') && [' ', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)))
             return;
         const mod = e.ctrlKey || e.metaKey;
         try {
