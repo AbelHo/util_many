@@ -122,6 +122,7 @@ with sync_playwright() as p:
 
     with page.expect_download() as event:
         page.locator('#exportJson').click()
+        page.locator('#jsonExportYes').click()
     exported = json.loads(event.value.path().read_text(encoding='utf-8'))
     assert len(exported['sources']) == 3
     assert {m['sourceId'] for m in exported['markers']} == {s['id'] for s in exported['sources']}
