@@ -5060,92 +5060,146 @@ self.onmessage = async ({ data: m }) => {
         const data = exportObject();
         return Array.from(csvExportRows(data, data.markers, spreadsheetSafe)).join('');
     }
-    async function parseCSV(text) {
-        text = text.replace(/^\uFEFF/, '');
-        const rows = [];
-        let row = [], field = '', quoted = false, closed = false;
-        for (let i = 0; i < text.length; i++) {
-            const c = text[i];
-            if (quoted) {
-                if (c === '"') {
-                    if (text[i + 1] === '"') {
-                        field += '"';
-                        i++;
+    async function* annotationTextChunks(input, epoch = app.loadEpoch, serial = app.importSerial) {
+        const isText = typeof input === 'string', size = isText ? input.length : input.size;
+        const decoder = new TextDecoder('utf-8', { fatal: true }), chunkSize = 256 * 1024;
+        for (let at = 0; at < size; at += chunkSize) {
+            checkImport(epoch, serial);
+            const final = at + chunkSize >= size;
+            let chunk = isText ? input.slice(at, at + chunkSize) :
+                decoder.decode(await input.slice(at, at + chunkSize).arrayBuffer(), { stream: !final });
+            if (!at) chunk = chunk.replace(/^\uFEFF/, '');
+            yield chunk;
+            await yieldUI(); checkImport(epoch, serial);
+        }
+    }
+    // CSV parser carries quote/CRLF state across slices, including escaped
+    // quotes split at a chunk boundary. Only one small batch of rows is retained.
+    async function* parseCSVRows(input) {
+        let row = [], field = '', quoted = false, closed = false, skipLF = false, count = 0;
+        for await (const chunk of annotationTextChunks(input)) {
+            const batch = [];
+            for (const c of chunk) {
+                if (skipLF) { skipLF = false; if (c === '\n') continue; }
+                if (quoted) {
+                    if (c === '"') { quoted = false; closed = true; }
+                    else field += c;
+                } else if (c === '"') {
+                    if (closed) { field += '"'; quoted = true; closed = false; }
+                    else if (field) throw Error('Malformed CSV quote.');
+                    else quoted = true;
+                } else if (c === ',' || c === '\r' || c === '\n') {
+                    row.push(field); field = ''; closed = false;
+                    if (c !== ',') {
+                        if (row.some(x => x !== '')) { batch.push(row); count++; }
+                        row = []; skipLF = c === '\r';
+                        if (count > MAX_MARKERS + 2) throw Error('Too many CSV rows.');
                     }
-                    else {
-                        quoted = false;
-                        closed = true;
-                    }
-                }
-                else
+                } else {
+                    if (closed) throw Error('Unexpected text after CSV quote.');
                     field += c;
+                }
             }
-            else if (c === '"') {
-                if (field || closed)
-                    throw Error('Malformed CSV quote.');
-                quoted = true;
-            }
-            else if (c === ',') {
-                row.push(field);
-                field = '';
-                closed = false;
-            }
-            else if (c === '\n' || c === '\r') {
-                if (c === '\r' && text[i + 1] === '\n')
-                    i++;
-                row.push(field);
-                if (row.some(x => x !== ''))
-                    rows.push(row);
-                row = [];
-                field = '';
-                closed = false;
-            }
-            else {
-                if (closed)
-                    throw Error('Unexpected text after CSV quote.');
-                field += c;
-            }
-            if (rows.length > MAX_MARKERS + 2)
-                throw Error('Too many CSV rows.');
-            if (i && (i & 262143) === 0) {
-                status('Reading CSV… ' + rows.length.toLocaleString() + ' rows');
-                await yieldUI();
-            }
+            if (batch.length) yield batch;
+            status('Reading CSV… ' + count.toLocaleString() + ' rows');
         }
-        if (quoted)
-            throw Error('Unterminated CSV quoted field.');
-        if (field || row.length) {
+        if (quoted) throw Error('Unterminated CSV quoted field.');
+        if (field || row.length || closed) {
             row.push(field);
-            rows.push(row);
+            if (row.some(x => x !== '')) {
+                if (++count > MAX_MARKERS + 2) throw Error('Too many CSV rows.');
+                yield [row];
+            }
         }
+    }
+    async function parseCSV(text) {
+        const rows = [];
+        for await (const batch of parseCSVRows(text)) for (const row of batch) rows.push(row);
         return rows;
     }
+    // Streaming top-level JSON object parser for large native backups. Parse
+    // individual marker objects with JSON.parse, not one huge document string.
+    async function parseLargeAnnotationJSON(input) {
+        const data = Object.create(null), seen = new Set();
+        let state = 'open', key = '', token = '', quoted = false, escaped = false, depth = 0, allowEnd = true;
+        const reset = () => { token = ''; quoted = false; escaped = false; depth = 0; };
+        const scan = c => {
+            token += c;
+            if (quoted) {
+                if (escaped) escaped = false;
+                else if (c === '\\') escaped = true;
+                else if (c === '"') quoted = false;
+            } else if (c === '"') quoted = true;
+            else if (c === '[' || c === '{') depth++;
+            else if (c === ']' || c === '}') { if (--depth < 0) throw Error('Malformed annotation JSON nesting.'); }
+        };
+        const fail = () => { throw Error('Malformed annotation JSON.'); };
+        for await (const chunk of annotationTextChunks(input)) {
+            for (const c of chunk) {
+                const ws = c === ' ' || c === '\r' || c === '\n' || c === '\t';
+                if (state === 'open') { if (ws) continue; if (c !== '{') fail(); state = 'key'; }
+                else if (state === 'key') {
+                    if (ws) continue;
+                    if (c === '}' && allowEnd) { state = 'done'; continue; }
+                    if (c !== '"') fail();
+                    reset(); scan(c); state = 'keyString';
+                } else if (state === 'keyString') {
+                    scan(c);
+                    if (!quoted) {
+                        key = JSON.parse(token); reset();
+                        if (seen.has(key) || ['__proto__','constructor','prototype'].includes(key)) fail();
+                        seen.add(key); state = 'colon';
+                    }
+                } else if (state === 'colon') {
+                    if (ws) continue; if (c !== ':') fail(); state = 'value';
+                } else if (state === 'value') {
+                    if (ws) continue; reset();
+                    if (key === 'markers') {
+                        if (c !== '[') fail();
+                        data.markers = []; state = 'markerStart'; allowEnd = true;
+                    } else { scan(c); state = 'valueScan'; }
+                } else if (state === 'valueScan') {
+                    if (!quoted && depth === 0 && (c === ',' || c === '}')) {
+                        data[key] = JSON.parse(token); reset();
+                        state = c === '}' ? 'done' : 'key'; allowEnd = false;
+                    } else scan(c);
+                } else if (state === 'markerStart') {
+                    if (ws) continue;
+                    if (c === ']' && allowEnd) { state = 'afterMarkers'; continue; }
+                    if (c !== '{') fail();
+                    reset(); scan(c); state = 'markerScan';
+                } else if (state === 'markerScan') {
+                    if (!quoted && depth === 0 && (c === ',' || c === ']')) {
+                        data.markers.push(JSON.parse(token)); reset();
+                        if (data.markers.length > MAX_MARKERS) throw Error('Too many markers.');
+                        state = c === ']' ? 'afterMarkers' : 'markerStart'; allowEnd = false;
+                    } else scan(c);
+                } else if (state === 'afterMarkers') {
+                    if (ws) continue;
+                    if (c === '}') state = 'done';
+                    else if (c === ',') { state = 'key'; allowEnd = false; }
+                    else fail();
+                } else if (state === 'done' && !ws) fail();
+            }
+            status('Reading JSON… ' + (data.markers?.length || 0).toLocaleString() + ' annotations');
+        }
+        if (state !== 'done') fail();
+        return data;
+    }
     async function parseImport(text, format, exactPlaylist = false) {
-        if (text.length > MAX_IMPORT_BYTES)
+        const size = typeof text === 'string' ? text.length : text.size;
+        if (size > MAX_IMPORT_BYTES && !exactPlaylist)
             throw Error('Annotation text exceeds the import memory limit.');
         let data;
         if (format === 'json')
-            data = JSON.parse(text.replace(/^\uFEFF/, ''));
+            data = size >= 8 * 1048576 ? await parseLargeAnnotationJSON(text) :
+                JSON.parse((typeof text === 'string' ? text : await text.text()).replace(/^\uFEFF/, ''));
         else {
-            const rows = await parseCSV(text);
-            if (!rows.length)
-                throw Error('Empty CSV.');
-            const header = rows.shift(), col = name => header.indexOf(name);
-            if (new Set(header).size !== header.length || csvHeader.slice(0, 15).some(h => col(h) < 0))
-                throw Error('CSV needs the Audio Annotator v2 column headers.');
-            const metadataRows = rows.filter(r => r[col('record_type')] === 'metadata');
-            if (metadataRows.length !== 1)
-                throw Error('CSV requires exactly one metadata row.');
-            data = JSON.parse(metadataRows[0][col('metadata_json')]);
-            data.markers = [];
-            for (const row of rows) {
-                if (row.length !== header.length)
-                    throw Error('CSV row has the wrong number of columns.');
-                const get = k => row[col(k)], record = get('record_type');
-                if (record === 'metadata')
-                    continue;
-                if (record !== 'marker')
-                    throw Error('Unknown CSV record type.');
+            let header = null, columns = null;
+            const earlyRows = [];
+            const col = name => columns.has(name) ? columns.get(name) : -1;
+            const appendMarker = row => {
+                const get = k => row[col(k)];
                 const textField = k => {
                     const value = get(k);
                     if (data.csvTextEncoding === 'apostrophe-prefix') {
@@ -5162,16 +5216,42 @@ self.onmessage = async ({ data: m }) => {
                     fileOffsetSeconds: col('file_offset_seconds') >= 0 && get('file_offset_seconds') !== '' ? get('file_offset_seconds') : null,
                     raven: col('raven_json') >= 0 && textField('raven_json') ? JSON.parse(textField('raven_json')) : null,
                     recordingFingerprint: col('recording_fingerprint') >= 0 ? textField('recording_fingerprint') : null });
+            };
+            for await (const batch of parseCSVRows(text)) {
+                for (const row of batch) {
+                    if (!header) {
+                        header = row; columns = new Map(header.map((name, i) => [name, i]));
+                        if (columns.size !== header.length || csvHeader.slice(0, 15).some(h => col(h) < 0))
+                            throw Error('CSV needs the Audio Annotator v2 column headers.');
+                        continue;
+                    }
+                    if (row.length !== header.length) throw Error('CSV row has the wrong number of columns.');
+                    const record = row[col('record_type')];
+                    if (record === 'metadata') {
+                        if (data) throw Error('CSV requires exactly one metadata row.');
+                        data = JSON.parse(row[col('metadata_json')]);
+                        if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Invalid CSV metadata.');
+                        data.markers = [];
+                        for (const early of earlyRows) appendMarker(early);
+                        earlyRows.length = 0;
+                    } else if (record === 'marker') {
+                        if (data) appendMarker(row); else earlyRows.push(row);
+                    } else throw Error('Unknown CSV record type.');
+                }
             }
+            if (!header) throw Error('Empty CSV.');
+            if (!data) throw Error('CSV requires exactly one metadata row.');
         }
         if (!data || data.schema !== 'audio-annotator-v2' || data.version !== 1 || !Array.isArray(data.markers) || !Array.isArray(data.tags) || !data.meta)
             throw Error('Not an Audio Annotator v2 annotation document.');
         if (data.markers.length > MAX_MARKERS || data.tags.length > 2000 ||
             data.sources != null && (!Array.isArray(data.sources) || data.sources.length > 2000))
             throw Error('Too many markers or tags.');
-        const rebased = exactPlaylist ? { markers: data.markers, skippedRows: 0, unmappedFiles: [] } : rebaseDocumentMarkers(data), markers = [], tags = new Map();
+        const rebased = exactPlaylist ? { markers: data.markers, skippedRows: 0, unmappedFiles: [] } : rebaseDocumentMarkers(data), markers = rebased.markers, tags = new Map();
+        // Normalize in place; no second complete normalized marker array.
+        if (!exactPlaylist) data.markers = [];
         for (let i = 0; i < rebased.markers.length; i++) {
-            markers.push(normalizeMarker(rebased.markers[i]));
+            markers[i] = normalizeMarker(markers[i]);
             if (i && i % 8192 === 0) {
                 status('Validating annotations… ' + i.toLocaleString());
                 await yieldUI();
@@ -5196,7 +5276,8 @@ self.onmessage = async ({ data: m }) => {
                 mode: item.mode === 'stack' ? 'stack' : 'merge', visible: item.visible !== false });
         }
         return { meta: data.meta, markers, tags, skippedRows: rebased.skippedRows,
-            unmappedFiles: rebased.unmappedFiles, sources };
+            unmappedFiles: rebased.unmappedFiles, sources,
+            ...(exactPlaylist ? { draftOverlayVisibility: data.draftOverlayVisibility || [] } : {}) };
     }
 
     // Import keyword suggestions use label-document frequency, never raw token counts.
@@ -5394,7 +5475,7 @@ self.onmessage = async ({ data: m }) => {
     // candidate. Never interpret literal interior brackets or existing tags.
     function bracketedLabel(marker) {
         if (marker.tag) return null;
-        const match = /^\[([^\[\]\r\n]{1,256})\](?:[ \t]+|$)/.exec(marker.label);
+        const match = /^\[([^\[\]\r\n]{1,256})\](?:[ \t]|$)/.exec(marker.label);
         return match && match[1].trim() ? { name: match[1], label: marker.label.slice(match[0].length) } : null;
     }
     async function discoverBracketTags(data, epoch, serial) {
@@ -5507,7 +5588,7 @@ self.onmessage = async ({ data: m }) => {
         try {
             const isRaven = ext === 'tsv' || ext === 'txt' &&
                 ravenTableHeader(await annotationHeaderText(file));
-            const text = isRaven || ext === 'txt' ? file : await file.text();
+            const text = file;
             checkImport(epoch, serial);
             const data = isRaven ? await parseRavenSelectionTable(text, epoch, serial) : ext === 'txt'
                 ? { markers: await parseAudacityLabels(text, epoch, serial), tags: new Map(), format: 'audacity' }
@@ -5745,15 +5826,13 @@ self.onmessage = async ({ data: m }) => {
         $('restoreDraft').disabled = $('discardDraft').disabled = true;
         $('importBtn').disabled = true;
         try {
-            const text = await saved.blob.text();
-            const raw = JSON.parse(text);
-            const parsed = await parseImport(text, 'json', true);
+            const parsed = await parseImport(saved.blob, 'json', true);
             if (generation !== draft.generation || epoch !== app.loadEpoch) return;
             const markers = new Map(parsed.markers.map(m => [m.id, m]));
             if (markers.size !== parsed.markers.length) throw Error('Duplicate annotation IDs in recovery draft.');
             const sources = new Map(parsed.sources.map(source => [source.id, source]));
             transactSnapshot(markers, parsed.tags, null, true, sources);
-            app.spectralOverlayVisibility = new Map((raw.draftOverlayVisibility || []).filter(([id]) => sources.has(id)));
+            app.spectralOverlayVisibility = new Map(parsed.draftOverlayVisibility.filter(([id]) => sources.has(id)));
             invalidateSourceViews(); renderImportSourceControls(); paintOverlays();
             draft.pending = null; draft.savedRevision = app.annotationRevision; draft.lastSave = saved.updated; draft.firstEdit = 0;
             $('restoreDraft').hidden = $('discardDraft').hidden = true;
