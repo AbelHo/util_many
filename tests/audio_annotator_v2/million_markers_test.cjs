@@ -33,7 +33,7 @@ const env = {
     setTimeout, clearTimeout, Math, Number, Date, String, Error,
     uid: () => 'import-' + (++counter),
     clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
-    status: () => {}, refreshAnnotations: () => {}, rebuildLabelTracks: () => {},
+    status: () => {}, annotationChanged: () => {}, refreshAnnotations: () => {}, rebuildLabelTracks: () => {},
     renderImportSourceControls: () => {},
     renderMarkerTable: () => {}, $: () => ({ value: '', checked: false })
 };
