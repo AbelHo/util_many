@@ -126,6 +126,7 @@ with sync_playwright() as p:
     # A tagged JSON file suppresses automatic suggestions but allows manual filters.
     with page.expect_download() as download:
         page.locator('#exportJson').click()
+        page.locator('#jsonExportYes').click()
     full_json = download.value.path().read_bytes()
     page.locator('#importInput').set_input_files({
         'name': 'roundtrip.json', 'mimeType': 'application/json', 'buffer': full_json

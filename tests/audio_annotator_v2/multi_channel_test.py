@@ -213,6 +213,7 @@ with sync_playwright() as playwright:
     # A JSON marker with an explicit 0-based channel appears only there.
     with page.expect_download() as dl:
         page.locator('#exportJson').click()
+        page.locator('#jsonExportYes').click()
     source_doc = json.loads(dl.value.path().read_text())
     specific = dict(source_doc['markers'][0], id='specific-channel-2', sourceId=None,
                     channel=2, label='Only channel 3')
@@ -249,10 +250,12 @@ with sync_playwright() as playwright:
     # Channel specificity survives both JSON and CSV exports.
     with page.expect_download() as dl:
         page.locator('#exportJson').click()
+        page.locator('#jsonExportYes').click()
     exported = json.loads(dl.value.path().read_text())
     assert next(m for m in exported['markers'] if m['id'] == 'specific-channel-2')['channel'] == 2
     with page.expect_download() as dl:
         page.locator('#exportCsv').click()
+        page.locator('#csvSafe').click()
     exported_rows = list(csv.DictReader(io.StringIO(dl.value.path().read_text())))
     assert next(r for r in exported_rows if r['id'] == "'specific-channel-2")['channel'] == '2'
 

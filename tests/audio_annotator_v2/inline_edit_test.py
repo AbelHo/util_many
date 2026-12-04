@@ -101,14 +101,17 @@ with sync_playwright() as p:
 
     # Table cell editing is inline and persists through table redraw/export.
     cell = page.locator('#markerRows tr').first.locator('td.marker-description')
-    cell.dblclick()
+    cell.click(delay=650)
+    assert abs(state()['cursor'] - .5) < 1e-6
+    assert page.locator('.annotation-inline-editor').count() == 0
+    page.locator('#markerRows tr').first.locator('td.marker-description').dblclick()
     assert page.get_by_label('Inline label').input_value() == 'Edited on spectrogram'
     update('changed-tag', 'Edited in the table', 'outside')
     assert marker_by_start(.5)['label'] == 'Edited in the table'
     assert marker_by_start(.5)['tag'] == 'changed-tag'
 
     # Ctrl+Enter and Cmd+Enter insert a newline without committing.
-    page.locator('#markerRows tr').first.locator('td.marker-description').dblclick()
+    page.locator('#markerRows tr').first.locator('td.marker-description').press('F2')
     label = page.get_by_label('Inline label')
     label.fill('Line one')
     label.press('Control+Enter')
@@ -126,9 +129,22 @@ with sync_playwright() as p:
     assert marker_by_start(.5)['label'] == 'Line one\\nLine two\\nLine three'.replace('\\n', '\n')
 
     # A canceled edit must not affect in-memory markers.
-    page.locator('#markerRows tr').first.locator('td.marker-description').dblclick()
+    page.locator('#markerRows tr').first.locator('td.marker-description').press('F2')
     update('never-saved', 'This is discarded', 'cancel')
     assert marker_by_start(.5)['label'] == 'Line one\\nLine two\\nLine three'.replace('\\n', '\n')
+
+    # Every non-Action column supports a focused editor.
+    row = page.locator('#markerRows tr').first
+    for field in ['type', 'time', 'frequency', 'recording']:
+        row.locator(f'td[data-edit-field={field}]').dblclick()
+        assert page.get_by_role('group', name='Edit annotation ' + field).is_visible()
+        page.keyboard.press('Escape')
+    row.locator('td[data-edit-field=time]').dblclick()
+    page.get_by_role('group', name='Edit annotation time').get_by_label('Start (s)').fill('0.51')
+    page.keyboard.press('Enter')
+    assert marker_by_start(.51)
+    page.locator('#undoBtn').click()
+    assert marker_by_start(.5)
 
     # Undo/redo must update the table and the exported annotation values.
     page.locator('#undoBtn').click()
@@ -137,6 +153,7 @@ with sync_playwright() as p:
     assert marker_by_start(.5)['label'] == 'Line one\\nLine two\\nLine three'.replace('\\n', '\n')
     with page.expect_download() as event:
         page.locator('#exportJson').click()
+        page.locator('#jsonExportYes').click()
     exported = json.loads(event.value.path().read_text(encoding='utf-8'))
     assert next(m for m in exported['markers'] if abs(m['start'] - .5) < .00001)['label'] == 'Line one\\nLine two\\nLine three'.replace('\\n', '\n')
 

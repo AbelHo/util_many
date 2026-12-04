@@ -58,6 +58,10 @@ with sync_playwright() as playwright:
     def export_text(button):
         with page.expect_download() as event:
             page.locator(button).click()
+            if button in ('#exportCsv', '#exportJson'):
+                dialog = '#csvExportDialog' if button == '#exportCsv' else '#jsonExportDialog'
+                page.locator(dialog + '[open]').wait_for()
+                page.keyboard.press('Enter')
         return event.value.path().read_bytes()
 
     page.locator('#fileInput').set_input_files([str(second), str(first)])
@@ -86,6 +90,31 @@ with sync_playwright() as playwright:
     json_export = export_text('#exportJson').decode('utf8')
     csv_export = export_text('#exportCsv').decode('utf8')
     assert 'recording_file' in csv_export and 'raven_json' in csv_export
+    assert 'start_sample' not in csv_export.splitlines()[0]
+    assert 'recording_fingerprint' not in csv_export.splitlines()[0]
+    assert 'startSample' not in json.loads(json_export)['markers'][0]
+    assert not json.loads(json_export)['meta']['playlist'][0].get('fingerprint')
+    assert not page.locator('#rememberOverview').is_checked()
+    with page.expect_download() as event:
+        page.locator('#exportJson').click()
+        page.locator('#jsonStartSample').check()
+        page.locator('#jsonOffsetSample').check()
+        page.locator('#jsonExportYes').click()
+    optional = json.loads(event.value.path().read_text(encoding='utf8'))['markers'][0]
+    assert optional['startSample'] >= 0 and optional['fileOffsetSamples'] >= 0
+    assert 'endSample' not in optional
+    with page.expect_download() as event:
+        page.locator('#exportCsv').click()
+        page.locator('#csvEndSample').check()
+        page.locator('#csvRaw').click()
+    optional_csv = event.value.path().read_text(encoding='utf8').splitlines()[0]
+    assert 'end_sample' in optional_csv and 'start_sample' not in optional_csv
+    assert 'file_offset_samples' not in optional_csv
+    with page.expect_download() as event:
+        page.locator('#exportCsv').click()
+        page.locator('#csvSafe').click()
+    safe_csv = event.value.path().read_text(encoding='utf8')
+    assert "'Click" in safe_csv and "'Click" not in csv_export
 
     # Reorder the exact same audio files: B followed by A. Raven, JSON and
     # CSV must rebase by physical filename, not keep stale global positions.
@@ -128,6 +157,95 @@ with sync_playwright() as playwright:
         names = archive.namelist()
         assert len(names) == 2 and all(name.endswith('.labels.txt') for name in names)
         assert '0.25\t0.5\tSeparate label' in archive.read('raven_file2.wav.labels.txt').decode('utf8')
+
+    # Tagged text exports require one modal per export, using display names
+    # rather than shortcut keys. No tag or original label is mutated.
+    tagged = json.loads(json_export)
+    tagged['tags'] = [{'key': 'c', 'name': 'Echolocation', 'color': '#123456', 'alpha': .8}]
+    next(m for m in tagged['markers'] if m['label'] == 'Click')['tag'] = 'c'
+    import_text('tagged.annotations.json', json.dumps(tagged))
+    page.wait_for_function("AudioAnnotatorV2.inspect().markers.some(m => m.tag === 'c')")
+    snapshot = state()['markers']
+
+    def tagged_export(button, choice='enter', brackets=True):
+        with page.expect_download() as event:
+            page.locator(button).click()
+            page.locator('#exportTagDialog[open]').wait_for()
+            assert page.locator('#exportTagBrackets').is_checked()
+            if not brackets:
+                page.locator('#exportTagBrackets').uncheck()
+            if choice == 'enter':
+                page.keyboard.press('Enter')
+            else:
+                page.locator('#exportTag' + choice).click()
+        return event.value.path().read_bytes()
+
+    page.locator('#audacityExportScope').select_option('timeline')
+    assert '[Echolocation] Click' in tagged_export('#exportTxt').decode('utf8')
+    assert 'Echolocation Click' in tagged_export('#exportTxt', 'Yes', False).decode('utf8')
+    assert '[Echolocation]' not in tagged_export('#exportTxt', 'No').decode('utf8')
+    assert '[Echolocation] Click' in tagged_export('#exportRaven').decode('utf8')
+    assert '[Echolocation]' not in tagged_export('#exportRaven', 'No').decode('utf8')
+    page.locator('#audacityExportScope').select_option('per-file')
+    with zipfile.ZipFile(io.BytesIO(tagged_export('#exportTxt'))) as archive:
+        assert '[Echolocation] Click' in archive.read('raven_file2.wav.labels.txt').decode('utf8')
+        assert 'Whistle' in archive.read('raven_file10.wav.labels.txt').decode('utf8')
+    page.locator('#exportTxt').click()
+    page.locator('#exportTagDialog[open]').wait_for()
+    page.keyboard.press('Escape')
+    page.locator('#exportTagDialog').wait_for(state='hidden')
+    assert state()['markers'] == snapshot
+    assert '[Echolocation] Click' in tagged_export('#exportRaven').decode('utf8')
+
+    # The two import stages are separate. The selected prefix is removed before
+    # keyword recommendation and its explicit tag wins over later keyword rules.
+    page.locator('#importInput').set_input_files({
+        'name': 'prefixes.labels.txt', 'mimeType': 'text/plain',
+        'buffer': b'0.1\t0.2\t[Click] dolphin\n0.3\t0.4\t[Click] dolphin\n0.5\t0.6\t[Noise] background\n'})
+    page.locator('#importBtn').click()
+    page.locator('#bracketImportDialog[open]').wait_for()
+    assert page.locator('#bracketRows input[type=checkbox]:checked').count() == 2
+    page.get_by_label('Tag key for Click').fill('manual-click')
+    page.locator('#bracketRows label').filter(has_text='[Noise]').locator('input').uncheck()
+    page.locator('#bracketYes').click()
+    page.locator('#importChoiceDialog[open]').wait_for()
+    assert 'bracket-tagged' in page.locator('#importKeywordSummary').inner_text()
+    page.locator('[data-import-choice=replace]').click()
+    page.wait_for_function("AudioAnnotatorV2.inspect().markers.some(m => m.tag === 'manual-click')")
+    markers = state()['markers']
+    assert len(markers) == 3
+    assert sorted(m['label'] for m in markers) == ['[Noise] background', 'dolphin', 'dolphin']
+    assert sum(m['tag'] == 'manual-click' for m in markers) == 2
+
+    # Pagination and direct row navigation.
+    page.locator('#maxRows').fill('1')
+    page.locator('#maxRows').press('Tab')
+    page.wait_for_function("document.querySelectorAll('#markerRows tr').length === 1")
+    assert page.locator('#pageLabel').inner_text() == '1 / 3'
+    page.locator('#pageNext').click()
+    page.locator('#markerRows tr td').first.click(delay=650)
+    assert abs(state()['cursor'] - .3) < 1e-6
+    page.locator('#waveOverlay').evaluate("""canvas => {
+        const r = canvas.getBoundingClientRect();
+        canvas.dispatchEvent(new WheelEvent('wheel', {deltaX: 40, deltaY: 0,
+            clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+            bubbles: true, cancelable: true}));
+    }""")
+    assert state()['cursor'] > .3
+    page.locator('#maxRows').fill('100')
+    page.locator('#maxRows').press('Tab')
+
+    # Reopening a verified playlist exposes its local draft after an idle save.
+    page.wait_for_function("document.querySelector('#draftStatus').textContent.includes('Draft saved locally')", timeout=90_000)
+    page.reload()
+    page.locator('#fileInput').set_input_files([str(first), str(second)])
+    page.locator('#audioChoiceDialog[open]').wait_for()
+    page.locator('#audioFileList .audio-file-row').nth(0).locator('button[title="Move down"]').click()
+    page.locator('#audioReplaceBtn').click()
+    page.locator('#restoreDraft').wait_for(state='visible', timeout=20_000)
+    page.locator('#restoreDraft').click()
+    page.wait_for_function("AudioAnnotatorV2.inspect().markers.some(m => m.tag === 'manual-click')")
+    assert sorted(m['label'] for m in state()['markers']) == ['[Noise] background', 'dolphin', 'dolphin']
 
     assert not errors, errors
     (OUT / 'annotation-formats-browser-results.json').write_text(json.dumps({

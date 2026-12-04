@@ -34,7 +34,11 @@ views outside that budget remain explicitly time-sampled.
 Completed summaries can be restored from optional IndexedDB storage (8 entries /
 128 MiB LRU). Keys include file metadata plus a SHA-256 sampled-content fingerprint,
 channel, FFT and format version. This is not a whole-file hash; Rebuild refreshes it.
-Storage errors fall back to memory with visible status; raw audio/labels are not saved.
+Storage errors fall back to memory with visible status; overview storage never saves raw audio or labels.
+Separate local IndexedDB annotation drafts use recording metadata (or opt-in sampled
+fingerprints), idle/debounced saves and explicit recovery; no raw audio is stored.
+JSON/CSV exports optionally include nearest native sample indices; large operations
+use bounded-chunk serialization. Saved overview lookup is opt-in to avoid random I/O.
 Mouse wheel pans; Ctrl/Cmd+wheel zooms time; Alt+wheel continuously adjusts
 waveform amplitude or zooms spectrogram frequency; Shift+wheel scrubs. Waveform
 amplitude uses the preset selector plus one retained custom value, with no preset
@@ -50,6 +54,13 @@ JSON/CSV. File-relative Audacity labels can be assigned automatically from a
 matching filename or explicitly to a recording. Audacity exports can be one
 whole-timeline TXT or a single stored ZIP of per-recording TXT files; labels
 crossing file boundaries are split in those per-recording copies.
+Imports offer bracket-prefix extraction before keyword discovery; explicit extracted
+keys win over later keyword/batch rules. CSV offers raw and spreadsheet-safe formats.
+Horizontal scrolling scrubs time; hold left click for 600 ms to jump; double-click
+an annotation cell to edit its field. F2/Enter and Edit remain available. The annotation table has an adjustable page size.
+Audacity/Raven exports optionally prefix labels with the current tag display name
+(default [Tag name] Label); a shared dialog offers Yes, No, optional brackets,
+and cancellation. Text flattening is confirmed for the final composed labels.
 Multi-channel view: each physical channel has two independent checkbox columns:
 left selects waveform/time-series visibility; right selects spectrogram visibility.
 At least one plot must stay selected. Playback includes the union of enabled
@@ -96,14 +107,15 @@ Each imported set has a visibility toggle;
 hidden labels remain in the table, memory and exports.
 Source IDs, per-recording offsets and Raven extra fields round-trip in JSON/CSV;
 Audacity TXT and Raven tables omit unsupported tag/color/ID information.
-Double-click plotted label text/geometry or a table Tag/label cell to edit in place;
+Double-click plotted label text/geometry to edit in place. Hold left-click 600 ms
+on a table data cell to jump; double-click or F2/Enter edits that cell. Edit opens tag/label;
 edits propagate to every display, undo/redo and exports. Enter saves, Ctrl/Cmd+Enter
 inserts a label newline; Esc cancels. Bulk imports/edits use undoable Map snapshots.
-Sorted time indexes, cached canvas marker layers and a 100-row paged table keep
+Sorted time indexes, cached canvas marker layers and a configurable paged table keep
 navigation responsive with dense labels. Dense views show time-density bins that
 account for EVERY overlapping annotation, without a first-N display cutoff. Zoom
 for individual geometry; text is collision-limited and selection always draws on top.
-TXT files are decoded in bounded slices; imports and filters yield and cancel stale
+TXT/CSV and large JSON files are decoded in bounded slices; imports and filters yield and cancel stale
 work. Cancel import leaves the previous annotations intact. Imports remain atomic.
 The inspect() API caps returned marker objects at 50,000 by default; use
 inspect({ allMarkers: true }) for a deliberate full diagnostic copy.
@@ -226,7 +238,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <section class="panel" aria-label="View settings">
 <div class="row"><button id="zoomIn" disabled>Zoom +</button><button id="zoomOut" disabled>Zoom −</button><button id="fitBtn" disabled>Fit recording</button><label>Window (s) <input id="windowSeconds" type="number" min="0.000001" step="any" value="10"></label><span class="row" style="margin:0"><span>Channels</span><details id="channelPicker" class="channel-picker is-disabled"><summary id="channelSummary">Channel 1</summary><div class="channel-menu"><div class="row"><button type="button" id="channelSelectAll" disabled>Select all</button><button type="button" id="channelSolo" disabled>First only</button></div><div id="channelChoices" role="group" aria-label="Waveform and spectrogram visibility by audio channel"></div></div></details></span><label>Wave amplitude <select id="amplitude"><option>0.1</option><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option><option>16</option><option>32</option><option>64</option><option>128</option><option>512</option></select>×</label><label>Waveform color <input id="waveformColor" type="color" value="#3b82f6" aria-label="Waveform signal color"></label><button id="overviewBtn" disabled>Build waveform + spectral overview</button><progress id="overviewProgress" max="1" value="0" aria-label="Overview indexing progress"></progress></div>
 <div class="row hint"><span id="channelViewInfo">In Channels: left checkbox shows a waveform, right checkbox shows a spectrogram. Playback mixes channels checked in either column.</span></div>
-<div class="row hint"><label><input id="rememberOverview" type="checkbox" checked> Remember overviews on this device</label><button id="clearSavedOverviews" disabled>Clear saved overviews</button></div>
+<div class="row hint"><label><input id="rememberOverview" type="checkbox"> Remember overviews on this device</label><button id="clearSavedOverviews" disabled>Clear saved overviews</button></div>
 <div id="overviewInfo" class="hint" role="status">Build once for peak-preserving wide views. Detailed zooms still use native samples and FFTs.</div>
 <div class="row" aria-label="Audio frequency filter controls"><strong>Audio filter</strong><label>High-pass cutoff (Hz) <input id="highPassHz" type="number" min="0" step="any" placeholder="Off" aria-label="High-pass cutoff in Hz; blank disables high-pass" disabled></label><label>Low-pass cutoff (Hz) <input id="lowPassHz" type="number" min="0" step="any" placeholder="Off" aria-label="Low-pass cutoff in Hz; blank disables low-pass" disabled></label><span id="audioFilterInfo" class="hint" role="status" aria-live="polite">Off · original audio</span></div>
 <div class="hint">Both blank: no filter. One cutoff: low-pass or high-pass. Both: one band-pass FIR (high-pass cutoff below low-pass). Affects plots, playback and overviews; source audio and annotations stay unchanged.</div>
@@ -238,7 +250,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <section class="panel" aria-label="Annotation tools">
 <div class="row"><strong>Mode</strong><label><input type="radio" name="mode" value="navigate" checked> Navigate</label><label><input type="radio" name="mode" value="point"> Point</label><label><input type="radio" name="mode" value="time_range"> Time range</label><label><input type="radio" name="mode" value="frequency_range"> Frequency range</label></div>
 <div class="row"><label>Tag <input id="tagInput" type="text" maxlength="64" placeholder="Key"></label><label>Label <textarea id="labelInput" rows="1" maxlength="2000" placeholder="Optional note"></textarea></label><button id="addPointBtn" disabled>Add point at cursor</button><button id="undoBtn" disabled>Undo</button><button id="redoBtn" disabled>Redo</button><button id="clearBtn" disabled>Clear markers</button></div>
-<p class="hint">Wheel: pan · Ctrl/Cmd+wheel: time zoom · Alt+wheel: fine waveform amplitude / spectrogram frequency zoom · Shift+wheel: scrub · Shift+click: remove nearby · Hold an alphanumeric key while drawing to tag.</p>
+<p class="hint">Vertical wheel: pan · Horizontal scroll: scrub time · Ctrl/Cmd+wheel: time zoom · Alt+wheel: fine waveform amplitude / spectrogram frequency zoom · Shift+wheel: scrub · Shift+click: remove nearby · Hold an alphanumeric key while drawing to tag.</p>
 </section>
 <div class="plot-stack" id="plotStack" aria-label="Synchronized audio and label tracks">
 <div class="plot" id="wavePlot"><canvas id="waveCanvas" aria-hidden="true"></canvas><canvas id="waveOverlay" class="overlay" tabindex="0" aria-label="Waveform annotation surface"></canvas></div>
@@ -249,7 +261,8 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <div id="importSourceControls" class="row hint" aria-label="Imported label file spectrogram overlays" hidden></div>
 <section class="panel" aria-label="Annotation import and export">
 <div class="row"><strong>Annotations</strong><button id="exportJson" disabled>Export JSON</button><button id="exportCsv" disabled>Export CSV</button><button id="exportRaven" disabled>Export Raven TSV</button><button id="exportTxt" disabled>Export Audacity TXT</button><label>Audacity style <select id="audacityLabelStyle" aria-label="Audacity TXT export style"><option value="extended" selected>Extended (frequencies)</option><option value="standard">Standard (time only)</option></select></label><label>Audacity scope <select id="audacityExportScope" aria-label="Audacity TXT export recording scope"><option value="timeline" selected>Whole timeline</option><option value="per-file">One TXT per recording</option></select></label><label>Import <input id="importInput" type="file" multiple accept=".json,.csv,.txt,.tsv,application/json,text/csv,text/plain,text/tab-separated-values"></label><button id="importBtn" disabled>Import</button></div>
-<div class="row"><label>Filter <input id="markerFilter" type="search" placeholder="Tag, label or type"></label><label><input id="visibleOnly" type="checkbox"> Visible window only</label><span id="markerCount" class="grow">0 markers</span><button id="pagePrev">◀</button><span id="pageLabel">1 / 1</span><button id="pageNext">▶</button><label>Jump to page <input id="pageJump" type="number" min="1" value="1" step="1" style="width:75px" aria-label="Jump to annotation page"></label></div>
+<div class="row"><label>Filter <input id="markerFilter" type="search" placeholder="Tag, label or type"></label><label><input id="visibleOnly" type="checkbox"> Visible window only</label><span id="markerCount" class="grow">0 markers</span><button id="pagePrev">◀</button><span id="pageLabel">1 / 1</span><button id="pageNext">▶</button><label>Max rows <input id="maxRows" type="number" min="1" max="1000" value="100" step="1" style="width:80px" title="Maximum annotation rows per page (1–1000)"></label><label>Jump to page <input id="pageJump" type="number" min="1" value="1" step="1" style="width:75px" aria-label="Jump to annotation page"></label></div>
+<div class="row hint"><span id="draftStatus" role="status" class="grow">Local annotation autosave: waiting for audio</span><button id="restoreDraft" type="button" hidden>Restore draft</button><button id="discardDraft" type="button" hidden>Discard draft</button></div>
 <div class="row hint"><progress id="importProgress" max="1" value="0" hidden aria-label="Annotation import progress"></progress><button id="cancelImport" disabled>Cancel import</button><span id="tableStatus" role="status"></span></div>
 <div class="tableWrap"><table><thead><tr><th>Type</th><th>Time (s)</th><th>Frequency (Hz)</th><th>Recording / local time</th><th>Tag / label</th><th>Actions</th></tr></thead><tbody id="markerRows"></tbody></table></div>
 </section>
@@ -262,9 +275,38 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <details class="panel"><summary>Concatenating audio recordings</summary><p>Choose or drop several WAV/FLAC files to preview a naturally filename-sorted playlist. The dialog shows per-file duration, size, sample rate, format and channels; longer recordings have longer bars. Drag rows, use ↑/↓, sort again, or remove a row with ×. Concatenate includes retained current recordings and new ones; Replace uses only newly chosen recordings, replacing the old audio. Enter selects Replace (multiple new files become one timeline); Escape cancels. A single file in an empty annotator opens directly.</p><p>Audio is read from the original files on demand, never written to a combined recording. Concatenation requires the <strong>same native sample rate</strong> throughout to preserve exact samples, FFT frequency analysis and ultrasound; differently sampled recordings must be converted first. Different channel counts are allowed: physical channel indices remain fixed, absent channels display silence, and playback averages only present selected channels. Boundaries appear on each plot and in a proportional, clickable audio bar. Appending without reordering/removing old recordings retains their existing annotation times; rearranging the existing timeline requires confirmation before clearing unsaved annotations. No merged WAV/FLAC file is exported.</p></details>
 <details class="panel"><summary>Raven, Audacity, JSON and CSV across multiple recordings</summary>
 <p><strong>Raven Pro:</strong> Import a <code>*.selections.txt</code> or TSV selection table (including tables containing multiple <code>Begin File</code> values). The importer matches each audio filename case-insensitively, also accepting converted WAV/FLAC files with the same stem. <code>File Offset (s)</code> positions each selection inside its matched recording, regardless of the original Raven sound-window time and the order of the currently concatenated files. Unmatched filenames and their row counts are reported before import; those rows are not imported. If filenames are duplicated and ambiguous, the rows cannot be matched safely. Channel numbers are converted from Raven’s one-based numbering to this app’s zero-based markers. Notes and extra Raven annotation/measurement columns are preserved through JSON/CSV round trips. Export produces Raven’s seven required columns first, with filename, offset, Notes and other fields. Browser security prevents discovering the current files’ absolute paths, so newly exported <code>Begin Path</code> is blank unless the marker retained a matching original Raven path. All-channel markers are expanded into one Raven row per physical channel. Raven does not preserve tag colors or internal marker IDs; use JSON/CSV for full backups. This is Raven <em>Pro selection-table text</em>, not Raven Expedition’s separate <code>.raventable</code> JSON format.</p>
-<p><strong>Audacity:</strong> For a single recording’s label TXT, the import dialog automatically suggests a matching audio filename and lets you choose that recording’s local zero-based times. If the TXT has no matching name, it defaults to the whole concatenated timeline; change the dropdown to assign it to a particular recording. Extended TXT supports spectral frequency lines, while Standard exports times only. Export Whole timeline as one TXT, or choose One TXT per recording to download a single ZIP of appropriately named Audacity label files; time ranges crossing recording joins are split at the boundary. Audacity TXT cannot retain recording filenames within its content, channel metadata, tag styles or multiline labels.</p>
-<p><strong>JSON/CSV:</strong> These formats retain annotation IDs, channel scopes, tag definitions, source visibility, Raven custom columns and recording-relative offsets. Import automatically rebases labels when the same recordings are loaded in a different order or only a subset is loaded. Unmatched rows are explicitly listed and excluded. A selection crossing a changed file boundary is rejected instead of silently landing on the wrong audio. All imports use Merge, Replace or Stack and can be undone.</p>
+<p><strong>Audacity:</strong> For a single recording’s label TXT, the import dialog automatically suggests a matching audio filename and lets you choose that recording’s local zero-based times. If the TXT has no matching name, it defaults to the whole concatenated timeline; change the dropdown to assign it to a particular recording. Extended TXT supports spectral frequency lines, while Standard exports times only. Export Whole timeline as one TXT, or choose One TXT per recording to download a single ZIP of appropriately named Audacity label files; time ranges crossing recording joins are split at the boundary. Audacity TXT cannot retain recording filenames within its content, channel metadata, tag styles or multiline labels.</p><p><strong>Tag names in text exports:</strong> When any marker has a tag name, both Audacity and Raven offer to prefix labels with the current display name (for example <code>[Click] Echolocation</code>), with optional brackets. No leaves labels unchanged; Cancel stops the export. On import, a first-stage dialog offers to restore leading bracketed prefixes as structured tags before the existing keyword recommendations. JSON/CSV retain structured tags.</p>
+<p><strong>JSON/CSV:</strong> These formats retain annotation IDs, channel scopes, tag definitions, source visibility, Raven custom columns and recording-relative offsets. Import automatically rebases labels when the same recordings are loaded in a different order or only a subset is loaded. Unmatched rows are explicitly listed and excluded. A selection crossing a changed file boundary is rejected instead of silently landing on the wrong audio. All imports use Merge, Replace or Stack and can be undone.</p><p><strong>Local autosave:</strong> drafts are stored in this browser after 30 seconds without edits, at least 60 seconds between successful saves, or after about two minutes of continuous edits when idle enough. Playback, imports, overview building and hidden tabs defer saving. Reopen the same ordered audio files to restore a saved draft; restore or discard it before new autosaves resume. Browser storage can be cleared or unavailable; export JSON/CSV for durable backups. Default recovery matching uses file metadata, not audio contents. Optional sampled recording fingerprints are disabled in code by default to avoid network/HDD reads; saved overview lookup is also opt-in. Optional sample indices represent nearest native samples; original seconds are retained.</p>
 </details>
+<dialog id="bracketImportDialog" aria-labelledby="bracketImportTitle">
+<h2 id="bracketImportTitle">Import bracketed tag names?</h2>
+<p class="hint">Select prefixes to convert to structured tags. Edit the suggested tag key if needed. Selected prefixes are removed before keyword discovery; unselected prefixes stay in the label. Existing structured tags are preserved.</p>
+<div class="row"><button type="button" id="bracketAll">Check all</button><button type="button" id="bracketNone">Uncheck all</button><label>Filter <input id="bracketFilter" type="search"></label><span id="bracketCount" role="status"></span></div>
+<div id="bracketRows" style="max-height:45vh;overflow:auto"></div>
+<div class="row"><button type="button" id="bracketPrev">◀</button><span id="bracketPage"></span><button type="button" id="bracketNext">▶</button></div>
+<p id="bracketError" role="alert" style="color:#a32222"></p>
+<div class="row import-actions"><button type="button" id="bracketYes">Yes — import checked</button><button type="button" id="bracketNo">No — keep label text</button><button type="button" id="bracketCancel">Cancel import</button></div>
+</dialog>
+<dialog id="jsonExportDialog" aria-labelledby="jsonExportTitle">
+<h2 id="jsonExportTitle">Export JSON</h2>
+<fieldset style="margin:10px 0"><legend>Optional native sample indices</legend><div class="row"><label><input type="checkbox" id="jsonStartSample"> Start sample</label><label><input type="checkbox" id="jsonEndSample"> End sample</label><label><input type="checkbox" id="jsonOffsetSample"> File offset sample</label></div><p class="hint">All off by default. Seconds are always exported.</p></fieldset>
+<div class="row import-actions"><button type="button" id="jsonExportYes">Export (Enter)</button><button type="button" id="jsonExportCancel">Cancel</button></div>
+</dialog>
+<dialog id="csvExportDialog" aria-labelledby="csvExportTitle">
+<h2 id="csvExportTitle">Choose CSV format</h2>
+<p><strong>Raw:</strong> exact text values for Python, Julia and other data tools. Spreadsheet apps may execute formulas or convert text into dates/numbers.</p>
+<p><strong>Spreadsheet-safe:</strong> existing apostrophe-prefixed text encoding for spreadsheet use. Both formats re-import here.</p>
+<fieldset style="margin:10px 0"><legend>Optional native sample indices</legend><div class="row"><label><input type="checkbox" id="csvStartSample"> Start sample</label><label><input type="checkbox" id="csvEndSample"> End sample</label><label><input type="checkbox" id="csvOffsetSample"> File offset sample</label></div><p class="hint">All off by default. Seconds are always exported.</p></fieldset>
+<div class="row import-actions"><button type="button" id="csvRaw">Raw (default)</button><button type="button" id="csvSafe">Spreadsheet-safe</button><button type="button" id="csvCancel">Cancel</button></div>
+<p class="hint">Enter = Raw · Escape = Cancel</p>
+</dialog>
+<dialog id="exportTagDialog" aria-labelledby="exportTagTitle">
+<h2 id="exportTagTitle">Include tag names in exported labels?</h2>
+<p id="exportTagDescription">Use the current tag display name before each label. Markers without a tag name are unchanged.</p>
+<label><input id="exportTagBrackets" type="checkbox" checked> Put square brackets around tag names</label>
+<p class="hint">Example: <code id="exportTagExample">[Click] Echolocation</code>. Enter = Yes; Escape = Cancel export.</p>
+<div class="row import-actions"><button type="button" id="exportTagYes" autofocus>Yes — include tags</button><button type="button" id="exportTagNo">No — labels only</button><button type="button" id="exportTagCancel">Cancel</button></div>
+</dialog>
 <dialog id="audioChoiceDialog" aria-labelledby="audioChoiceTitle">
 <h2 id="audioChoiceTitle">Arrange recordings</h2>
 <p class="hint">Drag rows or use ↑/↓ to change playback order. Bar widths show relative duration; × removes a recording from this operation (your original file is never deleted).</p>
@@ -1957,7 +1999,7 @@ self.onmessage = async ({ data: m }) => {
 (() => {
     const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), finite = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
     const MAX_MARKERS = 1000000, HISTORY_BYTES = 256 * 1048576, MAX_IMPORT_BYTES = 256 * 1048576;
-    const app = { file: null, files: [], meta: null, loadEpoch: 0, analysis: null, playback: null, start: 0, span: 10, cursor: 0, playing: false, playEpoch: 0, context: null, gain: null, analyser: null, nodes: new Set(), segments: [], nextPosition: 0, nextWhen: 0, pumpBusy: false, renderSerial: 0, renderTimer: 0, refineTimer: 0, renderFrame: 0, renderTarget: null, prefetchTimer: 0, prefetchTarget: null, zoomHint: null, renderCache: [], renderCacheBytes: 0, lastRender: null, renderPending: false, markers: new Map(), tags: new Map(), selected: null, undo: [], redo: [], historyBytes: 0, dirty: false, page: 0, markerVersion: 0, markerIndex: null, filteredIndices: new Map(), tableCache: null, overlayLayers: {}, annotationViews: new Map(), importSources: new Map(), spectralOverlayVisibility: new Map(), sourceVersion: 0, trackHeights: new Map(), resizeObserver: null, plotRenderTimer: 0, tableTimer: 0, tableSerial: 0, importBusy: false, importSerial: 0, held: null, gesture: null, overview: { active: false, progress: 0 }, overviewBatch: null, viewChannel: 0, overviewRequest: 0, audioFilter: null, filterSerial: 0, filterUpdating: false, filterQueued: false, filterResumePlayback: false, filterTaps: 0, selectedChannels: new Set([0]), selectedWaveChannels: new Set([0]), selectedSpecChannels: new Set([0]), secondaryViews: new Map(), secondaryFrameCounter: 0, secondaryAnalysis: null, secondaryRunning: false, secondaryCancelPending: false, secondarySerial: 0, secondaryTimer: 0, visibleSecondary: new Set(), secondaryObserver: null, focusSerial: 0 };
+    const app = { file: null, files: [], meta: null, loadEpoch: 0, analysis: null, playback: null, start: 0, span: 10, cursor: 0, playing: false, playEpoch: 0, context: null, gain: null, analyser: null, nodes: new Set(), segments: [], nextPosition: 0, nextWhen: 0, pumpBusy: false, renderSerial: 0, renderTimer: 0, refineTimer: 0, renderFrame: 0, renderTarget: null, prefetchTimer: 0, prefetchTarget: null, zoomHint: null, renderCache: [], renderCacheBytes: 0, lastRender: null, renderPending: false, markers: new Map(), tags: new Map(), selected: null, undo: [], redo: [], historyBytes: 0, dirty: false, annotationRevision: 0, recordingFingerprints: [], page: 0, pageSize: 100, markerVersion: 0, markerIndex: null, filteredIndices: new Map(), tableCache: null, overlayLayers: {}, annotationViews: new Map(), importSources: new Map(), spectralOverlayVisibility: new Map(), sourceVersion: 0, trackHeights: new Map(), resizeObserver: null, plotRenderTimer: 0, tableTimer: 0, tableSerial: 0, importBusy: false, importSerial: 0, held: null, gesture: null, overview: { active: false, progress: 0 }, overviewBatch: null, viewChannel: 0, overviewRequest: 0, audioFilter: null, filterSerial: 0, filterUpdating: false, filterQueued: false, filterResumePlayback: false, filterTaps: 0, selectedChannels: new Set([0]), selectedWaveChannels: new Set([0]), selectedSpecChannels: new Set([0]), secondaryViews: new Map(), secondaryFrameCounter: 0, secondaryAnalysis: null, secondaryRunning: false, secondaryCancelPending: false, secondarySerial: 0, secondaryTimer: 0, visibleSecondary: new Set(), secondaryObserver: null, focusSerial: 0 };
     const workerURL = URL.createObjectURL(new Blob([$('audio-worker').textContent], { type: 'text/javascript' }));
     class RPC {
         constructor() {
@@ -2036,6 +2078,7 @@ self.onmessage = async ({ data: m }) => {
                 // Never mutate the imported source record, its labels, undo
                 // history or exported file when changing a display preference.
                 app.spectralOverlayVisibility.set(source.id, checkbox.checked);
+                annotationChanged();
                 invalidateSourceViews();
                 paintOverlays();
             });
@@ -2758,6 +2801,39 @@ self.onmessage = async ({ data: m }) => {
         $('channelPicker').classList.toggle('is-disabled', !enabled);
         if (!enabled) $('channelPicker').open = false;
     }
+    // Four bounded samples per file, independent of name and modification time.
+    // OPT-IN: set true to sample audio bytes for annotation recording identity.
+    // Default false: even small random reads can stall HDDs and network mounts.
+    // No annotation fingerprint I/O is performed on startup when false.
+    // Autosave then uses ordered filename/size/mtime/duration metadata instead.
+    const ENABLE_RECORDING_FINGERPRINTS = false;
+    const recordingFingerprintCache = new WeakMap();
+    async function fingerprintRecording(file) {
+        if (!globalThis.crypto?.subtle) return null;
+        if (recordingFingerprintCache.has(file)) return recordingFingerprintCache.get(file);
+        const pending = (async () => {
+            const block = 16384, size = file.size;
+            const offsets = [...new Set([0, Math.floor(size / 3), Math.floor(size * 2 / 3), Math.max(0, size - block)])];
+            const header = new TextEncoder().encode('audio-annotator-sample-v1:' + size + ':' + offsets.join(',') + ':');
+            const samples = await Promise.all(offsets.map(async offset =>
+                new Uint8Array(await file.slice(offset, Math.min(size, offset + block)).arrayBuffer())));
+            const bytes = new Uint8Array(header.length + samples.reduce((n, a) => n + a.length, 0));
+            bytes.set(header); let at = header.length;
+            for (const sample of samples) { bytes.set(sample, at); at += sample.length; }
+            const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+            return 'sha256-sampled-v1:' + Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
+        })().catch(() => null);
+        recordingFingerprintCache.set(file, pending);
+        return pending;
+    }
+    async function recordingFingerprints(files, epoch) {
+        const values = [];
+        for (let i = 0; i < files.length; i += 8) {
+            if (epoch !== app.loadEpoch) return [];
+            values.push(...await Promise.all(files.slice(i, i + 8).map(fingerprintRecording)));
+        }
+        return values;
+    }
     async function loadAudio(files, preserveAnnotations = false) {
         files = Array.isArray(files) ? files : [files];
         if (!files.length || files.length > 512 || files.some(file => !(file instanceof File)))
@@ -2765,6 +2841,7 @@ self.onmessage = async ({ data: m }) => {
         if (app.dirty && !preserveAnnotations && !confirm('Discard unexported annotation changes and load different recordings?'))
             return false;
         const file = files[0];
+        resetDraftState();
         closeInlineMarkerEditor();
         cancelPendingPoint();
         cancelZoomPrefetch();
@@ -2797,6 +2874,7 @@ self.onmessage = async ({ data: m }) => {
         app.analysis = app.playback = app.secondaryAnalysis = null;
         app.file = null;
         app.files = [];
+        app.recordingFingerprints = [];
         app.meta = null;
         updateAudioParts();
         app.cursor = 0;
@@ -2854,8 +2932,11 @@ self.onmessage = async ({ data: m }) => {
                 ...(secondary ? [secondary.call('init', initFiles)] : [])]);
             if (epoch !== app.loadEpoch)
                 return false;
+            const fingerprints = ENABLE_RECORDING_FINGERPRINTS ? await recordingFingerprints(files, epoch) : [];
+            if (epoch !== app.loadEpoch) return false;
             app.file = file;
             app.files = files.slice();
+            app.recordingFingerprints = fingerprints;
             app.meta = meta;
             app.cursor = 0;
             app.start = 0;
@@ -2883,8 +2964,9 @@ self.onmessage = async ({ data: m }) => {
             updateFreqControls();
             setView(0, app.span);
             updateTransport();
-            status('Ready. Audio stays on this device; export annotations to save them.' + (preserveAnnotations ? ' Existing annotations retained at their original times.' : ''));
+            status('Ready. Audio stays on this device; export annotations for a portable backup.' + (preserveAnnotations ? ' Existing annotations retained at their original times.' : ''));
             restoreOverview().catch(report);
+            initializeDraft(epoch, preserveAnnotations).catch(error => { if (epoch === app.loadEpoch) draftMessage('Autosave unavailable: ' + error.message); });
             return true;
         }
         catch (e) {
@@ -4120,6 +4202,7 @@ self.onmessage = async ({ data: m }) => {
         if (!app.markers.has(app.selected))
             app.selected = null;
         app.dirty = true;
+        annotationChanged();
         if (keepIndex && app.markerIndex) {
             const { items, starts } = app.markerIndex;
             for (const c of tx.markers || []) {
@@ -4295,6 +4378,168 @@ self.onmessage = async ({ data: m }) => {
         label.focus({ preventScroll: true });
         label.select();
     }
+    function markEditableCell(cell, field) {
+        cell.dataset.editField = field;
+        cell.tabIndex = 0;
+        cell.title = 'Double-click or F2/Enter to edit ' + field + '; hold left click 0.6 s to go';
+    }
+    // One delegated gesture handler for the entire paginated table. Cancel on
+    // release, movement, scroll, blur or row replacement; never on Action cells.
+    function bindMarkerTableGestures(root) {
+        let hold = null;
+        const cellFor = target => target.closest?.('td[data-edit-field]');
+        const cancel = () => { if (hold) clearTimeout(hold.timer); hold = null; };
+        root.addEventListener('pointerdown', e => {
+            cancel();
+            const cell = cellFor(e.target);
+            if (!cell || e.button !== 0 || e.pointerType !== 'mouse' || !e.isPrimary) return;
+            const id = cell.closest('tr').dataset.id;
+            const h = { id, cell, pointer: e.pointerId, x: e.clientX, y: e.clientY };
+            hold = h;
+            h.timer = setTimeout(() => {
+                if (hold !== h || !cell.isConnected || app.importBusy) { cancel(); return; }
+                hold = null;
+                window.getSelection()?.removeAllRanges();
+                selectMarker(id, true);
+            }, 600);
+        });
+        window.addEventListener('pointermove', e => {
+            if (hold && e.pointerId === hold.pointer &&
+                (!(e.buttons & 1) || Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 6)) cancel();
+        }, { passive: true });
+        window.addEventListener('pointerup', cancel, { passive: true });
+        window.addEventListener('pointercancel', cancel, { passive: true });
+        window.addEventListener('blur', cancel);
+        window.addEventListener('scroll', cancel, { capture: true, passive: true });
+        root.addEventListener('dblclick', e => {
+            const cell = cellFor(e.target);
+            if (!cell || e.button !== 0) return;
+            cancel();
+            const id = cell.closest('tr').dataset.id;
+            e.preventDefault(); window.getSelection()?.removeAllRanges();
+            openTableCellEditor(id, cell.dataset.editField, e.clientX, e.clientY);
+        });
+        root.addEventListener('keydown', e => {
+            const cell = cellFor(e.target);
+            if (!cell || !['F2', 'Enter'].includes(e.key)) return;
+            e.preventDefault(); e.stopPropagation();
+            const rect = cell.getBoundingClientRect();
+            openTableCellEditor(cell.closest('tr').dataset.id, cell.dataset.editField, rect.left + 16, rect.top + rect.height / 2);
+        });
+    }
+    function openTableCellEditor(id, field, x, y) {
+        if (field === 'label') return openInlineMarkerEditor(id, x, y);
+        if (app.importBusy || !app.meta) return;
+        const old = app.markers.get(id);
+        if (!old) return;
+        closeInlineMarkerEditor();
+        selectMarker(id);
+        const root = document.createElement('div');
+        root.className = 'annotation-inline-editor';
+        root.setAttribute('role', 'group');
+        root.setAttribute('aria-label', 'Edit annotation ' + field);
+        const title = document.createElement('strong'); title.textContent = 'Edit ' + field;
+        root.append(title);
+        const controls = [];
+        function control(name, element, value) {
+            const label = document.createElement('label'); label.textContent = name;
+            element.setAttribute('aria-label', name); element.value = value ?? '';
+            label.append(element); root.append(label); controls.push(element); return element;
+        }
+        function numeric(name, value, max = app.meta.duration) {
+            const input = document.createElement('input'); input.type = 'number';
+            input.step = 'any'; input.min = '0'; input.max = String(max);
+            return control(name, input, value);
+        }
+        function select(name, choices, value) {
+            const input = document.createElement('select');
+            for (const [key, label] of choices) input.add(new Option(label, key));
+            return control(name, input, value);
+        }
+        const nyquist = app.meta.sampleRate / 2;
+        let read;
+        if (field === 'type') {
+            const type = select('Annotation type', [['point','Point'],['time_range','Time range'],['frequency_range','Frequency range']], old.type);
+            const start = numeric('Start (s)', old.start), end = numeric('End (s)', old.end);
+            const lo = numeric('Minimum / point frequency (Hz)', old.frequency ?? old.freqMin, nyquist);
+            const hi = numeric('Maximum frequency (Hz)', old.freqMax, nyquist);
+            const sync = () => { end.disabled = type.value === 'point'; lo.disabled = hi.disabled = type.value === 'time_range'; };
+            type.addEventListener('change', sync); sync();
+            read = () => {
+                const next = { ...old, type: type.value, start: start.value, end: end.value, frequency: null, freqMin: null, freqMax: null };
+                if (next.type !== 'time_range') {
+                    if (next.type === 'point' && lo.value !== '' && hi.value === '' &&
+                        !(old.type === 'point' && old.frequency == null && old.freqMin != null)) next.frequency = lo.value;
+                    else { next.freqMin = lo.value; next.freqMax = hi.value; }
+                }
+                return next;
+            };
+        } else if (field === 'time') {
+            const start = numeric('Start (s)', old.start), end = numeric('End (s)', old.end);
+            end.disabled = old.type === 'point';
+            read = () => ({ ...old, start: start.value, end: end.value });
+        } else if (field === 'frequency') {
+            const mode = select('Frequency mode', old.type === 'point' ?
+                [['none','None'],['point','Single frequency'],['band','Frequency band']] :
+                [['none','Time only'],['band','Frequency band']],
+                old.frequency != null ? 'point' : old.freqMin != null || old.freqMax != null ? 'band' : 'none');
+            const lo = numeric('Frequency / minimum (Hz)', old.frequency ?? old.freqMin, nyquist);
+            const hi = numeric('Maximum frequency (Hz)', old.freqMax, nyquist);
+            const sync = () => { lo.disabled = mode.value === 'none'; hi.disabled = mode.value !== 'band'; };
+            mode.addEventListener('change', sync); sync();
+            read = () => ({ ...old, type: old.type === 'point' ? 'point' : mode.value === 'none' ? 'time_range' : 'frequency_range',
+                frequency: mode.value === 'point' ? lo.value : null, freqMin: mode.value === 'band' ? lo.value : null,
+                freqMax: mode.value === 'band' ? hi.value : null });
+        } else if (field === 'recording') {
+            const parts = recordingParts(), index = partIndexAtTime(old.start, parts);
+            if (index < 0) return;
+            const file = select('Recording', parts.map((p, i) => [String(i), (i + 1) + '. ' + p.name]), String(index));
+            const offset = numeric('Local start (s)', old.start - parts[index].start, parts[index].duration);
+            file.addEventListener('change', () => { offset.max = String(parts[Number(file.value)].duration); });
+            read = () => {
+                const part = parts[Number(file.value)], local = requiredNumber(offset.value, 'Local start');
+                if (local < 0 || local > part.duration || (local === part.duration && Number(file.value) !== parts.length - 1))
+                    throw Error('Local start must lie within the chosen recording.');
+                if (Number(file.value) === index && local === old.start - parts[index].start) return old;
+                const start = part.start + local, end = start + (old.end - old.start);
+                if (end > app.meta.duration) throw Error('Moved annotation would exceed the loaded timeline.');
+                if (old.channel != null && old.channel >= part.channels) throw Error('This channel is absent in the chosen recording.');
+                return { ...old, start, end };
+            };
+        } else return;
+        const hint = document.createElement('div'); hint.className = 'hint';
+        hint.textContent = field === 'recording' ? 'Moves the annotation, keeping its duration. Recording files are not renamed.' : 'Enter: save · Esc: cancel. Times in seconds, frequencies in Hz.';
+        const error = document.createElement('div'); error.setAttribute('role','alert'); error.style.color = '#a32222';
+        const actions = document.createElement('div'); actions.className = 'row';
+        const save = document.createElement('button'), cancel = document.createElement('button');
+        save.type = cancel.type = 'button'; save.textContent = 'Save'; cancel.textContent = 'Cancel';
+        actions.append(save, cancel); root.append(hint, error, actions);
+        document.body.append(root);
+        root.style.left = clamp(x - 16, 8, Math.max(8, innerWidth - root.offsetWidth - 8)) + 'px';
+        root.style.top = clamp(y + 8, 8, Math.max(8, innerHeight - root.offsetHeight - 8)) + 'px';
+        const commit = () => {
+            try {
+                if (app.markers.get(id) !== old) throw Error('Annotation changed; reopen the editor.');
+                const next = normalizeMarker(read());
+                if (JSON.stringify(old) !== JSON.stringify(next))
+                    transact({ markers: [{ id, before: old, after: next }], afterSelection: id });
+                closeInlineMarkerEditor();
+            } catch (e) { error.textContent = e.message; }
+        };
+        // Explicit save for geometry avoids accidental changes when clicking away.
+        const outside = event => { if (!root.contains(event.target)) closeInlineMarkerEditor(); };
+        inlineMarkerEditor = { root, outside };
+        document.addEventListener('pointerdown', outside, true);
+        save.addEventListener('click', commit); cancel.addEventListener('click', closeInlineMarkerEditor);
+        root.addEventListener('keydown', event => {
+            if (event.key === 'Escape' || event.key === 'Enter') {
+                event.preventDefault(); event.stopPropagation();
+                if (event.key === 'Escape') closeInlineMarkerEditor(); else commit();
+            }
+        });
+        controls[0]?.focus({preventScroll:true});
+        if (controls[0]?.type === 'number') controls[0].select();
+    }
     function button(text, action, title) {
         const b = document.createElement('button');
         b.textContent = text;
@@ -4362,10 +4607,10 @@ self.onmessage = async ({ data: m }) => {
         $('tableStatus').textContent = '';
         $('markerRows').removeAttribute('aria-busy');
         const rows = app.tableCache.rows;
-        const pages = Math.max(1, Math.ceil(rows.length / 100));
+        const pages = Math.max(1, Math.ceil(rows.length / app.pageSize));
         app.page = clamp(app.page, 0, pages - 1);
         $('markerCount').textContent = app.markers.size.toLocaleString() + ' loaded · ' + rows.length.toLocaleString() + ' matching · ' +
-            (rows.length ? (app.page * 100 + 1).toLocaleString() + '–' + Math.min(rows.length, (app.page + 1) * 100).toLocaleString() : '0') + ' on this page';
+            (rows.length ? (app.page * app.pageSize + 1).toLocaleString() + '–' + Math.min(rows.length, (app.page + 1) * app.pageSize).toLocaleString() : '0') + ' on this page';
         $('pageLabel').textContent = (app.page + 1) + ' / ' + pages;
         $('pageJump').max = String(pages);
         if (document.activeElement !== $('pageJump'))
@@ -4373,44 +4618,33 @@ self.onmessage = async ({ data: m }) => {
         $('pagePrev').disabled = app.page === 0;
         $('pageNext').disabled = app.page === pages - 1;
         const fragment = document.createDocumentFragment();
-        for (const m of rows.slice(app.page * 100, (app.page + 1) * 100)) {
+        for (const m of rows.slice(app.page * app.pageSize, (app.page + 1) * app.pageSize)) {
             const tr = document.createElement('tr');
             tr.dataset.id = m.id;
-            tr.title = m.channel == null ? 'All channels' : channelName(m.channel) + ' only';
+            tr.title = (m.channel == null ? 'All channels' : channelName(m.channel) + ' only') + ' · Hold left click 0.6 s to go; double-click to edit';
             if (m.id === app.selected)
                 tr.className = 'selected';
-            for (const text of [m.type.replaceAll('_', ' '), m.type === 'point' ? fmt(m.start) : fmt(m.start) + ' – ' + fmt(m.end), markerFrequencyText(m)]) {
+            for (const [field, text] of [['type', m.type.replaceAll('_', ' ')], ['time', m.type === 'point' ? fmt(m.start) : fmt(m.start) + ' – ' + fmt(m.end)], ['frequency', markerFrequencyText(m)]]) {
                 const td = document.createElement('td');
+                markEditableCell(td, field);
                 td.textContent = text;
                 tr.append(td);
             }
             const part = partAtTime(m.start);
             const recording = document.createElement('td');
             recording.textContent = part ? part.name + ' · +' + fmt(m.start - part.start, 4) + ' s' : '—';
-            recording.title = 'Recording containing the start of this annotation (time from file start)';
+            markEditableCell(recording, 'recording');
             tr.append(recording);
             const desc = document.createElement('td'), swatch = document.createElement('span');
             desc.className = 'marker-description';
-            desc.tabIndex = 0;
-            desc.title = 'Double-click to edit tag and label';
+            markEditableCell(desc, 'label');
             desc.setAttribute('aria-label', 'Edit tag and label for marker ' + m.id);
-            desc.addEventListener('dblclick', event => {
-                event.preventDefault();
-                openInlineMarkerEditor(m.id, event.clientX, event.clientY);
-            });
-            desc.addEventListener('keydown', event => {
-                if (event.key === 'F2' || event.key === 'Enter') {
-                    event.preventDefault();
-                    const rect = desc.getBoundingClientRect();
-                    openInlineMarkerEditor(m.id, rect.left + 22, rect.top + rect.height / 2);
-                }
-            });
             swatch.className = 'swatch';
             swatch.style.background = styleFor(m).color;
             desc.append(swatch, document.createTextNode((m.tag ? '[' + m.tag + '] ' + styleFor(m).name + ' ' : '') + m.label));
             tr.append(desc);
             const actions = document.createElement('td');
-            actions.append(button('Select', () => selectMarker(m.id), 'Select marker'), document.createTextNode(' '), button('Go', () => selectMarker(m.id, true), 'Jump to marker'), document.createTextNode(' '), button('×', () => removeMarker(m.id), 'Delete marker'));
+            actions.append(button('Select', () => selectMarker(m.id), 'Select marker'), document.createTextNode(' '), button('Go', () => selectMarker(m.id, true), 'Jump to marker'), document.createTextNode(' '), button('Edit', () => { const rect = desc.getBoundingClientRect(); openInlineMarkerEditor(m.id, rect.left + 22, rect.top + rect.height / 2); }, 'Edit tag and label'), document.createTextNode(' '), button('×', () => removeMarker(m.id), 'Delete marker'));
             tr.append(actions);
             fragment.append(tr);
         }
@@ -4490,24 +4724,34 @@ self.onmessage = async ({ data: m }) => {
         $('editLabel').value = m.label;
     }
     function refreshAnnotations() { renderMarkerTable(); renderTags(); renderEditor(); $('undoBtn').disabled = !app.undo.length; $('redoBtn').disabled = !app.redo.length; $('clearBtn').disabled = !app.markers.size; paintOverlays(); }
-    function exportObject() {
+    function exportDocumentHeader() {
         if (!app.meta)
             throw Error('Load audio first.');
         return { schema: 'audio-annotator-v2', version: 1,
             meta: { filename: app.file.name, fileSize: app.file.size, lastModified: app.file.lastModified, ...app.meta,
                 playlist: app.files.map((file, i) => ({ filename: file.name, fileSize: file.size,
                     lastModified: file.lastModified, start: app.meta.parts?.[i]?.start || 0,
-                    duration: app.meta.parts?.[i]?.duration || app.meta.duration })),
+                    duration: app.meta.parts?.[i]?.duration || app.meta.duration,
+                    ...(app.recordingFingerprints?.[i] ? { fingerprint: app.recordingFingerprints[i] } : {}) })),
                 nyquist: app.meta.sampleRate / 2, exportedAt: new Date().toISOString() },
             view: { start: app.start, span: app.span, channel: channel(), fftSize: Number($('fftSize').value),
                 frequencyScale: currentScale(), frequency: getDisplayFreqRange() },
             sources: Array.from(app.importSources.values(), source => ({ ...source })),
-            tags: Array.from(app.tags, ([key, value]) => ({ key, ...value })),
-            markers: Array.from(app.markers.values(), m => { const style = styleFor(m);
-                const part = partAtTime(m.start);
-                return { ...m, tagName: style.name, color: style.color, alpha: style.alpha,
-                    recordingFile: part?.name || app.file.name,
-                    fileOffsetSeconds: part ? m.start - part.start : m.start }; }) };
+            tags: Array.from(app.tags, ([key, value]) => ({ key, ...value })) };
+    }
+    function exportMarker(m, options = {}) {
+        const style = styleFor(m), part = partAtTime(m.start), rate = app.meta.sampleRate;
+        const offset = part ? m.start - part.start : m.start;
+        // Keep exact external timestamps; integers identify nearest native samples.
+        return { ...m, tagName: style.name, color: style.color, alpha: style.alpha,
+            recordingFile: part?.name || app.file.name, fileOffsetSeconds: offset,
+            ...(options.startSample ? { startSample: Math.round(m.start * rate) } : {}),
+            ...(options.endSample ? { endSample: Math.round(m.end * rate) } : {}),
+            ...(options.fileOffsetSamples ? { fileOffsetSamples: Math.round(offset * rate) } : {}),
+            ...(part?.fingerprint ? { recordingFingerprint: part.fingerprint } : {}) };
+    }
+    function exportObject(options = {}) {
+        return { ...exportDocumentHeader(), markers: Array.from(app.markers.values(), m => exportMarker(m, options)) };
     }
     // ANNOTATION_MULTI_FILE_IO_START
     // Raven Pro selection tables are TSV, NOT Raven Expedition's JSON .raventable.
@@ -4527,7 +4771,7 @@ self.onmessage = async ({ data: m }) => {
             const part = app.meta.parts?.[i];
             const start = part?.start ?? 0, duration = part?.duration ?? app.meta.duration;
             return { name: file.name, start, duration, end: start + duration,
-                channels: part?.channels ?? app.meta.channels };
+                channels: part?.channels ?? app.meta.channels, fingerprint: app.recordingFingerprints?.[i] || null };
         });
         cachedRecordingMeta = app.meta; cachedRecordingFiles = app.files; cachedRecordingParts = parts;
         return parts;
@@ -4550,10 +4794,20 @@ self.onmessage = async ({ data: m }) => {
     const basename = name => String(name ?? '').replaceAll('\\', '/').split('/').pop().normalize('NFKC').trim();
     const filenameKey = name => basename(name).toLowerCase();
     const filenameStem = name => filenameKey(name).replace(/\.(wav|wave|flac|aif|aiff|mp3)$/i, '');
-    function matchRecording(name, parts = recordingParts()) {
-        if (!name) return { index: -1, ambiguous: false };
+    function matchRecording(name, parts = recordingParts(), fingerprint = null) {
+        if (!name && !fingerprint) return { index: -1, ambiguous: false };
         const key = filenameKey(name);
         let matches = parts.map((p, i) => i).filter(i => filenameKey(parts[i].name) === key);
+        if (fingerprint && parts.some(p => p.fingerprint)) {
+            const hashes = parts.map((p, i) => i).filter(i => parts[i].fingerprint === fingerprint);
+            if (hashes.length === 1) return { index: hashes[0], ambiguous: false };
+            if (hashes.length > 1) {
+                const named = hashes.filter(i => filenameKey(parts[i].name) === key);
+                return { index: named.length === 1 ? named[0] : -1, ambiguous: named.length !== 1 };
+            }
+            if (matches.some(i => parts[i].fingerprint))
+                return { index: -1, ambiguous: false, mismatch: true };
+        }
         if (!matches.length) matches = parts.map((p, i) => i)
             .filter(i => filenameStem(parts[i].name) === filenameStem(key));
         return { index: matches.length === 1 ? matches[0] : -1, ambiguous: matches.length > 1 };
@@ -4696,7 +4950,18 @@ self.onmessage = async ({ data: m }) => {
         return { markers, tags: new Map(), skippedRows, matchedRows,
             unmappedFiles: [...unmatched.entries()], format: 'raven' };
     }
-    function exportRavenSelectionTable(markers) {
+    // Use the live tag definition, not the shortcut key or a stale imported name.
+    function markerExportTagName(marker) {
+        return marker.tag ? (app.tags.get(marker.tag)?.name ?? marker.tag) : '';
+    }
+    function annotationExportLabel(marker, options = null) {
+        const label = marker.label ?? '';
+        const tagName = options?.include ? markerExportTagName(marker) : '';
+        if (!tagName) return label;
+        const prefix = options.brackets ? '[' + tagName + ']' : tagName;
+        return label ? prefix + ' ' + label : prefix;
+    }
+    function* ravenExportRows(markers, tagOptions = null) {
         const parts = recordingParts(), extras = new Set();
         let rowCount = 0;
         for (const m of markers) {
@@ -4712,13 +4977,15 @@ self.onmessage = async ({ data: m }) => {
         const endColumns = markers.some(m => m.raven?.endFile || m.raven?.endPath ||
             partAtTime(Math.max(m.start, m.end - 1e-8), parts) !== partAtTime(m.start, parts))
             ? ['End File', 'End Path'] : [];
-        const headers = [...RAVEN_COLUMNS, ...endColumns, ...extras], lines = [headers.join('\t')];
+        const headers = [...RAVEN_COLUMNS, ...endColumns, ...extras];
+        yield headers.join('\t') + '\r\n';
         let serial = 0;
         for (const m of markers) {
             const part = partAtTime(m.start, parts), localStart = part ? m.start - part.start : m.start;
             const endPart = partAtTime(Math.max(m.start, m.end - 1e-8), parts);
             const [low, high] = audacityBounds(m), channels = m.channel === null ?
                 Array.from({ length: part?.channels || app.meta.channels }, (_, i) => i + 1) : [m.channel + 1];
+            const label = annotationExportLabel(m, tagOptions);
             for (const ch of channels) {
                 const values = {
                     'Selection': ++serial, 'View': m.raven?.view || 'Spectrogram 1', 'Channel': ch,
@@ -4730,14 +4997,16 @@ self.onmessage = async ({ data: m }) => {
                     'End File': endPart?.name || app.file.name,
                     'End Path': m.raven?.endPath && filenameKey(m.raven.endPath) === filenameKey(endPart?.name) ? m.raven.endPath : '',
                     'File Offset (s)': localStart, 'Peak Freq (Hz)': m.raven?.peakFrequency ?? '',
-                    'Delta Time (s)': m.end - m.start, 'Notes': m.label,
+                    'Delta Time (s)': m.end - m.start, 'Notes': label,
                 };
                 if (m.raven?.labelColumn && extras.has(m.raven.labelColumn))
-                    values[m.raven.labelColumn] = m.label;
-                lines.push(headers.map(h => safeRavenText(values[h] ?? m.raven?.extras?.[h] ?? '')).join('\t'));
+                    values[m.raven.labelColumn] = label;
+                yield headers.map(h => safeRavenText(values[h] ?? m.raven?.extras?.[h] ?? '')).join('\t') + '\r\n';
             }
         }
-        return lines.join('\r\n') + '\r\n';
+    }
+    function exportRavenSelectionTable(markers, tagOptions = null) {
+        return Array.from(ravenExportRows(markers, tagOptions)).join('');
     }
     function rebaseAudacityMarkers(markers, index) {
         if (index === -1) return markers;
@@ -4753,7 +5022,7 @@ self.onmessage = async ({ data: m }) => {
     function rebaseDocumentMarkers(data) {
         const target = recordingParts(), meta = data.meta || {};
         const originals = Array.isArray(meta.playlist) && meta.playlist.length ? meta.playlist.map(p => ({
-            name: p.filename, start: Number(p.start), duration: Number(p.duration),
+            name: p.filename, fingerprint: p.fingerprint || null, start: Number(p.start), duration: Number(p.duration),
             end: Number(p.start) + Number(p.duration) })) :
             meta.filename ? [{ name: meta.filename, start: 0, duration: Number(meta.duration), end: Number(meta.duration) }] : [];
         const skipped = new Map(), mapped = [], matchCache = new Map();
@@ -4770,8 +5039,13 @@ self.onmessage = async ({ data: m }) => {
                 mapped.push(marker);
                 continue;
             }
-            if (!matchCache.has(oldPart.name)) matchCache.set(oldPart.name, matchRecording(oldPart.name, target));
-            const match = matchCache.get(oldPart.name);
+            const originalAtStart = partAtTime(Number(marker.start), originals);
+            const fingerprint = marker.recordingFingerprint ||
+                (originalAtStart && filenameKey(originalAtStart.name) === filenameKey(oldPart.name) ? originalAtStart.fingerprint : null);
+            const matchKey = oldPart.name + '\u0000' + (fingerprint || '');
+            if (!matchCache.has(matchKey)) matchCache.set(matchKey, matchRecording(oldPart.name, target, fingerprint));
+            const match = matchCache.get(matchKey);
+            if (match.mismatch) throw Error('Recording content differs from the saved fingerprint for ' + oldPart.name + '. Load the correct recording or an explicitly converted file with a different extension.');
             if (match.index < 0) {
                 skipped.set(oldPart.name, (skipped.get(oldPart.name) || 0) + 1);
                 continue;
@@ -4792,8 +5066,7 @@ self.onmessage = async ({ data: m }) => {
                 const newEndPart = partAtTime(newEnd - 1e-8, target);
                 if (newEnd > app.meta.duration + 1e-5)
                     throw Error('Annotation time is outside this recording.');
-                if (!oldEnd || !newEndPart ||
-                    filenameKey(oldEnd.name) !== filenameKey(newEndPart.name))
+                if (!oldEnd || !newEndPart || matchRecording(oldEnd.name, target, oldEnd.fingerprint).index !== target.indexOf(newEndPart))
                     throw Error('Annotation crosses a changed file boundary after reordering. Import with the original recording order or split the label.');
             }
             mapped.push({ ...marker, start: dest.start + offset, end: dest.start + offset + duration });
@@ -4820,16 +5093,17 @@ self.onmessage = async ({ data: m }) => {
     }
     async function* audacityLines(input, epoch, serial) {
         const isText = typeof input === 'string', size = isText ? input.length : input.size;
-        const encoding = isText ? 'utf-8' : annotationTextEncoding(
+        const smallBytes = !isText && size <= 2 * 1048576 ? new Uint8Array(await input.arrayBuffer()) : null;
+        const encoding = isText ? 'utf-8' : annotationTextEncoding(smallBytes ||
             new Uint8Array(await input.slice(0, 2).arrayBuffer()));
         const decoder = new TextDecoder(encoding, { fatal: true });
-        const chunkSize = 256 * 1024;
+        const chunkSize = size <= 2 * 1048576 ? Math.max(1, size) : 256 * 1024;
         let buffer = '', number = 0;
         for (let offset = 0; offset < size; offset += chunkSize) {
             checkImport(epoch, serial);
             const final = offset + chunkSize >= size;
             buffer += isText ? input.slice(offset, offset + chunkSize) :
-                decoder.decode(await input.slice(offset, offset + chunkSize).arrayBuffer(), { stream: !final });
+                decoder.decode(smallBytes || await input.slice(offset, offset + chunkSize).arrayBuffer(), { stream: !final });
             checkImport(epoch, serial);
             if (!offset && buffer.charCodeAt(0) === 0xFEFF) buffer = buffer.slice(1);
             let from = 0, end = 0;
@@ -4920,123 +5194,192 @@ self.onmessage = async ({ data: m }) => {
         checkImport(epoch, serial);
         return markers;
     }
-    function exportAudacityLabels(markers, extended = true, flattenText = false, alreadySorted = false) {
-        const lines = [], sorted = alreadySorted ? markers : Array.from(markers).sort((a, b) => a.start - b.start || a.end - b.end);
+    function* audacityExportRows(markers, extended = true, flattenText = false, alreadySorted = false, tagOptions = null) {
+        const sorted = alreadySorted ? markers : Array.from(markers).sort((a, b) => a.start - b.start || a.end - b.end);
         for (const marker of sorted) {
-            const label = marker.label ?? '';
+            const label = annotationExportLabel(marker, tagOptions);
             if (/[\t\r\n]/.test(label) && !flattenText)
                 throw Error('Audacity TXT cannot represent tabs/newlines in a label. Confirm conversion or use JSON/CSV.');
             const plainLabel = flattenText ? label.replace(/[\t\r\n]+/g, ' ') : label;
-            lines.push(String(marker.start) + '\t' + String(marker.end) + '\t' + plainLabel);
+            yield String(marker.start) + '\t' + String(marker.end) + '\t' + plainLabel + '\n';
             const [low, high] = audacityBounds(marker);
             if (extended && (low !== null || high !== null))
-                lines.push('\\\t' + String(low ?? -1) + '\t' + String(high ?? -1));
+                yield '\\\t' + String(low ?? -1) + '\t' + String(high ?? -1) + '\n';
         }
-        return lines.length ? lines.join('\n') + '\n' : '';
+    }
+    function exportAudacityLabels(markers, extended = true, flattenText = false, alreadySorted = false, tagOptions = null) {
+        return Array.from(audacityExportRows(markers, extended, flattenText, alreadySorted, tagOptions)).join('');
     }
     // AUDACITY_LABEL_IO_END
-    const csvHeader = ['record_type', 'id', 'type', 'start_seconds', 'end_seconds', 'frequency_hz', 'freq_min_hz', 'freq_max_hz', 'tag', 'tag_name', 'label', 'color', 'alpha', 'created_at', 'metadata_json', 'source_id', 'channel', 'recording_file', 'file_offset_seconds', 'raven_json'];
+    const csvHeader = ['record_type', 'id', 'type', 'start_seconds', 'end_seconds', 'frequency_hz', 'freq_min_hz', 'freq_max_hz', 'tag', 'tag_name', 'label', 'color', 'alpha', 'created_at', 'metadata_json', 'source_id', 'channel', 'recording_file', 'file_offset_seconds', 'raven_json', 'start_sample', 'end_sample', 'file_offset_samples', 'recording_fingerprint'];
     const csvCell = value => '"' + String(value ?? '').replaceAll('"', '""') + '"';
-    function exportCSV() {
-        const data = exportObject(), metadata = { ...data, csvTextEncoding: 'apostrophe-prefix' };
+    function* csvExportRows(metadata, markers, spreadsheetSafe, options = {}) {
+        metadata = { ...metadata, csvTextEncoding: spreadsheetSafe ? 'apostrophe-prefix' : 'raw' };
         delete metadata.markers;
-        const row = Array(csvHeader.length).fill('');
+        const columns = csvHeader.slice(0, 20);
+        if (options.startSample) columns.push('start_sample');
+        if (options.endSample) columns.push('end_sample');
+        if (options.fileOffsetSamples) columns.push('file_offset_samples');
+        const fingerprint = metadata.meta?.playlist?.some(p => p.fingerprint);
+        if (fingerprint) columns.push('recording_fingerprint');
+        const row = Array(columns.length).fill('');
         row[0] = 'metadata';
         row[14] = JSON.stringify(metadata);
-        const lines = [csvHeader.map(csvCell).join(','), row.map(csvCell).join(',')];
-        for (const m of data.markers) {
-            const text = v => "'" + v;
-            lines.push(['marker', text(m.id), m.type, m.start, m.end, m.frequency, m.freqMin, m.freqMax, text(m.tag), text(m.tagName), text(m.label), m.color, m.alpha, text(m.createdAt), '', text(m.sourceId || ''), m.channel,
-                text(m.recordingFile), m.fileOffsetSeconds, text(m.raven ? JSON.stringify(m.raven) : '')].map(csvCell).join(','));
+        yield columns.map(csvCell).join(',') + '\r\n';
+        yield row.map(csvCell).join(',') + '\r\n';
+        const text = v => (spreadsheetSafe ? "'" : '') + String(v ?? '');
+        for (const m of markers)
+            yield ['marker', text(m.id), m.type, m.start, m.end, m.frequency, m.freqMin, m.freqMax, text(m.tag), text(m.tagName), text(m.label), m.color, m.alpha, text(m.createdAt), '', text(m.sourceId || ''), m.channel,
+                text(m.recordingFile), m.fileOffsetSeconds, text(m.raven ? JSON.stringify(m.raven) : ''),
+                ...(options.startSample ? [m.startSample] : []), ...(options.endSample ? [m.endSample] : []),
+                ...(options.fileOffsetSamples ? [m.fileOffsetSamples] : []), ...(fingerprint ? [text(m.recordingFingerprint)] : [])].map(csvCell).join(',') + '\r\n';
+    }
+    function exportCSV(spreadsheetSafe = true, options = {}) {
+        const data = exportObject(options);
+        return Array.from(csvExportRows(data, data.markers, spreadsheetSafe, options)).join('');
+    }
+    async function* annotationTextChunks(input, epoch = app.loadEpoch, serial = app.importSerial) {
+        const isText = typeof input === 'string', size = isText ? input.length : input.size;
+        const decoder = new TextDecoder('utf-8', { fatal: true });
+        // Small CSV/JSON reads need no slice loop or timer yield.
+        const chunkSize = size <= 2 * 1048576 ? Math.max(1, size) : 256 * 1024;
+        for (let at = 0; at < size; at += chunkSize) {
+            checkImport(epoch, serial);
+            const final = at + chunkSize >= size;
+            let chunk = isText ? input.slice(at, at + chunkSize) :
+                decoder.decode(await input.slice(at, at + chunkSize).arrayBuffer(), { stream: !final });
+            if (!at) chunk = chunk.replace(/^\uFEFF/, '');
+            yield chunk;
+            if (size > chunkSize) { await yieldUI(); checkImport(epoch, serial); }
         }
-        return lines.join('\r\n') + '\r\n';
+    }
+    // CSV parser carries quote/CRLF state across slices, including escaped
+    // quotes split at a chunk boundary. Only one small batch of rows is retained.
+    async function* parseCSVRows(input) {
+        let row = [], field = '', quoted = false, closed = false, skipLF = false, count = 0;
+        for await (const chunk of annotationTextChunks(input)) {
+            const batch = [];
+            for (const c of chunk) {
+                if (skipLF) { skipLF = false; if (c === '\n') continue; }
+                if (quoted) {
+                    if (c === '"') { quoted = false; closed = true; }
+                    else field += c;
+                } else if (c === '"') {
+                    if (closed) { field += '"'; quoted = true; closed = false; }
+                    else if (field) throw Error('Malformed CSV quote.');
+                    else quoted = true;
+                } else if (c === ',' || c === '\r' || c === '\n') {
+                    row.push(field); field = ''; closed = false;
+                    if (c !== ',') {
+                        if (row.some(x => x !== '')) { batch.push(row); count++; }
+                        row = []; skipLF = c === '\r';
+                        if (count > MAX_MARKERS + 2) throw Error('Too many CSV rows.');
+                    }
+                } else {
+                    if (closed) throw Error('Unexpected text after CSV quote.');
+                    field += c;
+                }
+            }
+            if (batch.length) yield batch;
+            status('Reading CSV… ' + count.toLocaleString() + ' rows');
+        }
+        if (quoted) throw Error('Unterminated CSV quoted field.');
+        if (field || row.length || closed) {
+            row.push(field);
+            if (row.some(x => x !== '')) {
+                if (++count > MAX_MARKERS + 2) throw Error('Too many CSV rows.');
+                yield [row];
+            }
+        }
     }
     async function parseCSV(text) {
-        text = text.replace(/^\uFEFF/, '');
         const rows = [];
-        let row = [], field = '', quoted = false, closed = false;
-        for (let i = 0; i < text.length; i++) {
-            const c = text[i];
-            if (quoted) {
-                if (c === '"') {
-                    if (text[i + 1] === '"') {
-                        field += '"';
-                        i++;
-                    }
-                    else {
-                        quoted = false;
-                        closed = true;
-                    }
-                }
-                else
-                    field += c;
-            }
-            else if (c === '"') {
-                if (field || closed)
-                    throw Error('Malformed CSV quote.');
-                quoted = true;
-            }
-            else if (c === ',') {
-                row.push(field);
-                field = '';
-                closed = false;
-            }
-            else if (c === '\n' || c === '\r') {
-                if (c === '\r' && text[i + 1] === '\n')
-                    i++;
-                row.push(field);
-                if (row.some(x => x !== ''))
-                    rows.push(row);
-                row = [];
-                field = '';
-                closed = false;
-            }
-            else {
-                if (closed)
-                    throw Error('Unexpected text after CSV quote.');
-                field += c;
-            }
-            if (rows.length > MAX_MARKERS + 2)
-                throw Error('Too many CSV rows.');
-            if (i && (i & 262143) === 0) {
-                status('Reading CSV… ' + rows.length.toLocaleString() + ' rows');
-                await yieldUI();
-            }
-        }
-        if (quoted)
-            throw Error('Unterminated CSV quoted field.');
-        if (field || row.length) {
-            row.push(field);
-            rows.push(row);
-        }
+        for await (const batch of parseCSVRows(text)) for (const row of batch) rows.push(row);
         return rows;
     }
-    async function parseImport(text, format) {
-        if (text.length > MAX_IMPORT_BYTES)
+    // Streaming top-level JSON object parser for large native backups. Parse
+    // individual marker objects with JSON.parse, not one huge document string.
+    async function parseLargeAnnotationJSON(input) {
+        const data = Object.create(null), seen = new Set();
+        let state = 'open', key = '', token = '', quoted = false, escaped = false, depth = 0, allowEnd = true;
+        const reset = () => { token = ''; quoted = false; escaped = false; depth = 0; };
+        const scan = c => {
+            token += c;
+            if (quoted) {
+                if (escaped) escaped = false;
+                else if (c === '\\') escaped = true;
+                else if (c === '"') quoted = false;
+            } else if (c === '"') quoted = true;
+            else if (c === '[' || c === '{') depth++;
+            else if (c === ']' || c === '}') { if (--depth < 0) throw Error('Malformed annotation JSON nesting.'); }
+        };
+        const fail = () => { throw Error('Malformed annotation JSON.'); };
+        for await (const chunk of annotationTextChunks(input)) {
+            for (const c of chunk) {
+                const ws = c === ' ' || c === '\r' || c === '\n' || c === '\t';
+                if (state === 'open') { if (ws) continue; if (c !== '{') fail(); state = 'key'; }
+                else if (state === 'key') {
+                    if (ws) continue;
+                    if (c === '}' && allowEnd) { state = 'done'; continue; }
+                    if (c !== '"') fail();
+                    reset(); scan(c); state = 'keyString';
+                } else if (state === 'keyString') {
+                    scan(c);
+                    if (!quoted) {
+                        key = JSON.parse(token); reset();
+                        if (seen.has(key) || ['__proto__','constructor','prototype'].includes(key)) fail();
+                        seen.add(key); state = 'colon';
+                    }
+                } else if (state === 'colon') {
+                    if (ws) continue; if (c !== ':') fail(); state = 'value';
+                } else if (state === 'value') {
+                    if (ws) continue; reset();
+                    if (key === 'markers') {
+                        if (c !== '[') fail();
+                        data.markers = []; state = 'markerStart'; allowEnd = true;
+                    } else { scan(c); state = 'valueScan'; }
+                } else if (state === 'valueScan') {
+                    if (!quoted && depth === 0 && (c === ',' || c === '}')) {
+                        data[key] = JSON.parse(token); reset();
+                        state = c === '}' ? 'done' : 'key'; allowEnd = false;
+                    } else scan(c);
+                } else if (state === 'markerStart') {
+                    if (ws) continue;
+                    if (c === ']' && allowEnd) { state = 'afterMarkers'; continue; }
+                    if (c !== '{') fail();
+                    reset(); scan(c); state = 'markerScan';
+                } else if (state === 'markerScan') {
+                    if (!quoted && depth === 0 && (c === ',' || c === ']')) {
+                        data.markers.push(JSON.parse(token)); reset();
+                        if (data.markers.length > MAX_MARKERS) throw Error('Too many markers.');
+                        state = c === ']' ? 'afterMarkers' : 'markerStart'; allowEnd = false;
+                    } else scan(c);
+                } else if (state === 'afterMarkers') {
+                    if (ws) continue;
+                    if (c === '}') state = 'done';
+                    else if (c === ',') { state = 'key'; allowEnd = false; }
+                    else fail();
+                } else if (state === 'done' && !ws) fail();
+            }
+            status('Reading JSON… ' + (data.markers?.length || 0).toLocaleString() + ' annotations');
+        }
+        if (state !== 'done') fail();
+        return data;
+    }
+    async function parseImport(text, format, exactPlaylist = false) {
+        const size = typeof text === 'string' ? text.length : text.size;
+        if (size > MAX_IMPORT_BYTES && !exactPlaylist)
             throw Error('Annotation text exceeds the import memory limit.');
         let data;
         if (format === 'json')
-            data = JSON.parse(text.replace(/^\uFEFF/, ''));
+            data = size >= 8 * 1048576 ? await parseLargeAnnotationJSON(text) :
+                JSON.parse((typeof text === 'string' ? text : await text.text()).replace(/^\uFEFF/, ''));
         else {
-            const rows = await parseCSV(text);
-            if (!rows.length)
-                throw Error('Empty CSV.');
-            const header = rows.shift(), col = name => header.indexOf(name);
-            if (new Set(header).size !== header.length || csvHeader.slice(0, 15).some(h => col(h) < 0))
-                throw Error('CSV needs the Audio Annotator v2 column headers.');
-            const metadataRows = rows.filter(r => r[col('record_type')] === 'metadata');
-            if (metadataRows.length !== 1)
-                throw Error('CSV requires exactly one metadata row.');
-            data = JSON.parse(metadataRows[0][col('metadata_json')]);
-            data.markers = [];
-            for (const row of rows) {
-                if (row.length !== header.length)
-                    throw Error('CSV row has the wrong number of columns.');
-                const get = k => row[col(k)], record = get('record_type');
-                if (record === 'metadata')
-                    continue;
-                if (record !== 'marker')
-                    throw Error('Unknown CSV record type.');
+            let header = null, columns = null;
+            const earlyRows = [];
+            const col = name => columns.has(name) ? columns.get(name) : -1;
+            const appendMarker = row => {
+                const get = k => row[col(k)];
                 const textField = k => {
                     const value = get(k);
                     if (data.csvTextEncoding === 'apostrophe-prefix') {
@@ -5051,17 +5394,44 @@ self.onmessage = async ({ data: m }) => {
                     channel: col('channel') >= 0 && get('channel') !== '' ? get('channel') : null,
                     recordingFile: col('recording_file') >= 0 ? textField('recording_file') : null,
                     fileOffsetSeconds: col('file_offset_seconds') >= 0 && get('file_offset_seconds') !== '' ? get('file_offset_seconds') : null,
-                    raven: col('raven_json') >= 0 && textField('raven_json') ? JSON.parse(textField('raven_json')) : null });
+                    raven: col('raven_json') >= 0 && textField('raven_json') ? JSON.parse(textField('raven_json')) : null,
+                    recordingFingerprint: col('recording_fingerprint') >= 0 ? textField('recording_fingerprint') : null });
+            };
+            for await (const batch of parseCSVRows(text)) {
+                for (const row of batch) {
+                    if (!header) {
+                        header = row; columns = new Map(header.map((name, i) => [name, i]));
+                        if (columns.size !== header.length || csvHeader.slice(0, 15).some(h => col(h) < 0))
+                            throw Error('CSV needs the Audio Annotator v2 column headers.');
+                        continue;
+                    }
+                    if (row.length !== header.length) throw Error('CSV row has the wrong number of columns.');
+                    const record = row[col('record_type')];
+                    if (record === 'metadata') {
+                        if (data) throw Error('CSV requires exactly one metadata row.');
+                        data = JSON.parse(row[col('metadata_json')]);
+                        if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Invalid CSV metadata.');
+                        data.markers = [];
+                        for (const early of earlyRows) appendMarker(early);
+                        earlyRows.length = 0;
+                    } else if (record === 'marker') {
+                        if (data) appendMarker(row); else earlyRows.push(row);
+                    } else throw Error('Unknown CSV record type.');
+                }
             }
+            if (!header) throw Error('Empty CSV.');
+            if (!data) throw Error('CSV requires exactly one metadata row.');
         }
         if (!data || data.schema !== 'audio-annotator-v2' || data.version !== 1 || !Array.isArray(data.markers) || !Array.isArray(data.tags) || !data.meta)
             throw Error('Not an Audio Annotator v2 annotation document.');
         if (data.markers.length > MAX_MARKERS || data.tags.length > 2000 ||
             data.sources != null && (!Array.isArray(data.sources) || data.sources.length > 2000))
             throw Error('Too many markers or tags.');
-        const rebased = rebaseDocumentMarkers(data), markers = [], tags = new Map();
+        const rebased = exactPlaylist ? { markers: data.markers, skippedRows: 0, unmappedFiles: [] } : rebaseDocumentMarkers(data), markers = rebased.markers, tags = new Map();
+        // Normalize in place; no second complete normalized marker array.
+        if (!exactPlaylist) data.markers = [];
         for (let i = 0; i < rebased.markers.length; i++) {
-            markers.push(normalizeMarker(rebased.markers[i]));
+            markers[i] = normalizeMarker(markers[i]);
             if (i && i % 8192 === 0) {
                 status('Validating annotations… ' + i.toLocaleString());
                 await yieldUI();
@@ -5086,7 +5456,8 @@ self.onmessage = async ({ data: m }) => {
                 mode: item.mode === 'stack' ? 'stack' : 'merge', visible: item.visible !== false });
         }
         return { meta: data.meta, markers, tags, skippedRows: rebased.skippedRows,
-            unmappedFiles: rebased.unmappedFiles, sources };
+            unmappedFiles: rebased.unmappedFiles, sources,
+            ...(exactPlaylist ? { draftOverlayVisibility: data.draftOverlayVisibility || [] } : {}) };
     }
 
     // Import keyword suggestions use label-document frequency, never raw token counts.
@@ -5237,8 +5608,9 @@ self.onmessage = async ({ data: m }) => {
             const item = data.markers[i];
             // Whole-file tag is a fallback. First matching (top-priority) keyword
             // overrides it; a no-options import preserves every original tag.
-            let tag = plan.baseTag ? plan.baseTag.key : item.tag;
-            if (plan.rules.length) {
+            const bracketTag = data.bracketMarkerIds?.has(item.id);
+            let tag = !bracketTag && plan.baseTag ? plan.baseTag.key : item.tag;
+            if (!bracketTag && plan.rules.length) {
                 const terms = needsInsensitiveWords ? importLabelTerms(item.label) : null;
                 const caseTerms = needsSensitiveWords ? importLabelTerms(item.label, true) : null;
                 for (const rule of plan.rules) {
@@ -5279,6 +5651,104 @@ self.onmessage = async ({ data: m }) => {
             (plan.definitions.size ? ' using ' + plan.definitions.size + ' selected tag(s).' : '.') + ' Undo is available.');
         return true;
     }
+    // Only an initial [name] followed by whitespace or end-of-label is a
+    // candidate. Never interpret literal interior brackets or existing tags.
+    function bracketedLabel(marker) {
+        if (marker.tag) return null;
+        const match = /^\[([^\[\]\r\n]{1,256})\](?:[ \t]|$)/.exec(marker.label);
+        return match && match[1].trim() ? { name: match[1], label: marker.label.slice(match[0].length) } : null;
+    }
+    async function discoverBracketTags(data, epoch, serial) {
+        const names = new Map(), existing = new Map([...app.tags, ...data.tags]), byName = new Map();
+        for (const [key, def] of existing) if (!byName.has(def.name)) byName.set(def.name, key);
+        for (let i = 0; i < data.markers.length; i++) {
+            const hit = bracketedLabel(data.markers[i]);
+            if (hit) {
+                if (!names.has(hit.name)) names.set(hit.name, { name: hit.name, count: 0, checked: true, key: '' });
+                names.get(hit.name).count++;
+            }
+            if (i && (i & 8191) === 0) { await yieldUI(); checkImport(epoch, serial); }
+        }
+        const used = new Set(existing.keys());
+        for (const entry of names.values()) {
+            if (byName.has(entry.name)) { entry.key = byName.get(entry.name); continue; }
+            const base = entry.name.trim().slice(0, 64);
+            let key = base, n = 2;
+            while (used.has(key)) { const suffix = '-' + n++; key = base.slice(0, 64 - suffix.length) + suffix; }
+            used.add(key); entry.key = key;
+        }
+        return [...names.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    }
+    function chooseBracketTags(entries) {
+        const dialog = $('bracketImportDialog'), filter = $('bracketFilter'), root = $('bracketRows');
+        const error = $('bracketError'), yes = $('bracketYes'), no = $('bracketNo'), cancel = $('bracketCancel');
+        let page = 0, matches = entries, checked = entries.length;
+        filter.value = ''; error.textContent = '';
+        const count = () => { $('bracketCount').textContent = checked.toLocaleString() + ' / ' + entries.length.toLocaleString() + ' checked'; };
+        const render = () => {
+            const pages = Math.max(1, Math.ceil(matches.length / 100));
+            page = clamp(page, 0, pages - 1);
+            $('bracketPage').textContent = (page + 1) + ' / ' + pages;
+            $('bracketPrev').disabled = page === 0; $('bracketNext').disabled = page === pages - 1;
+            const frag = document.createDocumentFragment();
+            for (const item of matches.slice(page * 100, (page + 1) * 100)) {
+                const row = document.createElement('div'); row.className = 'row';
+                const label = document.createElement('label'); label.className = 'grow';
+                const box = document.createElement('input'); box.type = 'checkbox'; box.checked = item.checked;
+                box.addEventListener('change', () => { checked += box.checked ? 1 : -1; item.checked = box.checked; key.disabled = !item.checked; count(); });
+                label.append(box, document.createTextNode('[' + item.name + '] · ' + item.count.toLocaleString()));
+                const key = document.createElement('input'); key.type = 'text'; key.maxLength = 64; key.value = item.key; key.disabled = !item.checked;
+                key.setAttribute('aria-label', 'Tag key for ' + item.name);
+                key.addEventListener('input', () => { item.key = key.value; error.textContent = ''; });
+                row.append(label, key); frag.append(row);
+            }
+            root.replaceChildren(frag); count();
+        };
+        const all = value => { for (const item of entries) item.checked = value; checked = value ? entries.length : 0; render(); };
+        const onAll = () => all(true), onNone = () => all(false);
+        const onFilter = () => { const q = filter.value.toLowerCase(); matches = entries.filter(x => x.name.toLowerCase().includes(q) || x.key.toLowerCase().includes(q)); page = 0; render(); };
+        const prev = () => { page--; render(); }, next = () => { page++; render(); };
+        return new Promise(resolve => {
+            const handlers = [['bracketAll','click',onAll], ['bracketNone','click',onNone], ['bracketFilter','input',onFilter],
+                ['bracketPrev','click',prev], ['bracketNext','click',next], ['bracketYes','click',accept],
+                ['bracketNo','click',decline], ['bracketCancel','click',abort]];
+            function finish(value) {
+                for (const [id, event, cb] of handlers) $(id).removeEventListener(event, cb);
+                dialog.removeEventListener('cancel', escape); dialog.close(); root.replaceChildren(); resolve(value);
+            }
+            function accept() {
+                const selected = new Map(), keys = new Set();
+                for (const item of entries) if (item.checked) {
+                    const key = item.key.trim();
+                    if (!key || key.length > 64) { error.textContent = 'Every checked prefix needs a tag key (1–64 characters).'; return; }
+                    keys.add(key); selected.set(item.name, key);
+                }
+                if (keys.size > 2000) { error.textContent = 'Select at most 2,000 distinct tag keys.'; return; }
+                finish(selected);
+            }
+            function decline() { finish(new Map()); }
+            function abort() { finish(null); }
+            function escape(e) { e.preventDefault(); abort(); }
+            for (const [id, event, cb] of handlers) $(id).addEventListener(event, cb);
+            dialog.addEventListener('cancel', escape);
+            render(); dialog.showModal(); yes.focus();
+        });
+    }
+    async function applyBracketTags(data, selected, epoch, serial) {
+        if (!selected.size) return;
+        const protectedIds = new Set();
+        for (let i = 0; i < data.markers.length; i++) {
+            const marker = data.markers[i], hit = bracketedLabel(marker), key = hit && selected.get(hit.name);
+            if (key) {
+                if (!data.tags.has(key)) data.tags.set(key, app.tags.get(key) || { ...tagDefinition(key), name: hit.name });
+                data.markers[i] = { ...marker, tag: key, label: hit.label };
+                protectedIds.add(marker.id);
+            }
+            if (i && (i & 8191) === 0) { await yieldUI(); checkImport(epoch, serial); }
+        }
+        if (data.tags.size > 2000) throw Error('Too many tag definitions after bracket extraction.');
+        data.bracketMarkerIds = protectedIds;
+    }
     async function importFile(file) {
         if (!app.meta) throw Error('Load the matching audio before importing annotations.');
         if (app.importBusy) throw Error('An annotation import is already in progress.');
@@ -5298,14 +5768,14 @@ self.onmessage = async ({ data: m }) => {
         try {
             const isRaven = ext === 'tsv' || ext === 'txt' &&
                 ravenTableHeader(await annotationHeaderText(file));
-            const text = isRaven || ext === 'txt' ? file : await file.text();
+            const text = file;
             checkImport(epoch, serial);
             const data = isRaven ? await parseRavenSelectionTable(text, epoch, serial) : ext === 'txt'
                 ? { markers: await parseAudacityLabels(text, epoch, serial), tags: new Map(), format: 'audacity' }
                 : await parseImport(text, ext);
             checkImport(epoch, serial);
             const meta = data.meta;
-            const mismatch = meta && (meta.playlist && JSON.stringify(meta.playlist) !==
+            const mismatch = meta && (meta.playlist && JSON.stringify(meta.playlist.map(({ fingerprint, ...part }) => part)) !==
                 JSON.stringify(app.files.map((file, i) => ({ filename: file.name, fileSize: file.size,
                     lastModified: file.lastModified, start: app.meta.parts?.[i]?.start || 0,
                     duration: app.meta.parts?.[i]?.duration || app.meta.duration }))) || meta.filename !== app.file.name ||
@@ -5313,8 +5783,20 @@ self.onmessage = async ({ data: m }) => {
                 Number(meta.frames) !== app.meta.frames);
             // A file can contain unused tag definitions but no tagged labels.
             // Suggest keywords whenever its actual annotations are untagged.
+            const brackets = await discoverBracketTags(data, epoch, serial);
+            checkImport(epoch, serial);
+            if (brackets.length) {
+                $('importProgress').hidden = true; $('cancelImport').disabled = true;
+                const selected = await chooseBracketTags(brackets);
+                checkImport(epoch, serial);
+                if (selected === null) { status('Cancelled import of ' + file.name + '.'); return false; }
+                $('importProgress').hidden = false; $('cancelImport').disabled = false;
+                await applyBracketTags(data, selected, epoch, serial);
+            }
             const hasTaggedLabels = data.markers.some(marker => !!marker.tag);
-            const keywords = hasTaggedLabels ? null : await suggestImportKeywords(data.markers, epoch, serial);
+            // Force stage two after a bracket prompt, even when stage one
+            // populated structured tags; scan the cleaned label texts.
+            const keywords = hasTaggedLabels && !brackets.length ? null : await suggestImportKeywords(data.markers, epoch, serial);
             checkImport(epoch, serial);
             $('importProgress').hidden = true;
             $('cancelImport').disabled = true; // Modal has Cancel / Escape.
@@ -5400,6 +5882,48 @@ self.onmessage = async ({ data: m }) => {
             throw Error('Too many Audacity files for standard ZIP format.');
         return new Blob([...body, ...directory, end], { type: 'application/zip' });
     }
+    // Chunk each per-recording label file and CRC calculation, then combine
+    // Blob parts without building a second giant UTF-16 string or byte array.
+    async function zipAudacityRecordings(entries, extended, flatten, tagOptions, check) {
+        const encoder = new TextEncoder(), body = [], directory = [];
+        const table = zipStoredFiles.table || (zipStoredFiles.table = Uint32Array.from({length:256}, (_, n) => {
+            for (let i = 0; i < 8; i++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+            return n >>> 0;
+        }));
+        let position = 0;
+        for (const entry of entries) {
+            check();
+            const name = encoder.encode(entry.name);
+            const data = await buildAnnotationBlob(audacityExportRows(entry.markers, extended, flatten, true, tagOptions), 'text/plain;charset=utf-8', check);
+            if (name.length > 65535 || data.size > 0xffffffff || position + 30 + name.length + data.size > 0xffffffff)
+                throw Error('The Audacity ZIP is too large for standard ZIP format.');
+            let crc = 0xffffffff;
+            for (let offset = 0; offset < data.size; offset += 1024 * 1024) {
+                const bytes = new Uint8Array(await data.slice(offset, offset + 1024 * 1024).arrayBuffer());
+                for (const byte of bytes) crc = table[(crc ^ byte) & 255] ^ (crc >>> 8);
+                await yieldUI(); check();
+            }
+            crc = (crc ^ 0xffffffff) >>> 0;
+            const local = new Uint8Array(30 + name.length), l = new DataView(local.buffer);
+            l.setUint32(0, 0x04034b50, true); l.setUint16(4, 20, true); l.setUint16(6, 0x0800, true);
+            l.setUint32(14, crc, true); l.setUint32(18, data.size, true); l.setUint32(22, data.size, true);
+            l.setUint16(26, name.length, true); local.set(name, 30);
+            const central = new Uint8Array(46 + name.length), c = new DataView(central.buffer);
+            c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true);
+            c.setUint16(8, 0x0800, true); c.setUint32(16, crc, true); c.setUint32(20, data.size, true);
+            c.setUint32(24, data.size, true); c.setUint16(28, name.length, true); c.setUint32(42, position, true);
+            central.set(name, 46);
+            body.push(local, data); directory.push(central); position += local.length + data.size;
+        }
+        const directorySize = directory.reduce((sum, part) => sum + part.length, 0);
+        if (entries.length > 65535 || position + directorySize + 22 > 0xffffffff)
+            throw Error('Too many Audacity files for standard ZIP format.');
+        const end = new Uint8Array(22), e = new DataView(end.buffer);
+        e.setUint32(0, 0x06054b50, true); e.setUint16(8, entries.length, true); e.setUint16(10, entries.length, true);
+        e.setUint32(12, directorySize, true); e.setUint32(16, position, true);
+        check();
+        return new Blob([...body, ...directory, end], {type:'application/zip'});
+    }
     function downloadBlob(blob, filename) {
         const url = URL.createObjectURL(blob), a = document.createElement('a');
         a.href = url;
@@ -5409,9 +5933,266 @@ self.onmessage = async ({ data: m }) => {
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
     }
-    function downloadAnnotations(format) {
+    // One recovery draft per content-identified ordered playlist. Draft
+    // storage is independent of the overview cache; never save raw audio.
+    const DRAFT_IDLE = 30000, DRAFT_MIN_INTERVAL = 60000, DRAFT_MAX_DELAY = 120000;
+    const draft = { timer: 0, key: null, pending: null, initialized: false, saving: false,
+        savedRevision: -1, lastSave: 0, lastEdit: 0, firstEdit: 0, generation: 0 };
+    function draftMessage(message) { $('draftStatus').textContent = message; }
+    function resetDraftState() {
+        clearTimeout(draft.timer);
+        Object.assign(draft, { timer: 0, key: null, pending: null, initialized: false,
+            savedRevision: -1, lastSave: 0, lastEdit: 0, firstEdit: 0, generation: draft.generation + 1 });
+        $('restoreDraft').hidden = $('discardDraft').hidden = true;
+        draftMessage('Local annotation autosave: identifying recordings…');
+    }
+    function openDraftDB() {
+        return new Promise((resolve, reject) => {
+            if (typeof indexedDB === 'undefined') { reject(Error('IndexedDB unavailable')); return; }
+            const request = indexedDB.open('audio-annotator-v2-drafts', 1);
+            let timedOut = false;
+            const timer = setTimeout(() => { timedOut = true; reject(Error('Local storage is busy')); }, 3000);
+            request.onupgradeneeded = () => request.result.createObjectStore('drafts', { keyPath: 'key' });
+            request.onerror = () => { clearTimeout(timer); reject(request.error || Error('Cannot open draft storage')); };
+            request.onsuccess = () => {
+                clearTimeout(timer);
+                if (timedOut) { request.result.close(); return; }
+                const db = request.result; db.onversionchange = () => db.close(); resolve(db);
+            };
+        });
+    }
+    async function draftStorage(operation, key, record = null) {
+        const db = await openDraftDB();
+        return new Promise((resolve, reject) => {
+            try {
+                const tx = db.transaction('drafts', operation === 'get' ? 'readonly' : 'readwrite');
+                const store = tx.objectStore('drafts');
+                const req = operation === 'get' ? store.get(key) : operation === 'put' ? store.put(record) : store.delete(key);
+                tx.oncomplete = () => { db.close(); resolve(req.result); };
+                tx.onabort = tx.onerror = () => { db.close(); reject(tx.error || Error('Draft storage failed')); };
+            } catch (error) { db.close(); reject(error); }
+        });
+    }
+    async function initializeDraft(epoch, preserve) {
+        const generation = draft.generation;
+        // Metadata-only recovery remains usable without opening audio contents.
+        // It cannot distinguish two different files with identical metadata.
+        const verified = app.recordingFingerprints.length === app.files.length &&
+            app.recordingFingerprints.length > 0 && app.recordingFingerprints.every(Boolean);
+        const key = verified ? JSON.stringify([1, app.meta.sampleRate, app.recordingFingerprints]) :
+            JSON.stringify([2, app.meta.sampleRate, app.files.map((file, i) => [
+                file.name, file.size, file.lastModified, app.meta.parts?.[i]?.frames ?? null,
+                app.meta.parts?.[i]?.duration ?? app.meta.duration, app.meta.parts?.[i]?.channels ?? app.meta.channels])]);
+        const revision = app.annotationRevision;
+        const saved = await draftStorage('get', key);
+        if (epoch !== app.loadEpoch || generation !== draft.generation) return;
+        draft.key = key; draft.initialized = true;
+        if (saved?.blob) {
+            draft.pending = saved;
+            $('restoreDraft').hidden = $('discardDraft').hidden = false;
+            draftMessage('Recovery draft available · ' + (verified ? 'fingerprint match' : 'metadata match (verify recordings)') + ' · ' + saved.count.toLocaleString() + ' annotations · ' + new Date(saved.updated).toLocaleString() + ' · Restore or discard to resume autosave.');
+        } else {
+            draft.savedRevision = revision;
+            draftMessage('Local autosave ready · ' + (verified ? 'content fingerprint' : 'file metadata') + ' matching · saves after idle periods');
+            if (preserve || app.dirty || app.annotationRevision !== revision || draft.firstEdit) {
+                draft.savedRevision = -1;
+                annotationChanged();
+            }
+        }
+    }
+    function annotationChanged() {
+        app.annotationRevision = (app.annotationRevision || 0) + 1;
+        const now = Date.now();
+        draft.lastEdit = now;
+        if (!draft.firstEdit) draft.firstEdit = now;
+        if (draft.initialized && !draft.pending) {
+            if (!draft.timer && !draft.saving) draftMessage('Local autosave pending…');
+            queueDraft(DRAFT_IDLE);
+        }
+    }
+    function queueDraft(delay) {
+        if (draft.timer || !draft.initialized || draft.pending || !app.meta) return;
+        draft.timer = setTimeout(() => { draft.timer = 0; saveDraftWhenIdle(); }, delay);
+    }
+    async function saveDraftWhenIdle() {
+        if (!draft.initialized || draft.pending || !app.meta || draft.savedRevision === app.annotationRevision) return;
+        const now = Date.now(), generation = draft.generation;
+        if (draft.saving || app.playing || app.importBusy || app.gesture || app.overview.active || app.overviewBatch?.active ||
+            document.querySelector('dialog[open]') || document.hidden) { queueDraft(15000); return; }
+        const wait = Math.max(0, DRAFT_MIN_INTERVAL - (now - draft.lastSave),
+            Math.min(DRAFT_IDLE - (now - draft.lastEdit), DRAFT_MAX_DELAY - (now - draft.firstEdit)));
+        if (wait > 0) { queueDraft(wait); return; }
+        const key = draft.key, revision = app.annotationRevision, count = app.markers.size;
+        draft.saving = true;
         try {
-            let text, blob, name;
+            const blob = await annotationExportBlob('json', false, true);
+            if (generation !== draft.generation || revision !== app.annotationRevision || draft.pending) return;
+            await draftStorage('put', key, { key, blob, count, updated: Date.now() });
+            if (generation !== draft.generation) return;
+            draft.savedRevision = revision; draft.lastSave = Date.now();
+            if (revision === app.annotationRevision) {
+                draft.firstEdit = 0;
+                draftMessage('Draft saved locally · ' + new Date(draft.lastSave).toLocaleTimeString() + ' · export JSON/CSV for a portable backup');
+            }
+        } catch (error) {
+            if (generation === draft.generation) {
+                draftMessage('Autosave not completed: ' + error.message + ' · export manually if needed.');
+                queueDraft(DRAFT_MAX_DELAY);
+            }
+        } finally {
+            draft.saving = false;
+            if (draft.initialized && !draft.pending && draft.savedRevision !== app.annotationRevision) queueDraft(DRAFT_IDLE);
+        }
+    }
+    async function restoreAnnotationDraft() {
+        const saved = draft.pending, generation = draft.generation, epoch = app.loadEpoch;
+        if (!saved || !app.meta || app.importBusy) return;
+        if ((app.markers.size || !app.recordingFingerprints.length || app.recordingFingerprints.some(x => !x)) && !confirm('Restore local recovery draft? Verify the same recordings and order are loaded. Current annotations will be replaced; Undo will be available.')) return;
+        app.importBusy = true;
+        $('restoreDraft').disabled = $('discardDraft').disabled = true;
+        $('importBtn').disabled = true;
+        try {
+            const parsed = await parseImport(saved.blob, 'json', true);
+            if (generation !== draft.generation || epoch !== app.loadEpoch) return;
+            const markers = new Map();
+            for (const marker of parsed.markers) markers.set(marker.id, marker);
+            if (markers.size !== parsed.markers.length) throw Error('Duplicate annotation IDs in recovery draft.');
+            const sources = new Map(parsed.sources.map(source => [source.id, source]));
+            transactSnapshot(markers, parsed.tags, null, true, sources);
+            app.spectralOverlayVisibility = new Map(parsed.draftOverlayVisibility.filter(([id]) => sources.has(id)));
+            invalidateSourceViews(); renderImportSourceControls(); paintOverlays();
+            draft.pending = null; draft.savedRevision = app.annotationRevision; draft.lastSave = saved.updated; draft.firstEdit = 0;
+            $('restoreDraft').hidden = $('discardDraft').hidden = true;
+            draftMessage('Recovered local draft · export JSON/CSV to save a portable backup');
+        } finally {
+            app.importBusy = false;
+            $('restoreDraft').disabled = $('discardDraft').disabled = false;
+            $('importBtn').disabled = !app.meta;
+        }
+    }
+    async function discardAnnotationDraft() {
+        if (!draft.pending || !confirm('Delete this local recovery draft? Current annotations will not be changed.')) return;
+        const generation = draft.generation;
+        await draftStorage('delete', draft.key);
+        if (generation !== draft.generation) return;
+        draft.pending = null; $('restoreDraft').hidden = $('discardDraft').hidden = true;
+        draft.savedRevision = app.annotationRevision;
+        draftMessage('Local recovery draft deleted · autosave ready');
+        if (app.dirty || app.markers.size) { draft.savedRevision = -1; annotationChanged(); }
+    }
+    function chooseExportTags(markers) {
+        if (!markers.some(m => markerExportTagName(m))) return Promise.resolve({ include: false, brackets: true });
+        const dialog = $('exportTagDialog'), brackets = $('exportTagBrackets');
+        if (dialog.open) return Promise.resolve(null);
+        brackets.checked = true;
+        const preview = () => { $('exportTagExample').textContent = brackets.checked ? '[Click] Echolocation' : 'Click Echolocation'; };
+        preview();
+        return new Promise(resolve => {
+            const yes = $('exportTagYes'), no = $('exportTagNo'), cancel = $('exportTagCancel');
+            const finish = choice => {
+                yes.removeEventListener('click', onYes);
+                no.removeEventListener('click', onNo);
+                cancel.removeEventListener('click', onCancel);
+                brackets.removeEventListener('change', preview);
+                dialog.removeEventListener('cancel', onEscape);
+                dialog.removeEventListener('keydown', onKey);
+                dialog.close();
+                resolve(choice);
+            };
+            const onYes = () => finish({ include: true, brackets: brackets.checked });
+            const onNo = () => finish({ include: false, brackets: brackets.checked });
+            const onCancel = () => finish(null);
+            const onEscape = e => { e.preventDefault(); onCancel(); };
+            const onKey = e => {
+                // Keep annotation shortcuts out of the modal. Enter accepts the
+                // default unless the user explicitly focuses No or Cancel.
+                e.stopPropagation();
+                if (e.key === 'Enter' && !e.isComposing && e.target !== no && e.target !== cancel) {
+                    e.preventDefault();
+                    if (!e.repeat) onYes();
+                }
+            };
+            yes.addEventListener('click', onYes);
+            no.addEventListener('click', onNo);
+            cancel.addEventListener('click', onCancel);
+            brackets.addEventListener('change', preview);
+            dialog.addEventListener('cancel', onEscape);
+            dialog.addEventListener('keydown', onKey);
+            dialog.showModal();
+            yes.focus();
+        });
+    }
+    // Lazily serialize records in bounded chunks. Blob retains output bytes,
+    // but avoids a second full marker array and a giant joined string.
+    function* exportedMarkers(options) { for (const marker of app.markers.values()) yield exportMarker(marker, options); }
+    function* jsonExportRows(header, markers) {
+        yield JSON.stringify(header).slice(0, -1) + ',"markers":[\n';
+        let first = true;
+        for (const marker of markers) { yield (first ? '' : ',\n') + JSON.stringify(marker); first = false; }
+        yield '\n]}\n';
+    }
+    // Fast path: collect small output once, then create a Blob directly.
+    // Switch to bounded encoding/yields only beyond 1 MiB or 4096 rows.
+    async function buildAnnotationBlob(rows, mime, check, onProgress = null) {
+        const chunks = [];
+        let encoder = null, buffer = '', count = 0, batch = 0;
+        for (const row of rows) {
+            buffer += row; count++; batch++;
+            if (buffer.length >= (encoder ? 512 : 1024) * 1024 || batch >= 4096) {
+                encoder ||= new TextEncoder();
+                if (buffer) chunks.push(encoder.encode(buffer));
+                buffer = ''; batch = 0;
+                check(); if (onProgress) onProgress(count);
+                await yieldUI(); check();
+            }
+        }
+        check();
+        if (!encoder) return new Blob([buffer], { type: mime });
+        if (buffer) chunks.push(encoder.encode(buffer));
+        return new Blob(chunks, { type: mime });
+    }
+    function annotationExportBlob(format, spreadsheetSafe, draft = false, meta = app.meta, options = {}) {
+        const revision = app.annotationRevision, epoch = app.loadEpoch, header = exportDocumentHeader();
+        if (draft) header.draftOverlayVisibility = [...app.spectralOverlayVisibility];
+        const rows = format === 'json' ? jsonExportRows(header, exportedMarkers(options)) :
+            csvExportRows(header, exportedMarkers(options), spreadsheetSafe, options);
+        return buildAnnotationBlob(rows, format === 'json' ? 'application/json' : 'text/csv;charset=utf-8', () => {
+            if (app.meta !== meta || app.loadEpoch !== epoch || revision !== app.annotationRevision ||
+                draft && (app.playing || app.importBusy || app.gesture || app.overview.active || document.hidden))
+                throw Error('Annotations changed or application became busy during serialization; retry.');
+        }, draft ? null : count => status('Preparing ' + format.toUpperCase() + ' export… ' + Math.min(count, app.markers.size).toLocaleString()));
+    }
+    function chooseCSVEncoding(format = 'csv') {
+        const json = format === 'json', prefix = json ? 'json' : 'csv';
+        const dialog = $(prefix + 'ExportDialog'), raw = $(json ? 'jsonExportYes' : 'csvRaw'), safe = json ? null : $('csvSafe'), cancel = $(json ? 'jsonExportCancel' : 'csvCancel');
+        const start = $(prefix + 'StartSample'), end = $(prefix + 'EndSample'), offset = $(prefix + 'OffsetSample');
+        if (dialog.open) return Promise.resolve(null);
+        start.checked = end.checked = offset.checked = false;
+        return new Promise(resolve => {
+            const finish = value => {
+                raw.removeEventListener('click', onRaw); safe?.removeEventListener('click', onSafe);
+                cancel.removeEventListener('click', onCancel); dialog.removeEventListener('cancel', escape);
+                dialog.removeEventListener('keydown', key); dialog.close(); resolve(value === null ? null : { encoding: value, startSample: start.checked, endSample: end.checked, fileOffsetSamples: offset.checked });
+            };
+            const onRaw = () => finish('raw'), onSafe = () => finish('safe'), onCancel = () => finish(null);
+            const escape = e => { e.preventDefault(); onCancel(); };
+            const key = e => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing && e.target !== safe && e.target !== cancel) { e.preventDefault(); if (!e.repeat) onRaw(); } };
+            raw.addEventListener('click', onRaw); safe?.addEventListener('click', onSafe); cancel.addEventListener('click', onCancel);
+            dialog.addEventListener('cancel', escape); dialog.addEventListener('keydown', key); dialog.showModal(); raw.focus();
+        });
+    }
+    async function downloadAnnotations(format) {
+        try {
+            let text, blob, name, tagOptions = null, exportOptions = null;
+            const meta = app.meta;
+            if (format === 'csv' || format === 'json') { exportOptions = await chooseCSVEncoding(format); if (!exportOptions || app.meta !== meta) return; }
+            if (format === 'txt' || format === 'raven') {
+                if ($('exportTagDialog').open) return;
+                tagOptions = await chooseExportTags(markerIndex().items);
+                if (!tagOptions || app.meta !== meta) return;
+            }
+            const revision = app.annotationRevision;
+            const checkExport = () => { if (app.meta !== meta || app.annotationRevision !== revision) throw Error('Annotations changed during export; retry.'); };
             const base = app.file.name.replace(/\.[^.]+$/, '') +
                 (app.files.length > 1 ? '+' + (app.files.length - 1) + '-files' : '');
             if (format === 'txt') {
@@ -5420,33 +6201,43 @@ self.onmessage = async ({ data: m }) => {
                 if (!extended && markers.some(m => audacityBounds(m).some(f => f !== null)) &&
                     !confirm('Standard Audacity TXT discards frequency information. Export without spectral data?'))
                     return;
-                const flatten = markers.some(m => /[\t\r\n]/.test(m.label));
-                if (flatten && !confirm('Audacity TXT cannot represent tabs or line breaks inside labels. Replace them with spaces in the exported copy? JSON/CSV keep the original text.'))
+                const flatten = markers.some(m => /[\t\r\n]/.test(annotationExportLabel(m, tagOptions)));
+                if (flatten && !confirm('Audacity TXT cannot represent tabs or line breaks inside labels or tag names. Replace them with spaces in the exported copy? JSON/CSV keep the original text.'))
                     return;
                 if ($('audacityExportScope').value === 'per-file' && app.files.length > 1) {
-                    const entries = audacityPerRecording(markers).map(item => ({
-                        name: item.name, text: exportAudacityLabels(item.markers, extended, flatten, true) }));
-                    blob = zipStoredFiles(entries);
+                    const entries = audacityPerRecording(markers);
+                    // For small ZIPs the synchronous stored ZIP path avoids CRC slice reads and timer yields.
+                    // Cap the estimate by label lengths (including tag names) and row count.
+                    let estimate = 0, rowCount = 0;
+                    for (const entry of entries) {
+                        rowCount += entry.markers.length;
+                        for (const m of entry.markers) { estimate += 100 + 3 * annotationExportLabel(m, tagOptions).length; if (estimate > 1024 * 1024) break; }
+                        if (estimate > 1024 * 1024 || rowCount > 4096) break;
+                    }
+                    if (estimate <= 1024 * 1024 && rowCount <= 4096) {
+                        blob = zipStoredFiles(entries.map(item => ({ name: item.name, text: exportAudacityLabels(item.markers, extended, flatten, true, tagOptions) })));
+                    } else blob = await zipAudacityRecordings(entries, extended, flatten, tagOptions, checkExport);
                     name = base + '.audacity-labels.zip';
                 }
-                else text = exportAudacityLabels(markers, extended, flatten, true);
+                else blob = await buildAnnotationBlob(audacityExportRows(markers, extended, flatten, true, tagOptions), 'text/plain;charset=utf-8', checkExport);
             }
             else if (format === 'raven') {
                 const markers = markerIndex().items;
-                if (markers.some(m => /[\t\r\n]/.test(m.label) ||
+                if (markers.some(m => /[\t\r\n]/.test(annotationExportLabel(m, tagOptions)) ||
                     Object.values(m.raven?.extras || {}).some(v => /[\t\r\n]/.test(v))) &&
                     !confirm('Raven selection tables require single-line tab-delimited fields. Replace tabs/newlines with spaces in the exported copy? JSON/CSV preserve the originals.'))
                     return;
-                text = exportRavenSelectionTable(markers);
+                blob = await buildAnnotationBlob(ravenExportRows(markers, tagOptions), 'text/plain;charset=utf-8', checkExport);
             }
-            else text = format === 'json' ? JSON.stringify(exportObject(), null, 2) : exportCSV();
+            else blob = await annotationExportBlob(format, exportOptions.encoding === 'safe', false, meta, exportOptions);
             if (!blob) {
                 const mime = format === 'json' ? 'application/json' : format === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8';
                 blob = new Blob([text], { type: mime });
             }
             name ||= base + (format === 'txt' ? '.labels.txt' : format === 'raven' ? '.Table.1.selections.txt' : '.annotations.' + format);
+            checkExport();
             downloadBlob(blob, name);
-            // Even extended Audacity TXT omits IDs, tags, styles and metadata.
+            // Text exports omit IDs, structured tags, styles and other metadata.
             if (format === 'json' || format === 'csv')
                 app.dirty = false;
             status('Exported ' + app.markers.size + ' annotations as ' +
@@ -5688,7 +6479,19 @@ self.onmessage = async ({ data: m }) => {
             e.preventDefault();
             if (app.gesture)
                 cancelGesture();
-            const p = canvasPoint(e, canvas), delta = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? p.g.h : 1);
+            const p = canvasPoint(e, canvas), horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+            const delta = (horizontal ? e.deltaX : e.deltaY) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? (horizontal ? p.g.w : p.g.h) : 1);
+            // Horizontal wheel/trackpad gestures scrub the playhead and keep the
+            // same screen-relative position where possible. Vertical wheel still pans.
+            if (horizontal && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                const oldCursor = app.cursor, next = clamp(oldCursor + delta / Math.max(1, p.g.w) * app.span, 0, app.meta.duration);
+                if (app.playing) pause();
+                app.cursor = next;
+                setView(app.start + next - oldCursor, app.span);
+                if (next < app.start || next > app.start + app.span) setView(next - app.span / 2, app.span);
+                updateTransport(); paintOverlays();
+                return;
+            }
             if (e.ctrlKey || e.metaKey)
                 zoom(Math.exp(clamp(delta * .002, -1, 1)), p.time);
             else if (e.altKey && !isSpec && !trackId) {
@@ -5901,6 +6704,8 @@ self.onmessage = async ({ data: m }) => {
     });
     handle('exportJson', 'click', () => downloadAnnotations('json'));
     handle('exportCsv', 'click', () => downloadAnnotations('csv'));
+    handle('restoreDraft', 'click', restoreAnnotationDraft);
+    handle('discardDraft', 'click', discardAnnotationDraft);
     handle('exportRaven', 'click', () => downloadAnnotations('raven'));
     handle('exportTxt', 'click', () => downloadAnnotations('txt'));
     function chooseImportMode(file, data, keywords, mismatch) {
@@ -5953,7 +6758,7 @@ self.onmessage = async ({ data: m }) => {
         $('importKeywordSummary').textContent = nonempty.toLocaleString() + ' non-empty labels · ' +
             (keywords ? keywords.suggestions.length + ' frequent candidate(s).' :
                 'already-tagged labels; automatic suggestions are skipped.') +
-            ' Coverage is measured across all non-empty labels.';
+            ' Coverage is measured across all non-empty labels.' + (data.bracketMarkerIds?.size ? ' ' + data.bracketMarkerIds.size.toLocaleString() + ' bracket-tagged labels keep their explicit tags; keyword/batch rules affect other labels.' : '');
         const coverageCache = new Map();
         const cacheKey = (term, sensitive) => (sensitive ? 's:' : 'i:') + term.trim().normalize('NFKC');
         const coverageText = count => count.toLocaleString() + ' (' +
@@ -6231,12 +7036,14 @@ self.onmessage = async ({ data: m }) => {
         $('cancelImport').disabled = true;
         status('Cancelling annotation import…');
     });
+    bindMarkerTableGestures($('markerRows'));
     handle('markerFilter', 'input', () => { app.page = 0; app.markers.size < 10000 ? renderMarkerTable() : scheduleMarkerTable(); });
     handle('visibleOnly', 'change', () => { app.page = 0; renderMarkerTable(); });
     for (const id of ['showAnnotations', 'showLabelText']) handle(id, 'change', paintOverlays);
     handle('tagFilter', 'input', renderTags);
     handle('pagePrev', 'click', () => { app.page--; renderMarkerTable(); });
     handle('pageNext', 'click', () => { app.page++; renderMarkerTable(); });
+    handle('maxRows', 'change', () => { const first = app.page * app.pageSize; app.pageSize = clamp(Math.floor(finite($('maxRows').value, 100)) || 100, 1, 1000); $('maxRows').value = String(app.pageSize); app.page = Math.floor(first / app.pageSize); renderMarkerTable(); });
     handle('pageJump', 'change', () => { app.page = Math.max(0, Math.floor(finite($('pageJump').value, 1)) - 1); renderMarkerTable(); $('pageJump').value = String(app.page + 1); });
     handle('deleteMarker', 'click', () => removeMarker(app.selected));
     handle('saveMarker', 'click', () => {
@@ -6257,7 +7064,7 @@ self.onmessage = async ({ data: m }) => {
     });
     const editing = target => target instanceof HTMLElement && (target.matches('textarea,select,input:not([type=radio]):not([type=checkbox]):not([type=file])') || target.isContentEditable);
     document.addEventListener('keydown', e => {
-        if (editing(e.target) || !app.meta || (e.target instanceof HTMLElement && e.target.matches('button,input[type=radio],input[type=checkbox],input[type=file]') && [' ', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)))
+        if (document.querySelector('dialog[open]') || editing(e.target) || !app.meta || (e.target instanceof HTMLElement && e.target.matches('button,input[type=radio],input[type=checkbox],input[type=file]') && [' ', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)))
             return;
         const mod = e.ctrlKey || e.metaKey;
         try {
