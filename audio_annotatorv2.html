@@ -121,6 +121,16 @@ keep their remembered height and stay time-aligned. × on a chart row unchecks
 that channel's Waveform/Spectrogram column (at least one row must remain);
 × on a stacked label row removes that imported set. AudioAnnotatorV2.layout()
 reports rows, heights, collapsed state, side panel state and hidden sets.
+Spectrogram options (all off / original by default; "Defaults" restores them):
+window Hann | Hamming | Blackman-Harris | Rectangular; overlap 50 | 75 | 87.5 %
+(hop n/2, n/4, n/8); frequency detail 1x | 2x | 4x zero-padding (transform n*pad,
+window still n samples); auto contrast (30th..99.7th percentile of the view's
+dB grid); background removal (per-frequency median of the view subtracted,
+range shown as dB above background); dB readout (hover probe of one FFT frame)
++ labelled color bar; color maps Ember/Gray/Ocean/Viridis/Magma/Inferno with
+reverse. Worker render() gathers a dB grid before coloring; FFT plans and the
+spectra cache are keyed by window and padding. Overviews stay Hann/75%/1x, so
+pooled wide views use them regardless of the chosen window/overlap/padding.
 Source IDs, per-recording offsets and Raven extra fields round-trip in JSON/CSV;
 Audacity TXT and Raven tables omit unsupported tag/color/ID information.
 Double-click plotted label text/geometry to edit in place. Hold left-click 600 ms
@@ -148,7 +158,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Standalone browser audio annotation for synchronized native-rate waveforms and spectrograms, reordered virtual WAV/FLAC concatenation, multi-channel labels, native-rate playback, undo/redo, Raven Pro selection-table TXT/TSV import/export with filename and file-offset matching, per-recording Audacity label import and ZIP export, and lossless JSON/CSV annotations with recording-aware remapping.">
-<meta name="keywords" content="audio annotator, Raven Pro selection table, Raven selections TXT, Audacity label ZIP, multi file annotations, audio concatenation, file offset, virtual playlist, WAV, FLAC, spectrogram, waveform, ultrasound, bioacoustics, multi-channel audio labeling, frequency annotation, JSON CSV import export">
+<meta name="keywords" content="audio annotator, Raven Pro selection table, Raven selections TXT, Audacity label ZIP, multi file annotations, audio concatenation, file offset, virtual playlist, WAV, FLAC, spectrogram, waveform, FFT window, zero-padding, auto contrast, background noise removal, viridis, ultrasound, bioacoustics, multi-channel audio labeling, frequency annotation, JSON CSV import export">
 <title>Audio Annotator v2</title>
 <style>
 :root{font:14px system-ui,sans-serif;color:#20252b;background:#f7f8fa;color-scheme:light}*{box-sizing:border-box}body{margin:18px auto;padding:0 16px;max-width:1800px}h1{font-size:23px;margin:0 0 6px}h2{font-size:16px;margin:8px 0}p{margin:6px 0}.row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}.grow{flex:1;min-width:120px}.panel{background:white;border:1px solid #d5dbe1;border-radius:5px;padding:10px;margin:10px 0}.hint{font-size:12px;color:#596570}.badge{font-size:12px;padding:3px 7px;background:#e8eef5;border-radius:4px}button,select,input,textarea{font:inherit}textarea{padding:5px 7px;resize:vertical}button,select,input:not([type=range]):not([type=radio]):not([type=checkbox]):not([type=color]){padding:5px 7px}button{cursor:pointer;border:1px solid #b8c2cc;background:#fff;border-radius:4px}button:hover:not(:disabled){background:#edf3f8}button:disabled{opacity:.45;cursor:default}input[type=number]{width:95px}#highPassHz,#lowPassHz{width:110px}#audioFilterInfo.error{color:#a32222}input[type=range]{vertical-align:middle}input[type=color]{width:38px;height:28px;padding:0}label{display:inline-flex;gap:5px;align-items:center}label.stack{display:flex;flex-direction:column;align-items:flex-start}#fileInput{max-width:360px}#status{min-height:22px;white-space:pre-wrap}#status.error{color:#a32222}#status.ok{color:#275b32}#fileInfo{overflow-wrap:anywhere}.plots{min-width:0}.plot{position:relative;width:100%;height:190px;overflow:hidden;border:1px solid #bfc9d1;background:#111b27}.plot.spectral{height:320px;margin-top:8px}.plot canvas{position:absolute;inset:0;width:100%;height:100%;display:block}.plot canvas.overlay{touch-action:none;cursor:crosshair}#scrollSlider,#scrubSlider{flex:1;min-width:160px}#tagInput{width:65px}#labelInput{width:180px}.split{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:12px}.side{min-width:0}.tableWrap{max-height:285px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:12px}th,td{padding:5px;text-align:left;border-bottom:1px solid #e0e5eb;vertical-align:top;overflow-wrap:anywhere}th{position:sticky;top:0;background:#f3f6f8}tr.selected{background:#e5f1ff}td button{padding:2px 5px}#tagsList .row{flex-wrap:nowrap}#tagsList input[type=text]{min-width:0;width:100%}#tagsList input[type=number]{width:55px}#tagFilter{width:100%}#editor input,#editor textarea{width:100%}#editor .row>label{flex:1;min-width:100px}summary{cursor:pointer;font-weight:600}body.dragging{outline:4px dashed #347cb5;outline-offset:-5px}.swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px}kbd{font:12px monospace;border:1px solid #c8cfd6;border-radius:3px;padding:1px 4px}progress{max-width:130px}#frequencyLegend{display:inline-block;width:85px;height:9px;background:linear-gradient(90deg,#080923,#322275,#96377a,#e7834a,#fcf3b0)}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}@media(max-width:1000px){.split{grid-template-columns:1fr}.plot.spectral{height:280px}body{padding:0 8px;margin:10px auto}.side{display:grid;grid-template-columns:1fr 1fr;gap:8px}}@media(max-width:600px){.side{display:block}input[type=range]{max-width:100%}}
@@ -270,6 +280,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 .audio-file-actions{display:flex;gap:3px}.audio-file-actions button{padding:3px 7px;min-width:27px}
 #audioChoiceError{color:#a32222;white-space:pre-wrap}
 #audioChoiceDialog .import-actions{position:sticky;bottom:-16px;background:white;border-top:1px solid #d5e0ea;padding:10px 0 0}
+.spectral-options select{max-width:170px}.db-scale{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#20252b}.db-scale[hidden]{display:none}.db-scale-bar{display:inline-block;width:140px;height:11px;border:1px solid #bfc9d1;border-radius:2px}#dbReadoutValue:empty{display:none}
 </style>
 </head>
 <body>
@@ -289,7 +300,8 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <div id="overviewInfo" class="hint" role="status">Build once for peak-preserving wide views. Detailed zooms still use native samples and FFTs.</div>
 <div class="row" aria-label="Audio frequency filter controls"><strong>Audio filter</strong><label>High-pass cutoff (Hz) <input id="highPassHz" type="number" min="0" step="any" placeholder="Off" aria-label="High-pass cutoff in Hz; blank disables high-pass" disabled></label><label>Low-pass cutoff (Hz) <input id="lowPassHz" type="number" min="0" step="any" placeholder="Off" aria-label="Low-pass cutoff in Hz; blank disables low-pass" disabled></label><span id="audioFilterInfo" class="hint" role="status" aria-live="polite">Off · original audio</span></div>
 <div class="hint">Both blank: no filter. One cutoff: low-pass or high-pass. Both: one band-pass FIR (high-pass cutoff below low-pass). Affects plots, playback and overviews; source audio and annotations stay unchanged.</div>
-<div class="row"><label>FFT <select id="fftSize"><option>32</option><option>64</option><option>128</option><option>256</option><option>512</option><option>1024</option><option selected>2048</option><option>4096</option><option>8192</option><option>16384</option></select></label><label>Y-axis scale <select id="frequencyScale" title="Frequency-axis display mapping; annotations remain stored in Hz"><option value="linear" selected>Linear (Hz)</option><option value="log">Logarithmic (octaves)</option><option value="mel">Mel</option><option value="bark">Bark</option><option value="erb">ERB</option><option value="period">Period (1/f)</option></select></label><label>Frequency min (Hz) <input id="displayFreqMin" type="number" min="0" step="any" value="0"></label><label>max (Hz) <input id="displayFreqMax" type="number" min="1" step="any" value="48000"></label><button id="fullBandBtn" disabled>Full Nyquist band</button><label>Floor (dBFS) <input id="dbMin" type="number" min="-180" max="0" value="-100"></label><label>Ceiling <input id="dbMax" type="number" min="-179" max="20" value="0"></label><label>Color <select id="colorMap"><option value="ember">Ember</option><option value="gray">Grayscale</option><option value="ocean">Ocean</option></select></label><span id="frequencyLegend" aria-hidden="true"></span></div>
+<div class="row"><label>FFT <select id="fftSize"><option>32</option><option>64</option><option>128</option><option>256</option><option>512</option><option>1024</option><option selected>2048</option><option>4096</option><option>8192</option><option>16384</option></select></label><label>Y-axis scale <select id="frequencyScale" title="Frequency-axis display mapping; annotations remain stored in Hz"><option value="linear" selected>Linear (Hz)</option><option value="log">Logarithmic (octaves)</option><option value="mel">Mel</option><option value="bark">Bark</option><option value="erb">ERB</option><option value="period">Period (1/f)</option></select></label><label>Frequency min (Hz) <input id="displayFreqMin" type="number" min="0" step="any" value="0"></label><label>max (Hz) <input id="displayFreqMax" type="number" min="1" step="any" value="48000"></label><button id="fullBandBtn" disabled>Full Nyquist band</button><label>Floor (dBFS) <input id="dbMin" type="number" min="-180" max="0" value="-100"></label><label>Ceiling <input id="dbMax" type="number" min="-179" max="20" value="0"></label><label>Color <select id="colorMap"><option value="ember">Ember</option><option value="gray">Grayscale</option><option value="ocean">Ocean</option><option value="viridis">Viridis</option><option value="magma">Magma</option><option value="inferno">Inferno</option></select></label><span id="frequencyLegend" aria-hidden="true"></span></div>
+<div class="row spectral-options" id="spectralOptions" aria-label="Optional spectrogram analysis and display settings"><strong>Spectrogram options</strong><label>Window <select id="fftWindow" title="Taper applied to each FFT frame. Hann is the original default."><option value="hann" selected>Hann (default)</option><option value="hamming">Hamming</option><option value="blackman-harris">Blackman-Harris (low leakage)</option><option value="rectangular">Rectangular (none)</option></select></label><label>Overlap <select id="fftOverlap" title="How much neighbouring FFT frames overlap. 75% (hop = FFT/4) is the original default."><option value="50">50% (hop FFT/2)</option><option value="75" selected>75% (default)</option><option value="87.5">87.5% (hop FFT/8, smoother)</option></select></label><label>Frequency detail <select id="fftPad" title="Zero-pads each frame to interpolate finer frequency bins without a longer window. 1x is the original default."><option value="1" selected>1× (off)</option><option value="2">2× zero-padding</option><option value="4">4× zero-padding</option></select></label><label title="Pick floor and ceiling from each view's own levels (30th to 99.7th percentile) instead of the manual Floor and Ceiling"><input id="autoContrast" type="checkbox"> Auto contrast</label><label title="Subtract each frequency's median level across the view, so steady hum and hiss fade and events stand out"><input id="denoise" type="checkbox"> Remove background noise</label><label title="Show the dB level under the cursor and a labelled color bar"><input id="dbReadout" type="checkbox"> dB readout + color bar</label><label title="Flip the color map"><input id="colorReverse" type="checkbox"> Reverse colors</label><button type="button" id="spectralDefaults" title="Turn every spectrogram option off and restore the original analysis settings">Defaults</button></div>
 <div class="row"><button id="panLeft" disabled>◀ Pan</button><input id="scrollSlider" aria-label="Visible window start" type="range" min="0" max="1" step="any" value="0" disabled><button id="panRight" disabled>Pan ▶</button><output id="viewLabel">No window</output></div>
 </section>
 <div class="split has-splitter" id="mainSplit">
@@ -305,7 +317,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <div class="plot spectral" id="specPlot"><canvas id="specCanvas" aria-hidden="true"></canvas><canvas id="specOverlay" class="overlay" tabindex="0" aria-label="Spectrogram annotation surface"></canvas></div>
 </div>
 <div class="plot-frame-resizer" id="frameResizer" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize the whole waveform and spectrogram frame" title="Drag to resize the whole frame; double-click to fit the window">Resize frame</div>
-<div class="row hint"><span id="renderInfo" class="grow">No analysis yet.</span><output id="hoverInfo"></output></div>
+<div class="row hint"><span id="renderInfo" class="grow">No analysis yet.</span><span id="dbScale" class="db-scale" hidden aria-label="Spectrogram color bar"><span id="dbScaleMin"></span><span id="dbScaleBar" class="db-scale-bar"></span><span id="dbScaleMax"></span></span><output id="hoverInfo"></output><output id="dbReadoutValue"></output></div>
 <div class="row hint"><label><input id="showAnnotations" type="checkbox" checked> Show annotations</label><label><input id="showLabelText" type="checkbox" checked> Label text</label><span id="annotationRenderInfo" class="grow">No annotations in view.</span></div>
 <div id="importSourceControls" class="row hint" aria-label="Annotation sets: hide, show or remove each imported file or the manual labels" hidden></div>
 <section class="panel" aria-label="Annotation import and export">
@@ -1018,29 +1030,50 @@ function rememberChannelOverview(o) {
     overviewsByChannel.delete(overviewKey(o.channel, o.fft, o.filterKey));
     overviewsByChannel.set(overviewKey(o.channel, o.fft, o.filterKey), o);
 }
-const spectra = new LRU(32 * MiB), fftPlans = new LRU(2 * MiB), resamplers = new LRU(2 * MiB);
-function fftPlan(n) {
-    let plan = fftPlans.get(n);
+const spectra = new LRU(32 * MiB), fftPlans = new LRU(8 * MiB), resamplers = new LRU(2 * MiB);
+/* Optional spectrogram analysis settings. The defaults (Hann window, 75%
+   overlap = hop n/4, no zero padding) are the original behaviour, and the
+   spectral overview pyramid is always built with those defaults. */
+const FFT_WINDOWS = ['hann', 'hamming', 'blackman-harris', 'rectangular'];
+const spectralWindow = name => FFT_WINDOWS.includes(name) ? name : 'hann';
+const spectralPad = pad => [1, 2, 4].includes(Number(pad)) ? Number(pad) : 1;
+const spectralHop = (n, overlap) => overlap === 50 ? n / 2 : overlap === 87.5 ? n / 8 : n / 4;
+function windowValue(name, i, n) {
+    const x = 2 * Math.PI * i / (n - 1);
+    if (name === 'hamming') return .54 - .46 * Math.cos(x);
+    if (name === 'blackman-harris') return .35875 - .48829 * Math.cos(x) + .14128 * Math.cos(2 * x) - .01168 * Math.cos(3 * x);
+    if (name === 'rectangular') return 1;
+    return .5 - .5 * Math.cos(x);
+}
+function fftPlan(n, windowName = 'hann', pad = 1) {
+    windowName = spectralWindow(windowName); pad = spectralPad(pad);
+    const planKey = n + ':' + windowName + ':' + pad, size = n * pad;
+    let plan = fftPlans.get(planKey);
     if (plan)
         return plan;
-    const window = new Float64Array(n), reverse = new Uint32Array(n), cos = new Float64Array(n / 2), sin = new Float64Array(n / 2);
+    // The window covers the n analysed samples; zero padding only extends the
+    // transform (size = n * pad), interpolating finer frequency bins.
+    const window = new Float64Array(n), reverse = new Uint32Array(size), cos = new Float64Array(size / 2), sin = new Float64Array(size / 2);
     let sum = 0;
     for (let i = 0; i < n; i++) {
-        window[i] = .5 - .5 * Math.cos(2 * Math.PI * i / (n - 1));
+        window[i] = windowValue(windowName, i, n);
         sum += window[i];
+    }
+    const bits = Math.log2(size);
+    for (let i = 0; i < size; i++) {
         let v = i, r = 0;
-        for (let j = 0; j < Math.log2(n); j++) {
+        for (let j = 0; j < bits; j++) {
             r = (r << 1) | (v & 1);
             v >>= 1;
         }
         reverse[i] = r;
     }
-    for (let i = 0; i < n / 2; i++) {
-        cos[i] = Math.cos(-2 * Math.PI * i / n);
-        sin[i] = Math.sin(-2 * Math.PI * i / n);
+    for (let i = 0; i < size / 2; i++) {
+        cos[i] = Math.cos(-2 * Math.PI * i / size);
+        sin[i] = Math.sin(-2 * Math.PI * i / size);
     }
-    plan = { window, reverse, cos, sin, sum, re: new Float64Array(n), im: new Float64Array(n) };
-    return fftPlans.put(n, plan, n * 36);
+    plan = { window, reverse, cos, sin, sum, size, re: new Float64Array(size), im: new Float64Array(size) };
+    return fftPlans.put(planKey, plan, n * 8 + size * 36);
 }
 
 /* Zero-phase, single-stage FIR filtering. A band-pass is one windowed-sinc
@@ -1184,14 +1217,16 @@ function updateAudioFilter(settings) {
     spectra.map.clear(); spectra.bytes = 0;
     return { key: filterSettingsKey(), taps: filterKernel?.length || 0 };
 }
-function spectrum(samples, n, output = new Float32Array(n / 2 + 1)) {
-    const plan = fftPlan(n), { re, im } = plan;
+function spectrum(samples, n, output = null, options = null) {
+    const plan = fftPlan(n, options?.window, options?.pad), { re, im } = plan, size = plan.size;
+    output ||= new Float32Array(size / 2 + 1);
     im.fill(0);
+    re.fill(0);
     for (let i = 0; i < n; i++)
         re[plan.reverse[i]] = samples[i] * plan.window[i];
-    for (let len = 2; len <= n; len *= 2) {
-        const half = len / 2, step = n / len;
-        for (let offset = 0; offset < n; offset += len)
+    for (let len = 2; len <= size; len *= 2) {
+        const half = len / 2, step = size / len;
+        for (let offset = 0; offset < size; offset += len)
             for (let j = 0; j < half; j++) {
                 const a = offset + j, b = a + half, k = j * step, tr = re[b] * plan.cos[k] - im[b] * plan.sin[k], ti = re[b] * plan.sin[k] + im[b] * plan.cos[k];
                 re[b] = re[a] - tr;
@@ -1202,10 +1237,28 @@ function spectrum(samples, n, output = new Float32Array(n / 2 + 1)) {
     }
     const db = output;
     for (let k = 0; k < db.length; k++)
-        db[k] = 20 * Math.log10(Math.max(1e-9, Math.hypot(re[k], im[k]) * (k === 0 || k === n / 2 ? 1 : 2) / plan.sum));
+        db[k] = 20 * Math.log10(Math.max(1e-9, Math.hypot(re[k], im[k]) * (k === 0 || k === size / 2 ? 1 : 2) / plan.sum));
     return db;
 }
-function palette(name) { const stops = name === 'gray' ? [[0, 0, 0], [255, 255, 255]] : name === 'ocean' ? [[4, 12, 31], [14, 59, 98], [18, 133, 142], [120, 207, 164], [242, 248, 204]] : [[8, 9, 35], [50, 34, 117], [150, 55, 122], [231, 131, 74], [252, 243, 176]]; return Array.from({ length: 256 }, (_, i) => { const x = i / 255 * (stops.length - 1), j = Math.min(stops.length - 2, Math.floor(x)), t = x - j; return stops[j].map((v, c) => Math.round(v * (1 - t) + stops[j + 1][c] * t)); }); }
+const PALETTES = {
+    ember: ['080923', '322275', '96377a', 'e7834a', 'fcf3b0'], gray: ['000000', 'ffffff'],
+    ocean: ['040c1f', '0e3b62', '12858e', '78cfa4', 'f2f8cc'],
+    viridis: ['440154', '482878', '3e4989', '31688e', '26828e', '1f9e89', '35b779', '6ece58', 'b5de2b', 'fde725'],
+    magma: ['000004', '1c1044', '4f127b', '812581', 'b5367a', 'e55964', 'fb8761', 'fec287', 'fcfdbf'],
+    inferno: ['000004', '1f0c48', '550f6d', '88226a', 'ba3655', 'e35933', 'f98e09', 'f9cb35', 'fcffa4'] };
+function palette(name, reverse = false) {
+    const stops = (PALETTES[name] || PALETTES.ember).map(h => [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)));
+    if (reverse) stops.reverse();
+    return Array.from({ length: 256 }, (_, i) => { const x = i / 255 * (stops.length - 1), j = Math.min(stops.length - 2, Math.floor(x)), t = x - j; return stops[j].map((v, c) => Math.round(v * (1 - t) + stops[j + 1][c] * t)); });
+}
+// Percentile of a dB grid, read from an evenly strided sample so wide views stay cheap.
+function gridPercentile(values, q) {
+    const step = Math.max(1, Math.floor(values.length / 65536)), sample = [];
+    for (let i = 0; i < values.length; i += step) if (values[i] > -179) sample.push(values[i]);
+    if (!sample.length) return null;
+    sample.sort((a, b) => a - b);
+    return sample[clamp(Math.round(q * (sample.length - 1)), 0, sample.length - 1)];
+}
 function guard(token) {
     if (typeof token === 'object'
         ? token.render !== renderToken || token.secondary !== secondaryToken
@@ -1315,7 +1368,11 @@ async function render(p, token) {
             pixels: null, fft: n, spectrumMode: 'none', spectrumTimeBin: null,
             spectrumFreqBin: null, elapsedMs: performance.now() - started, stats: statistics() };
     }
-    const spanSamples = (end - start) * source.sampleRate, hop = n / 4;
+    // Optional analysis settings; omitted fields keep the original Hann / 75% / 1x behaviour.
+    const fftOptions = { window: spectralWindow(p.window), pad: spectralPad(p.pad) };
+    const overlap = [50, 75, 87.5].includes(Number(p.overlap)) ? Number(p.overlap) : 75;
+    const size = n * fftOptions.pad, optionKey = fftOptions.window + ':' + fftOptions.pad;
+    const spanSamples = (end - start) * source.sampleRate, hop = spectralHop(n, overlap);
     // After idle, retain the full bounded pixel sampling budget even on wide
     // windows. The old 192-column fallback made non-indexed channels visibly
     // blurrier than the reference track as soon as the span grew large.
@@ -1331,25 +1388,31 @@ async function render(p, token) {
         !localPeaks && spanSamples >= spectralOverview.specLevels[0].block * 2;
     const columns = canPool && !preview ? Math.max(1, Math.min(width, Math.floor(spanSamples / spectralOverview.specLevels[0].block))) : sampledColumns;
     const spectralLevel = canPool ? overviewLevel(spectralOverview.specLevels, spanSamples / columns) : null;
-    const pixels = new Uint8ClampedArray(columns * height * 4), colors = palette(p.color);
+    const pixels = new Uint8ClampedArray(columns * height * 4), colors = palette(p.color, p.reverseColors === true);
+    // dB values are gathered first so the optional background removal and
+    // auto contrast can look at the whole view before colors are assigned.
+    const grid = new Float32Array(columns * height);
     // Frequency edges originate from the same axis transform used by the UI,
     // rulers, hit-testing and annotation overlays. They are in native Hz.
     if (!Array.isArray(p.frequencyEdges) || p.frequencyEdges.length !== height + 1)
         throw Error('Invalid frequency axis geometry.');
+    // Pooled overview bins use the overview's n-point layout; direct FFTs use
+    // the (optionally zero-padded) transform size.
+    const binCount = spectralLevel ? n : size;
     const bins = new Array(height), nyquist = source.sampleRate / 2;
     for (let y = 0; y < height; y++) {
         const f2 = p.frequencyEdges[y], f1 = p.frequencyEdges[y + 1];
         if (!Number.isFinite(f1) || !Number.isFinite(f2) || f1 < 0 || f2 > nyquist + 1e-7 || f2 < f1)
             throw Error('Non-monotonic or out-of-range frequency scale.');
-        bins[y] = [clamp(Math.floor(f1 * n / source.sampleRate), 0, n / 2), clamp(Math.ceil(f2 * n / source.sampleRate), 0, n / 2)];
+        bins[y] = [clamp(Math.floor(f1 * binCount / source.sampleRate), 0, binCount / 2), clamp(Math.ceil(f2 * binCount / source.sampleRate), 0, binCount / 2)];
     }
     let deadline = performance.now() + 8, previousCenter = null;
-    const column = new Uint8ClampedArray(height * 4);
+    const column = new Float32Array(height);
     const pooled = spectralLevel ? new Int16Array(spectralOverview.bands) : null;
-    const localDB = localPeaks ? new Float32Array(n / 2 + 1) : null;
+    const localDB = localPeaks ? new Float32Array(size / 2 + 1) : null;
     for (let x = 0; x < columns; x++) {
         guard(token);
-        const center = Math.round((start + (x + .5) / columns * (end - start)) * source.sampleRate / hop) * hop, key = p.channel + ':' + n + ':' + center;
+        const center = Math.round((start + (x + .5) / columns * (end - start)) * source.sampleRate / hop) * hop, key = p.channel + ':' + n + ':' + optionKey + ':' + center;
         // Deep zoom often maps hundreds of pixels to the same FFT hop. Reuse
         // its colored column without changing the time sampling or pixel values.
         if (spectralLevel || localPeaks || center !== previousCenter) {
@@ -1366,10 +1429,10 @@ async function render(p, token) {
                 const last = Math.ceil((start * source.sampleRate + (x + 1) / columns * spanSamples) / hop) - 1;
                 for (let frame = first; frame <= last; frame++) {
                     guard(token);
-                    const frameKey = p.channel + ':' + n + ':' + frame * hop;
+                    const frameKey = p.channel + ':' + n + ':' + optionKey + ':' + frame * hop;
                     let frameDB = spectra.get(frameKey);
                     if (!frameDB) {
-                        frameDB = spectrum(await filteredRead(frame * hop - n / 2, n, p.channel), n);
+                        frameDB = spectrum(await filteredRead(frame * hop - n / 2, n, p.channel), n, null, fftOptions);
                         spectra.put(frameKey, frameDB, frameDB.byteLength);
                     }
                     for (let k = 0; k < localDB.length; k++) localDB[k] = Math.max(localDB[k], frameDB[k]);
@@ -1379,7 +1442,7 @@ async function render(p, token) {
             let db = spectralLevel ? null : localPeaks ? localDB : spectra.get(key);
             if (!spectralLevel && !db) {
                 const a = await filteredRead(center - n / 2, n, p.channel);
-                db = spectrum(a, n);
+                db = spectrum(a, n, null, fftOptions);
                 spectra.put(key, db, db.byteLength);
             }
             for (let y = 0; y < height; y++) {
@@ -1390,19 +1453,11 @@ async function render(p, token) {
                         value = Math.max(value, pooled[k] / 4);
                 }
                 else for (let k = a; k <= b; k++) value = Math.max(value, db[k]);
-                const c = colors[clamp(Math.round((value - p.dbMin) / (p.dbMax - p.dbMin) * 255), 0, 255)];
-                const j = y * 4;
-                column[j] = c[0]; column[j + 1] = c[1]; column[j + 2] = c[2]; column[j + 3] = 255;
+                column[y] = value;
             }
             previousCenter = center;
         }
-        for (let y = 0; y < height; y++) {
-            const i = (y * columns + x) * 4, j = y * 4;
-            pixels[i] = column[j];
-            pixels[i + 1] = column[j + 1];
-            pixels[i + 2] = column[j + 2];
-            pixels[i + 3] = 255;
-        }
+        for (let y = 0; y < height; y++) grid[y * columns + x] = column[y];
         if (performance.now() >= deadline) {
             await sleep();
             guard(token);
@@ -1410,7 +1465,35 @@ async function render(p, token) {
         }
     }
     guard(token);
+    // Optional background removal: per frequency row, subtract the view's median
+    // level, so steady hum and hiss sit at the floor and events show as dB above it.
+    if (p.denoise === true) {
+        const row = new Float32Array(columns);
+        for (let y = 0; y < height; y++) {
+            const offset = y * columns;
+            for (let x = 0; x < columns; x++) row[x] = grid[offset + x];
+            const sorted = row.slice().sort(), background = sorted[Math.floor((columns - 1) / 2)];
+            for (let x = 0; x < columns; x++) grid[offset + x] = grid[offset + x] - background;
+        }
+    }
+    // dB range: manual floor/ceiling unless optional auto contrast is on. With
+    // background removal the manual range is relative (floor = background level).
+    let dbMin = p.dbMin, dbMax = p.dbMax;
+    if (p.denoise === true && p.autoContrast !== true) { dbMax = dbMax - dbMin; dbMin = 0; }
+    if (p.autoContrast === true) {
+        const low = gridPercentile(grid, p.denoise === true ? .5 : .3), high = gridPercentile(grid, .997);
+        if (low !== null && high !== null) {
+            dbMin = Math.round(low * 10) / 10;
+            dbMax = Math.max(dbMin + 6, Math.round(high * 10) / 10);
+        }
+    }
+    for (let y = 0; y < height; y++)
+        for (let x = 0; x < columns; x++) {
+            const i = y * columns + x, c = colors[clamp(Math.round((grid[i] - dbMin) / (dbMax - dbMin) * 255), 0, 255)], j = i * 4;
+            pixels[j] = c[0]; pixels[j + 1] = c[1]; pixels[j + 2] = c[2]; pixels[j + 3] = 255;
+        }
     return { start, span: end - start, fmin: p.fmin, fmax: p.fmax, scale: p.scale, wave, samples, firstSample, mode, preview, width, columns, height, pixels, fft: n,
+        hop, window: fftOptions.window, pad: fftOptions.pad, overlap, dbRange: [dbMin, dbMax], denoise: p.denoise === true, autoContrast: p.autoContrast === true,
         spectrumMode: spectralLevel ? 'pooled' : localPeaks ? 'local-peaks' : 'sampled', spectrumTimeBin: spectralLevel ? spectralLevel.block / source.sampleRate : null,
         spectrumFreqBin: spectralLevel ? spectralOverview.freqGroup * source.sampleRate / n : null,
         elapsedMs: performance.now() - started, stats: statistics() };
@@ -1940,7 +2023,7 @@ self.onmessage = async ({ data: m }) => {
             const p = m.params;
             if (![32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384].includes(p.fft) || !Number.isFinite(p.time) || !Number.isInteger(p.channel) || p.channel < -1 || p.channel >= source.channels)
                 throw Error('Invalid spectral probe.');
-            const data = await filteredRead(Math.round(p.time * source.sampleRate) - p.fft / 2, p.fft, p.channel), db = spectrum(data, p.fft);
+            const data = await filteredRead(Math.round(p.time * source.sampleRate) - p.fft / 2, p.fft, p.channel), db = spectrum(data, p.fft, null, { window: p.window, pad: p.pad });
             postMessage({ id: m.id, result: { sampleRate: source.sampleRate, db } }, [db.buffer]);
             return;
         }
@@ -2915,7 +2998,7 @@ self.onmessage = async ({ data: m }) => {
         // resized track could reuse a 210px raster forever (and vice versa).
         return JSON.stringify([waveKey, Math.ceil(g.h), Number($('fftSize').value),
             f.min, f.max, currentScale(), $('dbMin').value, $('dbMax').value,
-            $('colorMap').value]);
+            $('colorMap').value, spectralSettingsKey()]);
     }
     function canRenderSecondaries() {
         return !!(app.meta && app.secondaryAnalysis && app.selectedChannels.size > 1 &&
@@ -3629,13 +3712,83 @@ self.onmessage = async ({ data: m }) => {
         const fraction = (anchor - app.start) / app.span, span = clamp(app.span * factor, Math.max(.000001, 4 / app.meta.sampleRate), app.meta.duration);
         setView(anchor - fraction * span, span, { factor, fraction: clamp(fraction, 0, 1) });
     }
+    /* Optional spectrogram settings. Every default reproduces the original
+       display: Hann window, 75% overlap, no zero padding, manual dB range,
+       no background removal, no readout / color bar, colors not reversed. */
+    function spectralSettings() {
+        return { window: $('fftWindow').value, overlap: Number($('fftOverlap').value), pad: Number($('fftPad').value),
+            autoContrast: $('autoContrast').checked, denoise: $('denoise').checked, reverseColors: $('colorReverse').checked };
+    }
+    function spectralSettingsKey() {
+        const s = spectralSettings();
+        return [s.window, s.overlap, s.pad, +s.autoContrast, +s.denoise, +s.reverseColors].join('|');
+    }
+    const COLOR_STOPS = {
+        ember: ['080923', '322275', '96377a', 'e7834a', 'fcf3b0'], gray: ['000000', 'ffffff'],
+        ocean: ['040c1f', '0e3b62', '12858e', '78cfa4', 'f2f8cc'],
+        viridis: ['440154', '482878', '3e4989', '31688e', '26828e', '1f9e89', '35b779', '6ece58', 'b5de2b', 'fde725'],
+        magma: ['000004', '1c1044', '4f127b', '812581', 'b5367a', 'e55964', 'fb8761', 'fec287', 'fcfdbf'],
+        inferno: ['000004', '1f0c48', '550f6d', '88226a', 'ba3655', 'e35933', 'f98e09', 'f9cb35', 'fcffa4'] };
+    function colorGradient() {
+        const stops = (COLOR_STOPS[$('colorMap').value] || COLOR_STOPS.ember).map(h => '#' + h);
+        if ($('colorReverse').checked) stops.reverse();
+        return 'linear-gradient(90deg,' + stops.join(',') + ')';
+    }
+    function syncSpectralOptionControls() {
+        const auto = $('autoContrast').checked;
+        for (const id of ['dbMin', 'dbMax']) {
+            $(id).disabled = auto;
+            $(id).title = auto ? 'Auto contrast is on: the range comes from each view. Turn it off to use this value.' :
+                $('denoise').checked ? 'With background removal on, Floor is the background level and Ceiling − Floor is the dB range shown above it.' : '';
+        }
+        $('dbScale').hidden = !$('dbReadout').checked;
+        if (!$('dbReadout').checked) $('dbReadoutValue').textContent = '';
+        updateDbScale(app.lastRender);
+    }
+    function updateDbScale(r) {
+        if ($('dbScale').hidden) return;
+        $('dbScaleBar').style.background = colorGradient();
+        let range = r?.dbRange;
+        if (!range) {
+            const min = clamp(finite($('dbMin').value, -100), -180, 0);
+            let max = clamp(finite($('dbMax').value, 0), -179, 20);
+            if (max <= min) max = Math.min(20, min + 1);
+            range = $('denoise').checked ? [0, max - min] : [min, max];
+        }
+        const relative = r ? r.denoise : $('denoise').checked;
+        $('dbScaleMin').textContent = fmt(range[0], 1) + ' dB';
+        $('dbScaleMax').textContent = fmt(range[1], 1) + (relative ? ' dB above background' : ' dBFS') +
+            ((r ? r.autoContrast : $('autoContrast').checked) ? ' (auto)' : '');
+    }
+    // Hover readout: the dB level of the single FFT frame under the cursor,
+    // with the current window and zero padding, before background removal.
+    function probeDbAt(time, frequency, ch) {
+        app.dbProbeNext = { time, frequency, ch };
+        if (app.dbProbeBusy || !app.analysis) return;
+        app.dbProbeBusy = true;
+        (async () => {
+            while (app.dbProbeNext) {
+                const q = app.dbProbeNext, s = spectralSettings();
+                app.dbProbeNext = null;
+                try {
+                    const r = await app.analysis.call('spectrum', { time: q.time, fft: Number($('fftSize').value), channel: q.ch, window: s.window, pad: s.pad });
+                    if (!app.dbProbeNext && app.dbProbeActive && $('dbReadout').checked) {
+                        const size = (r.db.length - 1) * 2, bin = clamp(Math.round(q.frequency * size / r.sampleRate), 0, r.db.length - 1);
+                        $('dbReadoutValue').textContent = fmt(r.db[bin], 1) + ' dBFS' + (s.denoise ? ' (before background removal)' : '');
+                    }
+                }
+                catch { /* A failed hover probe only leaves the readout blank. */ }
+            }
+            app.dbProbeBusy = false;
+        })();
+    }
     function renderViewKey() {
         const f = getDisplayFreqRange(), g = geom(primaryCanvas());
         const min = clamp(finite($('dbMin').value, -100), -180, 0);
         let max = clamp(finite($('dbMax').value, 0), -179, 20);
         if (max <= min) max = Math.min(20, min + 1);
         return JSON.stringify([app.loadEpoch, channel(), Number($('fftSize').value),
-            f.min, f.max, currentScale(), min, max, $('colorMap').value,
+            f.min, f.max, currentScale(), min, max, $('colorMap').value, spectralSettingsKey(),
             Math.ceil(g.w), Math.ceil(g.h), $('specPlot').hidden, $('wavePlot').hidden,
             audioFilterKey(),
             !!app.overview.complete, app.overview.revision || 0]);
@@ -3775,7 +3928,7 @@ self.onmessage = async ({ data: m }) => {
             channel: channel(), spectrum: !$('specPlot').hidden, waveform: !$('wavePlot').hidden,
             fft: Number($('fftSize').value),
             fmin: f.min, fmax: f.max,
-            scale, frequencyEdges, dbMin, dbMax, color: $('colorMap').value };
+            scale, frequencyEdges, dbMin, dbMax, color: $('colorMap').value, ...spectralSettings() };
     }
     function prepareRenderedView(result, viewKey, viewSpan) {
         if (result.pixels && result.columns && result.height) {
@@ -3795,22 +3948,27 @@ self.onmessage = async ({ data: m }) => {
             (app.audioFilter ? 'connected filtered native-rate samples' : 'connected native samples') :
             r.mode + ' connected envelope') +
             (r.mode === 'sampled' ? ' preview — zoom or build overview' : '') + ' · Δf ' +
-            fmt(app.meta.sampleRate / r.fft, 2) + ' Hz · FFT hop ' + fmt(r.fft / 4 / app.meta.sampleRate, 5) +
-            ' s · ' + (r.spectrumMode === 'pooled' ? 'spectral peak overview (time bins ' + fmt(r.spectrumTimeBin, 4) + ' s, frequency groups ' + fmt(r.spectrumFreqBin, 2) + ' Hz)' : r.spectrumMode === 'local-peaks' ? 'spectral peaks across every visible FFT hop' :
+            fmt(app.meta.sampleRate / r.fft, 2) + ' Hz' + ((r.pad || 1) > 1 ? ' (bins every ' + fmt(app.meta.sampleRate / r.fft / r.pad, 2) + ' Hz, ' + r.pad + '× zero-padded)' : '') +
+            ' · FFT hop ' + fmt((r.hop || r.fft / 4) / app.meta.sampleRate, 5) + ' s' +
+            (r.window && r.window !== 'hann' ? ' · ' + r.window + ' window' : '') +
+            (r.denoise ? ' · background removed' : '') + (r.autoContrast && r.dbRange ? ' · auto contrast ' + fmt(r.dbRange[0], 1) + ' to ' + fmt(r.dbRange[1], 1) + ' dB' : '') +
+            (r.spectrumMode === 'pooled' && ((r.window && r.window !== 'hann') || (r.pad || 1) > 1 || (r.overlap && r.overlap !== 75)) ? ' · wide view uses the Hann 75% overview' : '') +
+            ' · ' + (r.spectrumMode === 'pooled' ? 'spectral peak overview (time bins ' + fmt(r.spectrumTimeBin, 4) + ' s, frequency groups ' + fmt(r.spectrumFreqBin, 2) + ' Hz)' : r.spectrumMode === 'local-peaks' ? 'spectral peaks across every visible FFT hop' :
                 r.spectrumMode === 'none' ? 'waveform only (FFT skipped)' : r.columns + ' sampled time columns') + ' · ' + Math.round(r.elapsedMs) + ' ms · caches ' +
             fmt((s.byteCache + s.frameCache + s.fftCache + (s.filterCache || 0) + s.overviewBytes + app.renderCacheBytes) / 1048576, 1) + ' MiB';
     }
     function requestRender() {
         cancelZoomPrefetch();
         scheduleSecondaryRenders();
-        const gradients = { ember: '#080923,#322275,#96377a,#e7834a,#fcf3b0', gray: '#000,#fff', ocean: '#040c1f,#0e3b62,#12858e,#78cfa4,#f2f8cc' };
-        $('frequencyLegend').style.background = 'linear-gradient(90deg,' + gradients[$('colorMap').value] + ')';
+        $('frequencyLegend').style.background = colorGradient();
+        updateDbScale(app.lastRender);
         if (!app.meta)
             return;
         const key = renderViewKey(), cached = cachedView(key), zoomPreview = cached ? null : cachedZoomPreview(key);
         if (cached || zoomPreview) {
             app.lastRender = cached || zoomPreview;
             touchRenderedView(app.lastRender);
+            updateDbScale(app.lastRender);
         }
         app.renderPending = !cached;
         $('renderInfo').setAttribute('aria-busy', String(!cached));
@@ -3864,6 +4022,7 @@ self.onmessage = async ({ data: m }) => {
             prepareRenderedView(result, viewKey, viewSpan);
             if (!preview) cacheRenderedView(result);
             app.lastRender = result;
+            updateDbScale(result);
             app.renderPending = preview;
             $('renderInfo').setAttribute('aria-busy', String(preview));
             $('renderInfo').textContent = renderDescription(result, preview ? 'Quick preview · refining… ' : 'Waveform: ');
@@ -6796,6 +6955,10 @@ self.onmessage = async ({ data: m }) => {
             $('hoverInfo').textContent = p.inside ? (canvas.closest('[data-channel]') ?
                 channelName(Number(canvas.closest('[data-channel]').dataset.channel)) + ' · ' : '') +
                 fmt(p.time, 6) + ' s' + (isSpec ? ' · ' + fmt(p.frequency, 2) + ' Hz' : '') : '';
+            app.dbProbeActive = p.inside && isSpec && $('dbReadout').checked;
+            if (app.dbProbeActive)
+                probeDbAt(p.time, p.frequency, canvas.closest('[data-channel]') ? Number(canvas.closest('[data-channel]').dataset.channel) : channel());
+            else if (isSpec) $('dbReadoutValue').textContent = '';
             if (p.inside && $('showAnnotations').checked && p.y >= p.g.top + p.g.h - 20) {
                 const view = annotationView(p.g, layer());
                 if (view.dense) {
@@ -6812,6 +6975,11 @@ self.onmessage = async ({ data: m }) => {
             if (g.kind === 'pan' && g.moved)
                 setView(g.viewStart - (p.x - g.point.x) / p.g.w * g.span, g.span);
             paintOverlays();
+        });
+        canvas.addEventListener('pointerleave', () => {
+            if (!isSpec) return;
+            app.dbProbeActive = false;
+            $('dbReadoutValue').textContent = '';
         });
         canvas.addEventListener('pointerup', e => {
             const g = app.gesture;
@@ -6993,8 +7161,16 @@ self.onmessage = async ({ data: m }) => {
     handle('panLeft', 'click', () => setView(app.start - app.span * .8, app.span));
     handle('panRight', 'click', () => setView(app.start + app.span * .8, app.span));
     handle('fullBandBtn', 'click', () => { $('displayFreqMin').value = 0; $('displayFreqMax').value = app.meta.sampleRate / 2; requestRender(); });
-    for (const id of ['displayFreqMin', 'displayFreqMax', 'dbMin', 'dbMax', 'colorMap'])
+    for (const id of ['displayFreqMin', 'displayFreqMax', 'dbMin', 'dbMax', 'colorMap', 'fftWindow', 'fftOverlap', 'fftPad', 'colorReverse'])
         handle(id, 'change', requestRender);
+    for (const id of ['autoContrast', 'denoise', 'dbReadout'])
+        handle(id, 'change', () => { syncSpectralOptionControls(); requestRender(); });
+    handle('spectralDefaults', 'click', () => {
+        $('fftWindow').value = 'hann'; $('fftOverlap').value = '75'; $('fftPad').value = '1';
+        for (const id of ['autoContrast', 'denoise', 'dbReadout', 'colorReverse']) $(id).checked = false;
+        syncSpectralOptionControls();
+        requestRender();
+    });
     handle('fftSize', 'change', () => {
         if (app.overviewBatch?.active)
             app.secondaryAnalysis?.call('overviewBatch', { action: 'pause' }).catch(report);
@@ -7620,6 +7796,7 @@ self.onmessage = async ({ data: m }) => {
     for (const plot of $('plotStack').querySelectorAll(':scope > .plot'))
         app.resizeObserver.observe(plot);
     rebuildPlotSeparators();
+    syncSpectralOptionControls();
     installFrameResizer();
     installSplitResizer();
     handle('frameGrow', 'click', () => scaleFrame(1.15));
