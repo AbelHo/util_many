@@ -105,6 +105,22 @@ file-wide tag). No selections preserve source tags without modifications.
 Every import is atomic/undoable and a cancelled dialog makes no changes.
 Each imported set has a visibility toggle;
 hidden labels remain in the table, memory and exports.
+Annotation-set chips (one per imported file plus "Manual / unsourced labels")
+offer Hide/Show on every plot (display only) and × to remove that set and its
+labels in one undoable snapshot; tags are kept.
+Frame layout: dragging a row divider resizes only the row above, so the whole
+frame grows or shrinks (Shift+drag trades height with the next row; double-click
+restores the default). The bar under the stack scales every shown row in
+proportion (Shift: last row only; double-click: fit window). Frame toolbar:
+Smaller/Larger (15%), Fit to window, Reset layout, Hide/Show side panel; the
+vertical splitter between plots and side panel changes the side panel width.
+Every row (primary/secondary waveform, spectrogram, stacked label track) has
+▾ hide / ▸ Show and × remove buttons. Hidden rows collapse to a 24 px strip
+(never the `hidden` attribute, which still means "channel column unchecked"),
+keep their remembered height and stay time-aligned. × on a chart row unchecks
+that channel's Waveform/Spectrogram column (at least one row must remain);
+× on a stacked label row removes that imported set. AudioAnnotatorV2.layout()
+reports rows, heights, collapsed state, side panel state and hidden sets.
 Source IDs, per-recording offsets and Raven extra fields round-trip in JSON/CSV;
 Audacity TXT and Raven tables omit unsupported tag/color/ID information.
 Double-click plotted label text/geometry to edit in place. Hold left-click 600 ms
@@ -145,6 +161,37 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 .plot-resizer{height:3px;flex:none;cursor:row-resize;touch-action:none;background:#dce5ed;display:flex;align-items:center;justify-content:center;user-select:none}
 .plot-resizer::after{content:'';width:34px;height:2px;border-radius:2px;background:#8496a7}
 .plot-resizer:hover,.plot-resizer:focus-visible,.plot-resizer.is-dragging{background:#c0d9ed;outline:2px solid #377ab1;outline-offset:-2px}
+/* Frame layout: whole-stack resize, per-row controls, collapsible rows, side panel splitter. */
+/* Keep the 3 px divider compact, but give it an 11 px grab area. */
+.plot-resizer{position:relative;z-index:4}
+.plot-resizer::before{content:'';position:absolute;left:0;right:0;top:-4px;bottom:-4px}
+.frame-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 6px;font-size:12px;color:#415e7a}
+.frame-toolbar button{padding:3px 8px;font-size:12px}
+.frame-toolbar .frame-size{font-variant-numeric:tabular-nums;min-width:64px}
+.plot-frame-resizer{height:12px;flex:none;cursor:ns-resize;touch-action:none;user-select:none;background:#dce5ed;border:1px solid #bfc9d1;border-top:0;border-radius:0 0 5px 5px;display:flex;align-items:center;justify-content:center;font-size:10px;color:#4c6782}
+.plot-frame-resizer::before{content:'';width:60px;height:3px;border-radius:2px;background:#7d93a8;margin-right:6px}
+.plot-frame-resizer:hover,.plot-frame-resizer:focus-visible,.plot-frame-resizer.is-dragging{background:#c0d9ed;outline:2px solid #377ab1;outline-offset:-2px}
+.plot-controls{position:absolute;top:2px;right:3px;z-index:3;display:flex;align-items:center;gap:2px;opacity:.72;transition:opacity .12s}
+.plot:hover>.plot-controls,.plot-controls:focus-within,.plot.is-collapsed>.plot-controls{opacity:1}
+.plot-controls .plot-name{font-size:10px;color:#dfe8f2;background:#0d1520c4;border-radius:3px;padding:1px 5px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plot-controls button{font-size:11px;line-height:1;padding:2px 5px;min-width:20px;border-radius:3px;border:1px solid #5d7389;background:#1c2b3bdd;color:#e5edf7;cursor:pointer}
+.plot-controls button:hover,.plot-controls button:focus-visible{background:#2f4a66;border-color:#9fc3e4}
+.plot-controls button.plot-delete:hover,.plot-controls button.plot-delete:focus-visible{background:#8e2532;border-color:#e39aa3}
+.plot.is-collapsed{background:#e8eef4;border-style:dashed}
+.plot.is-collapsed>canvas{visibility:hidden;pointer-events:none}
+.plot.is-collapsed>.plot-controls{left:4px;right:3px;top:1px;justify-content:flex-end}
+.plot.is-collapsed>.plot-controls .plot-name{margin-right:auto;color:#2e4a65;background:none;max-width:none}
+.split.has-splitter{grid-template-columns:minmax(0,1fr) 6px var(--side-width,310px);gap:6px}
+.split.side-hidden{grid-template-columns:minmax(0,1fr)!important}
+.split.side-hidden>.side,.split.side-hidden>.split-resizer{display:none}
+.split-resizer{cursor:col-resize;touch-action:none;user-select:none;background:#dce5ed;border-radius:3px;margin:10px 0}
+.split-resizer:hover,.split-resizer:focus-visible,.split-resizer.is-dragging{background:#c0d9ed;outline:2px solid #377ab1;outline-offset:-2px}
+.annotation-set{display:inline-flex;align-items:center;gap:5px;padding:2px 4px 2px 7px;background:#eef4fa;border:1px solid #d5e0ea;border-radius:4px;overflow-wrap:anywhere}
+.annotation-set.is-hidden-set{opacity:.6;background:#f3f4f6}
+.annotation-set label{padding:0!important;background:none!important;border:0!important}
+.annotation-set button{font-size:11px;padding:1px 6px;min-width:22px}
+.annotation-set button.set-delete{color:#9b2636}
+@media(max-width:1000px){.split.has-splitter{grid-template-columns:1fr}.split-resizer{display:none}}
 #markerRows td.marker-description{cursor:text}
 #markerRows td.marker-description:focus-visible{outline:2px solid #377ab1;outline-offset:-2px}
 .annotation-inline-editor{position:fixed;z-index:1000;box-sizing:border-box;width:min(330px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:10px;background:#fff;border:1px solid #7c9dbb;border-radius:6px;box-shadow:0 6px 25px #0005;display:flex;flex-direction:column;gap:6px;color:#20252b}
@@ -245,20 +292,22 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <div class="row"><label>FFT <select id="fftSize"><option>32</option><option>64</option><option>128</option><option>256</option><option>512</option><option>1024</option><option selected>2048</option><option>4096</option><option>8192</option><option>16384</option></select></label><label>Y-axis scale <select id="frequencyScale" title="Frequency-axis display mapping; annotations remain stored in Hz"><option value="linear" selected>Linear (Hz)</option><option value="log">Logarithmic (octaves)</option><option value="mel">Mel</option><option value="bark">Bark</option><option value="erb">ERB</option><option value="period">Period (1/f)</option></select></label><label>Frequency min (Hz) <input id="displayFreqMin" type="number" min="0" step="any" value="0"></label><label>max (Hz) <input id="displayFreqMax" type="number" min="1" step="any" value="48000"></label><button id="fullBandBtn" disabled>Full Nyquist band</button><label>Floor (dBFS) <input id="dbMin" type="number" min="-180" max="0" value="-100"></label><label>Ceiling <input id="dbMax" type="number" min="-179" max="20" value="0"></label><label>Color <select id="colorMap"><option value="ember">Ember</option><option value="gray">Grayscale</option><option value="ocean">Ocean</option></select></label><span id="frequencyLegend" aria-hidden="true"></span></div>
 <div class="row"><button id="panLeft" disabled>◀ Pan</button><input id="scrollSlider" aria-label="Visible window start" type="range" min="0" max="1" step="any" value="0" disabled><button id="panRight" disabled>Pan ▶</button><output id="viewLabel">No window</output></div>
 </section>
-<div class="split">
+<div class="split has-splitter" id="mainSplit">
 <main class="plots">
 <section class="panel" aria-label="Annotation tools">
 <div class="row"><strong>Mode</strong><label><input type="radio" name="mode" value="navigate" checked> Navigate</label><label><input type="radio" name="mode" value="point"> Point</label><label><input type="radio" name="mode" value="time_range"> Time range</label><label><input type="radio" name="mode" value="frequency_range"> Frequency range</label></div>
 <div class="row"><label>Tag <input id="tagInput" type="text" maxlength="64" placeholder="Key"></label><label>Label <textarea id="labelInput" rows="1" maxlength="2000" placeholder="Optional note"></textarea></label><button id="addPointBtn" disabled>Add point at cursor</button><button id="undoBtn" disabled>Undo</button><button id="redoBtn" disabled>Redo</button><button id="clearBtn" disabled>Clear markers</button></div>
 <p class="hint">Vertical wheel: pan · Horizontal scroll: scrub time · Ctrl/Cmd+wheel: time zoom · Alt+wheel: fine waveform amplitude / spectrogram frequency zoom · Shift+wheel: scrub · Shift+click: remove nearby · Hold an alphanumeric key while drawing to tag.</p>
 </section>
+<div class="frame-toolbar" id="frameToolbar" aria-label="Plot frame size"><strong>Frame</strong><button type="button" id="frameShrink" title="Make every visible row 15% shorter">Smaller</button><button type="button" id="frameGrow" title="Make every visible row 15% taller">Larger</button><button type="button" id="frameFit" title="Scale the visible rows so the whole frame fits the browser window height">Fit to window</button><button type="button" id="frameReset" title="Restore default row heights and show every hidden row">Reset layout</button><button type="button" id="sidePanelToggle" aria-pressed="false" title="Hide or show the Tags / Selected marker side panel to widen the plots">Hide side panel</button><output id="frameSize" class="frame-size"></output><span class="hint">Drag the bar under the frame to resize everything · drag a row divider to resize that row (Shift+drag trades height with the row below; double-click restores its default) · each row has hide ▾ and remove × buttons</span></div>
 <div class="plot-stack" id="plotStack" aria-label="Synchronized audio and label tracks">
 <div class="plot" id="wavePlot"><canvas id="waveCanvas" aria-hidden="true"></canvas><canvas id="waveOverlay" class="overlay" tabindex="0" aria-label="Waveform annotation surface"></canvas></div>
 <div class="plot spectral" id="specPlot"><canvas id="specCanvas" aria-hidden="true"></canvas><canvas id="specOverlay" class="overlay" tabindex="0" aria-label="Spectrogram annotation surface"></canvas></div>
 </div>
+<div class="plot-frame-resizer" id="frameResizer" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize the whole waveform and spectrogram frame" title="Drag to resize the whole frame; double-click to fit the window">Resize frame</div>
 <div class="row hint"><span id="renderInfo" class="grow">No analysis yet.</span><output id="hoverInfo"></output></div>
 <div class="row hint"><label><input id="showAnnotations" type="checkbox" checked> Show annotations</label><label><input id="showLabelText" type="checkbox" checked> Label text</label><span id="annotationRenderInfo" class="grow">No annotations in view.</span></div>
-<div id="importSourceControls" class="row hint" aria-label="Imported label file spectrogram overlays" hidden></div>
+<div id="importSourceControls" class="row hint" aria-label="Annotation sets: hide, show or remove each imported file or the manual labels" hidden></div>
 <section class="panel" aria-label="Annotation import and export">
 <div class="row"><strong>Annotations</strong><button id="exportJson" disabled>Export JSON</button><button id="exportCsv" disabled>Export CSV</button><button id="exportRaven" disabled>Export Raven TSV</button><button id="exportTxt" disabled>Export Audacity TXT</button><label>Audacity style <select id="audacityLabelStyle" aria-label="Audacity TXT export style"><option value="extended" selected>Extended (frequencies)</option><option value="standard">Standard (time only)</option></select></label><label>Audacity scope <select id="audacityExportScope" aria-label="Audacity TXT export recording scope"><option value="timeline" selected>Whole timeline</option><option value="per-file">One TXT per recording</option></select></label><label>Import <input id="importInput" type="file" multiple accept=".json,.csv,.txt,.tsv,application/json,text/csv,text/plain,text/tab-separated-values"></label><button id="importBtn" disabled>Import</button></div>
 <div class="row"><label>Filter <input id="markerFilter" type="search" placeholder="Tag, label or type"></label><label><input id="visibleOnly" type="checkbox"> Visible window only</label><span id="markerCount" class="grow">0 markers</span><button id="pagePrev">◀</button><span id="pageLabel">1 / 1</span><button id="pageNext">▶</button><label>Max rows <input id="maxRows" type="number" min="1" max="1000" value="100" step="1" style="width:80px" title="Maximum annotation rows per page (1–1000)"></label><label>Jump to page <input id="pageJump" type="number" min="1" value="1" step="1" style="width:75px" aria-label="Jump to annotation page"></label></div>
@@ -267,6 +316,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <div class="tableWrap"><table><thead><tr><th>Type</th><th>Time (s)</th><th>Frequency (Hz)</th><th>Recording / local time</th><th>Tag / label</th><th>Actions</th></tr></thead><tbody id="markerRows"></tbody></table></div>
 </section>
 </main>
+<div class="split-resizer" id="splitResizer" tabindex="0" role="separator" aria-orientation="vertical" aria-label="Resize the plot area and side panel" title="Drag to change the side panel width; double-click to restore"></div>
 <aside class="side">
 <section class="panel"><h2>Tags</h2><p class="hint">Case-sensitive keys. Changes apply to every marker using that tag and are undoable.</p><input id="tagFilter" type="search" placeholder="Filter tags" aria-label="Filter tags"><div id="tagsList"></div></section>
 <section id="editor" class="panel"><h2>Selected marker</h2><p id="selectionInfo" class="hint">Select a marker from the table, or click one in Navigate mode.</p><fieldset id="editFields" disabled style="border:0;padding:0;margin:0"><div class="row"><label class="stack">Start (s)<input id="editStart" type="number" step="any"></label><label class="stack">End (s)<input id="editEnd" type="number" step="any"></label></div><div class="row"><label class="stack">Frequency min / point (Hz)<input id="editMin" type="number" step="any"></label><label class="stack">Frequency max (Hz)<input id="editMax" type="number" step="any"></label></div><div class="row"><label class="stack">Channel scope<select id="editChannel"><option value="">All channels</option></select></label><label class="stack">Tag<input id="editTag" maxlength="64"></label></div><div class="row"><label class="stack">Label<textarea id="editLabel" rows="2" maxlength="2000"></textarea></label></div><div class="row"><button id="saveMarker">Save</button><button id="deleteMarker">Delete</button></div></fieldset></section>
@@ -2046,6 +2096,9 @@ self.onmessage = async ({ data: m }) => {
     }
     function markerVisibleOn(marker, layer) {
         const id = sourceKey(marker), source = id ? app.importSources.get(id) : null;
+        // A hidden annotation set is a display preference only: its labels
+        // stay in the table, memory, undo history and every export.
+        if (app.hiddenSets.size && app.hiddenSets.has(id ?? MANUAL_SET)) return false;
         const isSpec = layer === 'spec' || layer.startsWith('spec:');
         const isWave = layer === 'wave' || layer.startsWith('wave:');
         // Channel-less labels (Audacity TXT and ordinary JSON/CSV) apply to
@@ -2066,60 +2119,152 @@ self.onmessage = async ({ data: m }) => {
         app.overlayLayers = {};
     }
     function renderImportSourceControls() {
-        const root = $('importSourceControls'), fragment = document.createDocumentFragment();
         for (const id of app.spectralOverlayVisibility.keys())
             if (!app.importSources.has(id)) app.spectralOverlayVisibility.delete(id);
-        for (const source of app.importSources.values()) {
-            const label = document.createElement('label'), checkbox = document.createElement('input');
-            checkbox.type = 'checkbox';
-            checkbox.checked = app.spectralOverlayVisibility.get(source.id) !== false;
-            checkbox.setAttribute('aria-label', 'Overlay ' + source.filename + ' on spectrograms');
-            checkbox.addEventListener('change', () => {
-                // Never mutate the imported source record, its labels, undo
-                // history or exported file when changing a display preference.
-                app.spectralOverlayVisibility.set(source.id, checkbox.checked);
-                annotationChanged();
-                invalidateSourceViews();
-                paintOverlays();
-            });
-            label.append(checkbox, document.createTextNode('Spectrogram overlay: ' + source.filename +
-                (source.mode === 'stack' ? ' (stacked track stays visible)' : '')));
-            fragment.append(label);
+        for (const id of app.hiddenSets)
+            if (id !== MANUAL_SET && !app.importSources.has(id)) app.hiddenSets.delete(id);
+        const manual = app.markers.size > 0 && hasManualAnnotations();
+        if (!manual) app.hiddenSets.delete(MANUAL_SET);
+        const ids = [...(manual ? [MANUAL_SET] : []), ...app.importSources.keys()];
+        // Rebuild only when something shown here changed, so ordinary edits
+        // (called through refreshAnnotations) never steal focus from a chip.
+        const signature = JSON.stringify(ids.map(id => [id, id === MANUAL_SET ? '' : app.importSources.get(id).filename,
+            id === MANUAL_SET ? '' : app.importSources.get(id).mode, app.hiddenSets.has(id),
+            app.spectralOverlayVisibility.get(id) !== false]));
+        const root = $('importSourceControls');
+        if (signature === app.importControlsSignature) return;
+        app.importControlsSignature = signature;
+        const fragment = document.createDocumentFragment();
+        for (const id of ids) {
+            const source = id === MANUAL_SET ? null : app.importSources.get(id), hidden = app.hiddenSets.has(id);
+            const chip = document.createElement('span'), name = document.createElement('strong');
+            chip.className = 'annotation-set' + (hidden ? ' is-hidden-set' : '');
+            chip.dataset.setId = source ? id : 'manual';
+            name.textContent = annotationSetName(id) + (source ? source.mode === 'stack' ? ' · stacked row' : ' · overlay' : '');
+            chip.append(name);
+            if (source) {
+                const label = document.createElement('label'), checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.checked = app.spectralOverlayVisibility.get(source.id) !== false;
+                checkbox.disabled = hidden;
+                checkbox.setAttribute('aria-label', 'Overlay ' + source.filename + ' on spectrograms');
+                checkbox.addEventListener('change', () => {
+                    // Never mutate the imported source record, its labels, undo
+                    // history or exported file when changing a display preference.
+                    app.spectralOverlayVisibility.set(source.id, checkbox.checked);
+                    annotationChanged();
+                    invalidateSourceViews();
+                    paintOverlays();
+                });
+                label.append(checkbox, document.createTextNode('Spectrogram overlay' +
+                    (source.mode === 'stack' ? ' (stacked track stays visible)' : '')));
+                chip.append(label);
+            }
+            const toggle = document.createElement('button'), remove = document.createElement('button');
+            toggle.type = remove.type = 'button';
+            toggle.className = 'set-toggle';
+            toggle.textContent = hidden ? 'Show' : 'Hide';
+            toggle.setAttribute('aria-pressed', String(hidden));
+            toggle.title = (hidden ? 'Show ' : 'Hide ') + annotationSetName(id) + ' on every plot (labels stay in the table and exports)';
+            toggle.addEventListener('click', () => setAnnotationSetHidden(id, !app.hiddenSets.has(id)));
+            remove.className = 'set-delete';
+            remove.textContent = '×';
+            remove.title = 'Remove ' + annotationSetName(id) + ' and its labels (undoable)';
+            remove.setAttribute('aria-label', remove.title);
+            remove.addEventListener('click', () => { try { removeAnnotationSet(id); } catch (e) { report(e); } });
+            chip.append(toggle, remove);
+            fragment.append(chip);
         }
         root.replaceChildren(fragment);
-        root.hidden = !app.importSources.size;
+        root.hidden = !ids.length;
+    }
+    // ---- Frame layout: row heights, hide/show, remove, whole-frame and side-panel resizing ----
+    // Rows are hidden by collapsing them to a thin strip instead of setting the
+    // `hidden` attribute. `hidden` already means "this channel/column is not
+    // selected" for the primary canvases, and the primary FFT geometry must
+    // keep coming from a laid-out canvas. Collapsed rows remember their height.
+    const COLLAPSED_ROW_HEIGHT = 24, MANUAL_SET = '\u0000manual';
+    app.collapsedRows = new Set();
+    app.hiddenSets = new Set();
+    app.sideWidth = null;
+    function rowKey(plot) { return plot.dataset.sourceId || plot.id; }
+    function collapseKey(plot) {
+        if (plot.classList.contains('label-track')) return 'track:' + plot.dataset.sourceId;
+        if (plot.id === 'wavePlot') return 'wave:' + channel();
+        if (plot.id === 'specPlot') return 'spec:' + channel();
+        return plot.dataset.kind + ':' + plot.dataset.channel;
+    }
+    function isCollapsed(plot) { return plot.classList.contains('is-collapsed'); }
+    function stackPlots() {
+        return Array.from($('plotStack').querySelectorAll(':scope > .plot')).filter(plot => !plot.hidden);
+    }
+    function frameRows() { return stackPlots().filter(plot => !isCollapsed(plot)); }
+    function defaultRowHeight(plot) {
+        if (plot.classList.contains('label-track')) return 82;
+        if (plot.classList.contains('channel-spec')) return 210;
+        if (plot.classList.contains('channel-wave')) return 142;
+        return null; // Primary rows follow the stylesheet, including narrow-screen rules.
     }
     function setTrackHeight(plot, height) {
         const next = Math.max(MIN_TRACK_HEIGHT, Math.round(height));
-        plot.style.height = next + 'px';
-        app.trackHeights.set(plot.dataset.sourceId || plot.id, next);
+        app.trackHeights.set(rowKey(plot), next);
+        // A hidden (collapsed) row keeps the new height for when it is shown again.
+        if (!isCollapsed(plot)) plot.style.height = next + 'px';
+    }
+    function restoreRowHeight(plot) {
+        const stored = app.trackHeights.get(rowKey(plot)), fallback = defaultRowHeight(plot);
+        if (stored != null) plot.style.height = stored + 'px';
+        else if (fallback != null) plot.style.height = fallback + 'px';
+        else plot.style.removeProperty('height');
+    }
+    function updateFrameSize() {
+        const out = $('frameSize');
+        if (out) out.textContent = Math.round($('plotStack').getBoundingClientRect().height) + ' px';
     }
     function installPlotResizer(bar) {
         // Hidden primary wave/spec canvases can sit between two visible
         // tracks. Never resize a hidden plot or a different separator.
-        const neighbor = direction => {
-            let node = bar[direction];
+        // Default: resize only the row above (the whole frame grows/shrinks).
+        // Shift: trade height with the next shown row (frame height unchanged).
+        const above = () => {
+            let node = bar.previousElementSibling;
             while (node && (!node.classList.contains('plot') || node.hidden))
-                node = node[direction];
+                node = node.previousElementSibling;
+            return node && !isCollapsed(node) ? node : null;
+        };
+        const below = () => {
+            let node = bar.nextElementSibling;
+            while (node && (!node.classList.contains('plot') || node.hidden || isCollapsed(node)))
+                node = node.nextElementSibling;
             return node;
         };
-        const pair = () => [neighbor('previousElementSibling'), neighbor('nextElementSibling')];
-        const resize = (delta, firstHeight, secondHeight) => {
-            const [first, second] = pair();
-            const total = firstHeight + secondHeight;
-            const firstNew = clamp(Math.round(firstHeight + delta), MIN_TRACK_HEIGHT, total - MIN_TRACK_HEIGHT);
-            setTrackHeight(first, firstNew);
-            setTrackHeight(second, total - firstNew);
+        const resize = (delta, firstHeight, secondHeight, trade) => {
+            const first = above(), second = trade ? below() : null;
+            if (!first) return;
+            let firstNew;
+            if (second) {
+                const total = firstHeight + secondHeight;
+                firstNew = clamp(Math.round(firstHeight + delta), MIN_TRACK_HEIGHT, total - MIN_TRACK_HEIGHT);
+                setTrackHeight(first, firstNew);
+                setTrackHeight(second, total - firstNew);
+            }
+            else {
+                firstNew = Math.max(MIN_TRACK_HEIGHT, Math.round(firstHeight + delta));
+                setTrackHeight(first, firstNew);
+            }
             bar.setAttribute('aria-valuenow', String(firstNew));
+            updateFrameSize();
         };
         bar.addEventListener('pointerdown', event => {
             if (event.button !== 0) return;
+            const first = above(), trade = event.shiftKey, second = trade ? below() : null;
+            if (!first) return;
             event.preventDefault();
-            const [first, second] = pair();
-            const startY = event.clientY, firstHeight = first.getBoundingClientRect().height, secondHeight = second.getBoundingClientRect().height;
+            const startY = event.clientY, firstHeight = first.getBoundingClientRect().height,
+                secondHeight = second ? second.getBoundingClientRect().height : 0;
             bar.classList.add('is-dragging');
             bar.setPointerCapture(event.pointerId);
-            const move = e => { if (e.pointerId === event.pointerId) resize(e.clientY - startY, firstHeight, secondHeight); };
+            const move = e => { if (e.pointerId === event.pointerId) resize(e.clientY - startY, firstHeight, secondHeight, trade); };
             const stop = e => {
                 if (e.pointerId !== event.pointerId) return;
                 bar.removeEventListener('pointermove', move);
@@ -2136,26 +2281,289 @@ self.onmessage = async ({ data: m }) => {
             if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
             e.preventDefault();
             e.stopPropagation();
-            const [first, second] = pair();
-            resize(e.key === 'ArrowDown' ? 16 : -16, first.getBoundingClientRect().height, second.getBoundingClientRect().height);
+            const first = above(), second = e.shiftKey ? below() : null;
+            if (!first) return;
+            resize(e.key === 'ArrowDown' ? 16 : -16, first.getBoundingClientRect().height,
+                second ? second.getBoundingClientRect().height : 0, e.shiftKey);
+        });
+        bar.addEventListener('dblclick', () => {
+            const first = above();
+            if (!first) return;
+            app.trackHeights.delete(rowKey(first));
+            restoreRowHeight(first);
+            updateFrameSize();
         });
     }
     function rebuildPlotSeparators() {
         const stack = $('plotStack');
         stack.querySelectorAll('.plot-resizer').forEach(node => node.remove());
-        const plots = Array.from(stack.querySelectorAll(':scope > .plot')).filter(plot => !plot.hidden);
+        syncPlotControls();
+        const plots = stackPlots();
         for (let i = 1; i < plots.length; i++) {
+            // A collapsed row has nothing to drag; the strip itself is the divider.
+            if (isCollapsed(plots[i - 1])) continue;
             const bar = document.createElement('div');
             bar.className = 'plot-resizer';
             bar.tabIndex = 0;
             bar.setAttribute('role', 'separator');
             bar.setAttribute('aria-orientation', 'horizontal');
-            bar.setAttribute('aria-label', 'Resize ' + (plots[i - 1].dataset.sourceId || plots[i - 1].id) + ' and ' + (plots[i].dataset.sourceId || plots[i].id));
+            bar.title = 'Drag to resize the row above · Shift+drag: trade height with the row below · double-click: default height';
+            bar.setAttribute('aria-label', 'Resize ' + rowLabel(plots[i - 1]) + ' (Shift: trade height with ' + rowLabel(plots[i]) + ')');
             bar.setAttribute('aria-valuemin', String(MIN_TRACK_HEIGHT));
             bar.setAttribute('aria-valuenow', String(Math.round(plots[i - 1].getBoundingClientRect().height)));
             plots[i].before(bar);
             installPlotResizer(bar);
         }
+        updateFrameSize();
+    }
+    function rowLabel(plot) {
+        if (plot.classList.contains('label-track')) {
+            const source = app.importSources.get(plot.dataset.sourceId);
+            return 'Labels · ' + (source?.filename || 'imported set');
+        }
+        const isSpec = plot.id === 'specPlot' || plot.dataset.kind === 'spec';
+        const ch = plot.id === 'wavePlot' || plot.id === 'specPlot' ? channel() : Number(plot.dataset.channel);
+        return (isSpec ? 'Spectrogram' : 'Waveform') + (app.meta ? ' · ' + channelName(ch) : '');
+    }
+    function applyRowCollapsed(plot, collapsed) {
+        if (collapsed === isCollapsed(plot)) return;
+        if (collapsed) {
+            plot.classList.add('is-collapsed');
+            plot.style.height = COLLAPSED_ROW_HEIGHT + 'px';
+        }
+        else {
+            plot.classList.remove('is-collapsed');
+            restoreRowHeight(plot);
+        }
+    }
+    function syncPlotControls() {
+        const present = new Set();
+        for (const plot of $('plotStack').querySelectorAll(':scope > .plot')) {
+            let box = plot.querySelector(':scope > .plot-controls');
+            if (!box) {
+                box = document.createElement('div');
+                box.className = 'plot-controls';
+                const name = document.createElement('span'), hide = document.createElement('button'), remove = document.createElement('button');
+                name.className = 'plot-name';
+                hide.type = remove.type = 'button';
+                hide.className = 'plot-hide';
+                remove.className = 'plot-delete';
+                remove.textContent = '×';
+                // Keep row buttons from starting drags, drawing or panning underneath.
+                for (const node of [hide, remove])
+                    node.addEventListener('pointerdown', e => e.stopPropagation());
+                hide.addEventListener('click', () => { try { toggleRowCollapsed(plot); } catch (e) { report(e); } });
+                remove.addEventListener('click', () => { try { removeRow(plot); } catch (e) { report(e); } });
+                box.append(name, hide, remove);
+                plot.append(box);
+            }
+            if (plot.hidden) continue;
+            const key = collapseKey(plot), collapsed = app.collapsedRows.has(key), label = rowLabel(plot);
+            present.add(key);
+            applyRowCollapsed(plot, collapsed);
+            const [name, hide, remove] = box.children;
+            name.textContent = collapsed ? label + ' — hidden' : label;
+            name.title = label;
+            hide.textContent = collapsed ? '▸ Show' : '▾';
+            hide.title = (collapsed ? 'Show ' : 'Hide ') + label;
+            hide.setAttribute('aria-label', hide.title);
+            hide.setAttribute('aria-expanded', String(!collapsed));
+            const track = plot.classList.contains('label-track');
+            remove.title = track ? 'Remove this imported label set and its labels (undoable)' :
+                'Remove the ' + label + ' row (check it again under Channels to bring it back)';
+            remove.setAttribute('aria-label', track ? 'Remove imported label set ' + label : 'Remove ' + label + ' row');
+            remove.disabled = !track && !app.meta;
+        }
+        // Rows that were removed come back expanded when they are added again.
+        for (const key of app.collapsedRows)
+            if (!present.has(key)) app.collapsedRows.delete(key);
+    }
+    function toggleRowCollapsed(plot) {
+        const key = collapseKey(plot), label = rowLabel(plot);
+        if (app.collapsedRows.has(key)) app.collapsedRows.delete(key);
+        else app.collapsedRows.add(key);
+        rebuildPlotSeparators();
+        paintAll();
+        status((app.collapsedRows.has(key) ? 'Hid ' : 'Showing ') + label + '.');
+    }
+    function removeRow(plot) {
+        if (plot.classList.contains('label-track')) {
+            removeAnnotationSet(plot.dataset.sourceId);
+            return;
+        }
+        if (!app.meta) return;
+        const isSpec = plot.id === 'specPlot' || plot.dataset.kind === 'spec';
+        const ch = plot.id === 'wavePlot' || plot.id === 'specPlot' ? channel() : Number(plot.dataset.channel);
+        const waves = new Set(app.selectedWaveChannels), specs = new Set(app.selectedSpecChannels);
+        (isSpec ? specs : waves).delete(ch);
+        if (!waves.size && !specs.size) {
+            status('At least one waveform or spectrogram row has to stay. Use ▾ to hide it instead, or add another channel first.', true);
+            return;
+        }
+        const label = rowLabel(plot);
+        app.collapsedRows.delete(collapseKey(plot));
+        setSelectedChannels(waves, specs).then(() => status('Removed the ' + label + ' row. Check it again under Channels to bring it back.')).catch(report);
+    }
+    function scaleRows(rows, heights, total) {
+        const sum = heights.reduce((a, b) => a + b, 0);
+        if (!rows.length || sum <= 0) return;
+        const target = Math.max(rows.length * MIN_TRACK_HEIGHT, total);
+        rows.forEach((plot, i) => setTrackHeight(plot, heights[i] * target / sum));
+        updateFrameSize();
+    }
+    function scaleFrame(factor) {
+        const rows = frameRows(), heights = rows.map(plot => plot.getBoundingClientRect().height);
+        scaleRows(rows, heights, heights.reduce((a, b) => a + b, 0) * factor);
+    }
+    function fitFrameToWindow() {
+        const rows = frameRows();
+        if (!rows.length) return;
+        const heights = rows.map(plot => plot.getBoundingClientRect().height);
+        const sum = heights.reduce((a, b) => a + b, 0);
+        const fixed = $('plotStack').getBoundingClientRect().height - sum;
+        const chrome = $('frameToolbar').getBoundingClientRect().height + $('frameResizer').getBoundingClientRect().height + 24;
+        scaleRows(rows, heights, Math.max(rows.length * 40, window.innerHeight - chrome - fixed));
+        $('frameToolbar').scrollIntoView({ block: 'start' });
+    }
+    function resetFrameLayout() {
+        app.trackHeights.clear();
+        app.collapsedRows.clear();
+        for (const plot of $('plotStack').querySelectorAll(':scope > .plot')) {
+            plot.classList.remove('is-collapsed');
+            restoreRowHeight(plot);
+        }
+        setSidePanelHidden(false);
+        setSideWidth(null);
+        rebuildPlotSeparators();
+        paintAll();
+    }
+    function installFrameResizer() {
+        const bar = $('frameResizer');
+        bar.addEventListener('pointerdown', event => {
+            if (event.button !== 0) return;
+            // Default: scale every shown row in proportion. Shift: only the last row.
+            let rows = frameRows();
+            if (event.shiftKey) rows = rows.slice(-1);
+            if (!rows.length) return;
+            event.preventDefault();
+            const heights = rows.map(plot => plot.getBoundingClientRect().height), sum = heights.reduce((a, b) => a + b, 0);
+            const startY = event.clientY;
+            bar.classList.add('is-dragging');
+            bar.setPointerCapture(event.pointerId);
+            const move = e => { if (e.pointerId === event.pointerId) scaleRows(rows, heights, sum + e.clientY - startY); };
+            const stop = e => {
+                if (e.pointerId !== event.pointerId) return;
+                bar.removeEventListener('pointermove', move);
+                bar.removeEventListener('pointerup', stop);
+                bar.removeEventListener('pointercancel', stop);
+                bar.classList.remove('is-dragging');
+                if (bar.hasPointerCapture(event.pointerId)) bar.releasePointerCapture(event.pointerId);
+            };
+            bar.addEventListener('pointermove', move);
+            bar.addEventListener('pointerup', stop);
+            bar.addEventListener('pointercancel', stop);
+        });
+        bar.addEventListener('keydown', e => {
+            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+            e.preventDefault();
+            e.stopPropagation();
+            scaleFrame(e.key === 'ArrowDown' ? 1.08 : 1 / 1.08);
+        });
+        bar.addEventListener('dblclick', fitFrameToWindow);
+    }
+    function setSideWidth(px) {
+        const split = $('mainSplit');
+        if (px == null) {
+            app.sideWidth = null;
+            split.style.removeProperty('--side-width');
+            return;
+        }
+        const max = Math.max(220, Math.min(900, window.innerWidth * .6));
+        app.sideWidth = Math.round(clamp(px, 200, max));
+        split.style.setProperty('--side-width', app.sideWidth + 'px');
+    }
+    function setSidePanelHidden(hidden) {
+        $('mainSplit').classList.toggle('side-hidden', hidden);
+        const button = $('sidePanelToggle');
+        button.textContent = hidden ? 'Show side panel' : 'Hide side panel';
+        button.setAttribute('aria-pressed', String(hidden));
+    }
+    function installSplitResizer() {
+        const bar = $('splitResizer'), side = document.querySelector('#mainSplit > .side');
+        bar.addEventListener('pointerdown', event => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            const startX = event.clientX, startWidth = side.getBoundingClientRect().width;
+            bar.classList.add('is-dragging');
+            bar.setPointerCapture(event.pointerId);
+            const move = e => { if (e.pointerId === event.pointerId) setSideWidth(startWidth - (e.clientX - startX)); };
+            const stop = e => {
+                if (e.pointerId !== event.pointerId) return;
+                bar.removeEventListener('pointermove', move);
+                bar.removeEventListener('pointerup', stop);
+                bar.removeEventListener('pointercancel', stop);
+                bar.classList.remove('is-dragging');
+                if (bar.hasPointerCapture(event.pointerId)) bar.releasePointerCapture(event.pointerId);
+            };
+            bar.addEventListener('pointermove', move);
+            bar.addEventListener('pointerup', stop);
+            bar.addEventListener('pointercancel', stop);
+        });
+        bar.addEventListener('keydown', e => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            e.stopPropagation();
+            setSideWidth(side.getBoundingClientRect().width + (e.key === 'ArrowLeft' ? 24 : -24));
+        });
+        bar.addEventListener('dblclick', () => setSideWidth(null));
+    }
+    // ---- Annotation sets: per imported file plus one "manual / unsourced" set ----
+    function annotationSetOf(marker) { return sourceKey(marker) ?? MANUAL_SET; }
+    function hasManualAnnotations() {
+        const cache = app.manualSetCache;
+        if (cache && cache.version === app.markerVersion && cache.markers === app.markers && cache.sources === app.importSources)
+            return cache.result;
+        let result = false;
+        for (const marker of app.markers.values()) {
+            if (!sourceKey(marker)) { result = true; break; }
+        }
+        app.manualSetCache = { version: app.markerVersion, markers: app.markers, sources: app.importSources, result };
+        return result;
+    }
+    function annotationSetName(id) {
+        return id === MANUAL_SET ? 'Manual / unsourced labels' : app.importSources.get(id)?.filename || 'imported set';
+    }
+    function setAnnotationSetHidden(id, hidden) {
+        if (hidden) app.hiddenSets.add(id);
+        else app.hiddenSets.delete(id);
+        invalidateSourceViews();
+        app.importControlsSignature = null;
+        renderImportSourceControls();
+        paintAll();
+        status((hidden ? 'Hid ' : 'Showing ') + annotationSetName(id) + (hidden ? ' on every plot. Its labels stay in the table and exports.' : '.'));
+    }
+    function removeAnnotationSet(id) {
+        if (app.importBusy) {
+            status('Finish or cancel the current import before removing a label set.', true);
+            return;
+        }
+        const manual = id === MANUAL_SET;
+        if (!manual && !app.importSources.has(id)) return;
+        const name = annotationSetName(id), markers = new Map();
+        let removed = 0;
+        for (const [key, marker] of app.markers) {
+            if (annotationSetOf(marker) === id) removed++;
+            else markers.set(key, marker);
+        }
+        if (manual && !removed) {
+            status('There are no manually added labels to remove.');
+            return;
+        }
+        const sources = new Map(app.importSources);
+        if (!manual) sources.delete(id);
+        app.hiddenSets.delete(id);
+        transactSnapshot(markers, new Map(app.tags), markers.has(app.selected) ? app.selected : null, false, sources);
+        status('Removed ' + removed.toLocaleString() + ' label' + (removed === 1 ? '' : 's') + ' from ' + name + '. Undo brings them back.');
     }
     function rebuildLabelTracks() {
         const stack = $('plotStack'), spec = $('specPlot');
@@ -2899,6 +3307,7 @@ self.onmessage = async ({ data: m }) => {
             app.tags = new Map();
             app.importSources = new Map();
             app.spectralOverlayVisibility.clear();
+            app.hiddenSets.clear();
             invalidateMarkers();
             rebuildLabelTracks();
             renderImportSourceControls();
@@ -3780,9 +4189,9 @@ self.onmessage = async ({ data: m }) => {
     function filteredMarkerIndex(layer) {
         const all = markerIndex(), isSpec = layer === 'spec' || layer.startsWith('spec:');
         const isWave = layer === 'wave' || layer.startsWith('wave:');
-        const allSourcesEnabled = [...app.importSources.keys()].every(id =>
+        const allSourcesEnabled = !app.hiddenSets.size && [...app.importSources.keys()].every(id =>
             app.spectralOverlayVisibility.get(id) !== false);
-        const noWaveExclusions = [...app.importSources.values()].every(source => source.mode !== 'stack');
+        const noWaveExclusions = !app.hiddenSets.size && [...app.importSources.values()].every(source => source.mode !== 'stack');
         const restrictChannel = (isSpec || isWave) && layer.includes(':');
         if (layer === 'all' ||
             isSpec && allSourcesEnabled && (!restrictChannel || !all.hasChannelRestrictions) ||
@@ -4723,7 +5132,7 @@ self.onmessage = async ({ data: m }) => {
         $('editTag').value = m.tag;
         $('editLabel').value = m.label;
     }
-    function refreshAnnotations() { renderMarkerTable(); renderTags(); renderEditor(); $('undoBtn').disabled = !app.undo.length; $('redoBtn').disabled = !app.redo.length; $('clearBtn').disabled = !app.markers.size; paintOverlays(); }
+    function refreshAnnotations() { renderMarkerTable(); renderTags(); renderEditor(); $('undoBtn').disabled = !app.undo.length; $('redoBtn').disabled = !app.redo.length; $('clearBtn').disabled = !app.markers.size; renderImportSourceControls(); paintOverlays(); }
     function exportDocumentHeader() {
         if (!app.meta)
             throw Error('Load audio first.');
@@ -7211,6 +7620,14 @@ self.onmessage = async ({ data: m }) => {
     for (const plot of $('plotStack').querySelectorAll(':scope > .plot'))
         app.resizeObserver.observe(plot);
     rebuildPlotSeparators();
+    installFrameResizer();
+    installSplitResizer();
+    handle('frameGrow', 'click', () => scaleFrame(1.15));
+    handle('frameShrink', 'click', () => scaleFrame(1 / 1.15));
+    handle('frameFit', 'click', fitFrameToWindow);
+    handle('frameReset', 'click', resetFrameLayout);
+    handle('sidePanelToggle', 'click', () => setSidePanelHidden(!$('mainSplit').classList.contains('side-hidden')));
+    window.addEventListener('resize', updateFrameSize);
     function inspectMarkers(limit) {
         const markers = [];
         for (const marker of app.markers.values()) {
@@ -7221,7 +7638,15 @@ self.onmessage = async ({ data: m }) => {
     }
     // Inspecting a million labels on each browser-test poll should not allocate a
     // second million-object array. Request inspect({ allMarkers: true }) explicitly.
-    window.AudioAnnotatorV2 = Object.freeze({ overlayDebug: () => ({
+    window.AudioAnnotatorV2 = Object.freeze({ layout: () => ({
+        rows: Array.from($('plotStack').querySelectorAll(':scope > .plot'), plot => ({ id: plot.id,
+            label: rowLabel(plot), shown: !plot.hidden, collapsed: isCollapsed(plot),
+            height: Math.round(plot.getBoundingClientRect().height) })),
+        separators: $('plotStack').querySelectorAll(':scope > .plot-resizer').length,
+        frameHeight: Math.round($('plotStack').getBoundingClientRect().height),
+        sideHidden: $('mainSplit').classList.contains('side-hidden'), sideWidth: app.sideWidth,
+        hiddenAnnotationSets: [...app.hiddenSets].map(id => id === MANUAL_SET ? 'manual' : id),
+    }), overlayDebug: () => ({
         waveform: filteredMarkerIndex('wave').items.length,
         spectrogram: filteredMarkerIndex('spec').items.length,
         spectrogramsByChannel: app.meta ? Object.fromEntries([...app.selectedSpecChannels].map(ch =>
