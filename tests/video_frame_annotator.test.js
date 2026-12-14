@@ -13,7 +13,7 @@ function verify(html) {
   const used = new Set([...scripts.join("\n").matchAll(/\$\('([^']+)'\)|getElementById\('([^']+)'\)/g)].map(m => m[1] || m[2]));
   const missing = [...used].filter(id => !ids.includes(id));
   assert(!missing.length, "Elements referenced by the script exist: missing " + missing.join(", "));
-  const header = "frame,time_seconds,marker_index,type,x,y,x1,y1,x2,y2,radius,r,g,b,a,tag,tag_name,label";
+  const header = "frame,time_seconds,marker_index,type,x,y,x1,y1,x2,y2,radius,r,g,b,a,tag,tag_name,label,source_file,source_frame,source_time_seconds";
   assert(scripts[0].includes(`'${header}'`), "CSV export header");
   assert(html.includes('name="description"') && html.includes('name="keywords"'), "Description and keywords meta tags");
   assert(html.trimStart().startsWith("<!--") && html.includes("Programmer Reference Summary"), "Programmer Reference Summary comment");
