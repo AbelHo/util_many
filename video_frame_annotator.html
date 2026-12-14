@@ -8,15 +8,21 @@ no dependencies.
 Key Features:
 - Load a video with the file picker or drag & drop anywhere on the page (annotation JSON/CSV
   files can be dropped too, together with the video or on their own).
-- Join several video files into one seamless timeline: pick several files at once (natural
-  name order), "Add clips" or drop more videos to append. Playback runs from clip to clip
+- Join several video files into one seamless timeline: pick or drop several files and arrange
+  them in the "Arrange videos" pop-up (#clipOrderDialog: drag, up/down, leave out, sort by name;
+  Concatenate keeps current clips and markers, Replace starts fresh). Playback runs from clip to clip
   without stopping; every clip keeps its own FPS and size. The Clips list reorders and removes
   clips. Exports keep both the full-timeline frame/time and the source file, frame and time.
 - FPS is read from MP4/MOV (stts), WebM/MKV or AVI timing metadata when possible; otherwise it
   is sampled from decoded frame presentation timestamps. User override and VFR warnings.
 - Frame navigation: Prev/Next (configurable step, Shift = 10 steps), first/last frame, go to
   frame, scrub slider, marker timeline (hover for counts, click to seek), previous/next
-  annotated frame ([ and ]), mouse-wheel stepping, playback speed 0.1x-4x.
+  annotated frame ([ and ]), mouse-wheel stepping, playback speed 0.1x-4x. The slider and
+  marker timeline sit right above the video.
+- Volume 0-400%: above 100% each clip is routed through Web Audio (per-clip gain so only the
+  clip on screen is heard, master gain, then a limiter); falls back to 100% without Web Audio.
+- The "This frame" list reuses its rows and refreshes only when the frame, the markers or the
+  selection change (live while a marker is dragged).
 - Modes: Select/Edit, Point, Bounding Box, Circle, Square, Triangle. In Select mode click a
   marker to select it, drag to move it, drag its handles to resize it, drag empty space to pan
   a zoomed view. Shift+click removes the nearest marker in any mode.
@@ -126,6 +132,8 @@ Maintenance Notes:
     .point-item { padding:3px 4px; border-radius:3px; cursor:pointer; display:flex; gap:6px; align-items:center; }
     .point-item:hover { background:#eef4fa; }
     .point-item.selected, tr.selected { background:#dbeaf7; }
+    #pointsList [hidden] { display:none !important; }
+    .points-title { font-weight:600; margin-bottom:4px; }
     .tableWrap { max-height:320px; overflow:auto; border:1px solid #e0e5eb; }
     table { border-collapse:collapse; width:100%; font-size:12px; }
     th, td { padding:4px 6px; text-align:left; border-bottom:1px solid #e6eaee; vertical-align:top; overflow-wrap:anywhere; }
@@ -148,6 +156,19 @@ Maintenance Notes:
     #helpDialog table td:first-child { white-space:nowrap; }
     .hidden { display:none !important; }
     .clip-panel { margin:4px 0 8px; }
+    .timeline-row { margin:4px 0 6px; }
+    #clipOrderDialog { width:min(94vw,760px); max-width:760px; max-height:88vh; overflow:auto; }
+    #clipOrderList { display:flex; flex-direction:column; gap:6px; max-height:51vh; overflow:auto; margin:10px 0; }
+    .clip-order-row { display:grid; grid-template-columns:22px minmax(0,1fr) auto; align-items:center; gap:8px; border:1px solid #d1dce5; background:#f5f8fb; border-radius:5px; padding:6px; cursor:grab; }
+    .clip-order-row.dragging { opacity:.5; }
+    .clip-order-row:focus-within { border-color:#3984c1; }
+    .clip-order-row strong { display:block; overflow-wrap:anywhere; }
+    .clip-order-row .hint { display:block; margin:3px 0; }
+    .clip-order-bar { height:10px; min-width:4px; max-width:100%; border-radius:2px; background:linear-gradient(90deg,#85b5da,#3d80b4); }
+    .clip-order-actions-row { display:flex; gap:3px; }
+    .clip-order-actions-row button { padding:3px 7px; min-width:27px; }
+    #clipOrderWarning:empty { display:none; }
+    #clipOrderWarning { color:#8a5a00; }
     .clip-list { margin:4px 0 0; padding-left:22px; max-height:150px; overflow:auto; }
     .clip-list li { padding:2px 0; }
     .clip-list li.active .clip-name { font-weight:600; background:#e3eef8; }
@@ -163,11 +184,11 @@ Maintenance Notes:
 
   <section class="panel" aria-label="Video and playback">
     <div class="row">
-      <label title="Choose one video, or several to join into one timeline (in name order)">Video <input id="fileInput" type="file" multiple accept="video/*,.mkv,.avi,.mov,.mxf,.wmv,.flv,.mts,.m2ts,.ts,.vob" /></label>
-      <label title="Add more videos to the end of the timeline">Add clips <input id="addClipsInput" type="file" multiple accept="video/*,.mkv,.avi,.mov,.mxf,.wmv,.flv,.mts,.m2ts,.ts,.vob" /></label>
+      <label title="Choose one video, or several to join into one timeline; you can arrange their order before they load">Video <input id="fileInput" type="file" multiple accept="video/*,.mkv,.avi,.mov,.mxf,.wmv,.flv,.mts,.m2ts,.ts,.vob" /></label>
       <label title="Detected FPS (editable)"><strong>FPS</strong> <input id="fpsInput" type="number" min="0.1" max="1000" step="any" style="width:100px"> <span id="fpsWarn" role="status" aria-live="polite" style="visibility:hidden;" title="FPS detection status"></span></label>
       <label title="How many frames Prev/Next, arrow keys and the mouse wheel move">Step <input id="frameStepInput" type="number" value="1" min="1" style="width:64px"> frames</label>
       <label>Speed <select id="speedSelect" title="Playback speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+      <label title="Playback volume. Above 100% amplifies quiet videos (a limiter keeps loud parts from distorting).">Volume <input id="volumeInput" type="range" min="0" max="400" step="5" value="100" style="width:110px" aria-label="Playback volume"> <span id="volumeLabel" style="min-width:3.2em">100%</span></label>
       <span id="videoInfo" class="hint grow">No video loaded.</span>
       <button id="helpBtn" title="Keyboard and mouse shortcuts (?)">Shortcuts ?</button>
     </div>
@@ -189,16 +210,6 @@ Maintenance Notes:
       <button id="gotoFrameBtn">Go</button>
       <label><strong>Frame</strong> <span id="frameIndex">0</span> / <span id="frameCount">0</span></label>
       <label><strong>Time</strong> <span id="currentTime">0:00.000</span> / <span id="totalTime">0:00.000</span></label>
-    </div>
-    <div class="row">
-      <div class="scrub-stack">
-        <input id="scrubSlider" type="range" min="0" value="0" step="1" disabled aria-label="Scrub frames">
-        <div class="timeline-track" id="timelineTrack">
-          <canvas id="markerTimeline" width="1" height="18" role="img" aria-label="Marker timeline. Hover for frame, time and color counts; click to seek."></canvas>
-          <div id="timelineCursor" aria-hidden="true"></div>
-          <div id="timelineTip" role="tooltip"></div>
-        </div>
-      </div>
     </div>
     <div id="status" role="status" aria-live="polite">Choose or drop a video to begin.</div>
   </section>
@@ -228,6 +239,16 @@ Maintenance Notes:
         </div>
       </section>
 
+      <div class="row timeline-row">
+        <div class="scrub-stack">
+          <input id="scrubSlider" type="range" min="0" value="0" step="1" disabled aria-label="Scrub frames">
+          <div class="timeline-track" id="timelineTrack">
+            <canvas id="markerTimeline" width="1" height="18" role="img" aria-label="Marker timeline. Hover for frame, time and color counts; click to seek."></canvas>
+            <div id="timelineCursor" aria-hidden="true"></div>
+            <div id="timelineTip" role="tooltip"></div>
+          </div>
+        </div>
+      </div>
       <div id="stage">
         <video id="video" playsinline style="display:none"></video>
         <canvas id="canvas" tabindex="0" aria-label="Video frame annotation surface"></canvas>
@@ -323,6 +344,20 @@ Maintenance Notes:
     </div>
   </dialog>
 
+  <dialog id="clipOrderDialog" aria-labelledby="clipOrderTitle">
+    <h3 id="clipOrderTitle">Arrange videos</h3>
+    <p class="hint">Drag rows or use ↑/↓ to change the playback order. Bar widths show relative length; ✕ leaves a video out (your file is never deleted).</p>
+    <div id="clipOrderSummary" role="status" class="hint"></div>
+    <div id="clipOrderList" aria-label="Videos in timeline order"></div>
+    <p id="clipOrderWarning" class="hint" role="note"></p>
+    <div class="row hint"><button type="button" id="clipOrderSortBtn">Sort by file name</button><span>Starts in file-name order (part2 before part10). Enter = <span id="clipOrderEnterHint">Load</span>; Escape = Cancel</span></div>
+    <div class="row clip-order-actions">
+      <button type="button" id="clipOrderConcatBtn" title="Keep the videos already loaded and add the new ones, in the order shown">Concatenate (keep current)</button>
+      <button type="button" id="clipOrderReplaceBtn" class="primary" title="Use only the new videos, in the order shown">Replace (use new files)</button>
+      <button type="button" id="clipOrderCancelBtn">Cancel</button>
+    </div>
+  </dialog>
+
   <dialog id="helpDialog" aria-labelledby="helpTitle">
     <h3 id="helpTitle">Keyboard and mouse shortcuts</h3>
     <table>
@@ -350,7 +385,8 @@ Maintenance Notes:
   'use strict';
   // Standalone video frame annotator. See the Programmer Reference Summary at the top.
   const $ = id => document.getElementById(id);
-  const fileInput = $('fileInput'), addClipsInput = $('addClipsInput');
+  const fileInput = $('fileInput');
+  const volumeInput = $('volumeInput'), volumeLabel = $('volumeLabel'), clipOrderDialog = $('clipOrderDialog');
   const clipPanel = $('clipPanel'), clipList = $('clipList');
   let video = $('video');            // the active clip's <video> element
   const placeholderVideo = video;
@@ -1098,24 +1134,21 @@ Maintenance Notes:
   }
 
   // ---------------------------------------------------------------- frame-dependent UI
-  let lastUiFrame = -1, lastUiVersion = -1, lastUiTime = '', lastListAt = 0;
+  let lastUiFrame = -1, lastUiVersion = -1, lastUiTime = '', lastUiSel = null;
+  // Called on every drawn frame. Cheap labels always update; the "This frame" list and the
+  // buttons update whenever the frame, the markers or the selection change (also during
+  // playback), and live while a marker is being dragged or resized.
   function updateFrameUI(force) {
     const frame = getCurrentFrameIndex();
-    const n = totalFrames();
     const shownTime = playing && activeSeg ? activeSeg.startTime + (video.currentTime || 0) : timeOfFrame(frame);
     const timeText = formatTime(shownTime);
     if (timeText !== lastUiTime) { currentTimeLabel.textContent = timeText; lastUiTime = timeText; }
-    if (!force && frame === lastUiFrame && version === lastUiVersion) return;
-    // During playback only refresh the lists a few times per second to keep playback smooth.
-    if (!force && playing && performance.now() - lastListAt < 200) {
-      frameIndexLabel.textContent = frame;
-      if (!isScrubbing) scrubSlider.value = String(frame);
-      updateTimelineCursor();
-      return;
-    }
-    lastListAt = performance.now();
+    const sel = selection ? selection.marker : null;
+    const live = drag && (drag.kind === 'move' || drag.kind === 'resize');
+    if (!force && !live && frame === lastUiFrame && version === lastUiVersion && sel === lastUiSel) return;
     const frameChanged = frame !== lastUiFrame;
-    lastUiFrame = frame; lastUiVersion = version;
+    lastUiFrame = frame; lastUiVersion = version; lastUiSel = sel;
+    const n = totalFrames();
     frameIndexLabel.textContent = frame;
     frameCountLabel.textContent = n;
     totalTimeLabel.textContent = formatTime(totalDuration());
@@ -1126,56 +1159,78 @@ Maintenance Notes:
     updateTimelineCursor();
     const arr = markers[frame] || [];
     markerCountLabel.textContent = arr.length;
-    if (frameChanged && selection && selection.frame !== frame) { selection = null; renderEditor(); }
+    if (frameChanged && selection && selection.frame !== frame) { selection = null; lastUiSel = null; renderEditor(); }
     renderPointsList(frame, arr);
-    prevMarkedBtn.disabled = prevMarkedFrame(frame) === null;
+    const pf = prevMarkedFrame(frame);
+    prevMarkedBtn.disabled = pf === null;
     nextMarkedBtn.disabled = nextMarkedFrame(frame) === null;
-    copyPrevBtn.disabled = prevMarkedFrame(frame) === null;
+    copyPrevBtn.disabled = pf === null;
     clearFrameBtn.disabled = !arr.length;
     if (tableThisFrame.checked && frameChanged) scheduleTable();
   }
 
+  // "This frame" list. Rows are reused and only changed text is written, so it can follow
+  // playback frame by frame and a marker while it is dragged.
+  const POINTS_MAX = 300;
+  let pointsBuilt = false, pointsTitle = null, pointsNote = null, pointsRows = null, pointsMore = null;
+  let pointsFrame = 0, pointsArr = [];
+  function setText(el, t) { if (el.textContent !== t) el.textContent = t; }
   function renderPointsList(frame, arr) {
-    pointsList.replaceChildren();
-    if (!videoW() && !sortedFrames().length) { pointsList.textContent = 'No frame loaded.'; return; }
-    const title = document.createElement('div');
-    title.style.fontWeight = '600';
-    title.style.marginBottom = '4px';
-    title.textContent = 'Frame ' + frame + ' · ' + arr.length + ' marker(s)';
-    pointsList.appendChild(title);
-    if (!arr.length) {
-      const note = document.createElement('div');
-      note.className = 'hint';
-      note.textContent = 'No markers on this frame.';
-      pointsList.appendChild(note);
+    pointsFrame = frame; pointsArr = arr;
+    if (!videoW() && !sortedFrames().length) {
+      if (pointsBuilt || !pointsList.textContent) { pointsList.replaceChildren(); pointsList.textContent = 'No frame loaded.'; pointsBuilt = false; }
       return;
     }
-    const max = Math.min(arr.length, 300);
-    for (let i = 0; i < max; i++) {
-      const m = arr[i];
+    if (!pointsBuilt) {
+      pointsList.replaceChildren();
+      pointsTitle = document.createElement('div');
+      pointsTitle.className = 'points-title';
+      pointsNote = document.createElement('div');
+      pointsNote.className = 'hint';
+      pointsNote.textContent = 'No markers on this frame.';
+      pointsRows = document.createElement('div');
+      pointsMore = document.createElement('div');
+      pointsMore.className = 'hint';
+      pointsList.append(pointsTitle, pointsNote, pointsRows, pointsMore);
+      pointsBuilt = true;
+    }
+    setText(pointsTitle, 'Frame ' + frame + ' · ' + arr.length + ' marker(s)');
+    pointsNote.hidden = arr.length > 0;
+    const max = Math.min(arr.length, POINTS_MAX);
+    while (pointsRows.children.length < max) {
       const d = document.createElement('div');
-      d.className = 'point-item' + (selection && selection.marker === m ? ' selected' : '');
       const sw = document.createElement('span');
       sw.className = 'swatch';
+      d.append(sw, document.createElement('span'));
+      pointsRows.appendChild(d);
+    }
+    const rows = pointsRows.children;
+    for (let i = 0; i < rows.length; i++) {
+      const d = rows[i];
+      if (i >= max) { d.hidden = true; continue; }
+      const m = arr[i];
+      d.hidden = false;
+      d.dataset.index = String(i);
+      const cls = 'point-item' + (selection && selection.marker === m ? ' selected' : '');
+      if (d.className !== cls) d.className = cls;
       const col = colorOf(m);
-      sw.style.background = `rgba(${col.r},${col.g},${col.b},${col.a})`;
-      const text = document.createElement('span');
+      const bg = `rgba(${col.r},${col.g},${col.b},${col.a})`;
+      if (d.firstChild.dataset.bg !== bg) { d.firstChild.style.background = bg; d.firstChild.dataset.bg = bg; }
       let s = `${i + 1}: ${TYPE_NAMES[typeOf(m)] || typeOf(m)} ${describeGeom(m)}`;
       if (m.tag) s += ` [${m.tag}: ${tagDisplayName(m.tag)}]`;
       if (m.label) s += ` · ${m.label}`;
       if (isHidden(m)) s += ' (hidden)';
-      text.textContent = s;
-      d.append(sw, text);
-      d.addEventListener('click', () => selectMarker(frame, m));
-      pointsList.appendChild(d);
+      setText(d.lastChild, s);
     }
-    if (arr.length > max) {
-      const more = document.createElement('div');
-      more.className = 'hint';
-      more.textContent = `+${arr.length - max} more (see the table)`;
-      pointsList.appendChild(more);
-    }
+    pointsMore.hidden = arr.length <= max;
+    if (arr.length > max) setText(pointsMore, `+${arr.length - max} more (see the table)`);
   }
+  pointsList.addEventListener('click', e => {
+    const row = e.target.closest && e.target.closest('.point-item');
+    if (!row || !pointsList.contains(row)) return;
+    const m = pointsArr[Number(row.dataset.index)];
+    if (m) selectMarker(pointsFrame, m);
+  });
 
   // ---------------------------------------------------------------- marker timeline
   // Aggregate markers only when annotations, geometry, FPS or duration change.
@@ -1601,6 +1656,7 @@ async function inspectVideoFPS(file) {
   const VIDEO_NAME_RE = /\.(mp4|mov|m4v|3gp|3g2|avi|webm|mkv|ogv|mpeg|mpg|ts|mts|m2t|m2ts|mxf|wmv|flv|vob)$/i;
   const isVideoFile = file => Boolean(file) && ((file.type || '').startsWith('video/') || VIDEO_NAME_RE.test(file.name || ''));
   const naturalCompare = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+  const compareFiles = (a, b) => naturalCompare(a.name, b.name) || (a.lastModified || 0) - (b.lastModified || 0);
   const fpsQueue = [];
   let fpsQueueBusy = false;
 
@@ -1752,6 +1808,7 @@ async function inspectVideoFPS(file) {
     placeholderVideo.parentNode.appendChild(el);
     const seg = { key, name: file.name, file, el, url: URL.createObjectURL(file), fpsUser: null, fpsDetected: null, fpsInfo: null, fpsPending: true, probing: false, startFrame: 0, frames: 0, startTime: 0 };
     attachClipEvents(seg);
+    setupSegmentAudio(seg);
     el.src = seg.url;
     el.load();
     return seg;
@@ -1775,6 +1832,7 @@ async function inspectVideoFPS(file) {
     activeSeg = seg;
     video = seg.el;
     video.playbackRate = Number(speedSelect.value) || 1;
+    updateSegmentGains();
     seekTargetFrame = null; pendingSeekTime = null; mediaTimeHint = null;
     const sizeChanged = !prev || prev.el.videoWidth !== video.videoWidth || prev.el.videoHeight !== video.videoHeight;
     if (sizeChanged && video.videoWidth) { resetZoom(); layoutCanvas(true); }
@@ -1843,9 +1901,11 @@ async function inspectVideoFPS(file) {
         if (loadId !== fpsLoadSequence || !segments.includes(seg)) continue;
         if (!found) {
           seg.probing = true;
+          updateSegmentGains();
           try { found = await probeDecodedFPS(loadId, seg.el); } catch (_) { found = null; }
           finally {
             seg.probing = false;
+            updateSegmentGains();
             // A probe interrupted by the user may leave a background clip running.
             if (seg.el !== video && !seg.el.paused) { seg.el.pause(); seg.el.muted = false; }
           }
@@ -1868,7 +1928,7 @@ async function inspectVideoFPS(file) {
   function loadVideoFiles(fileList, opts) {
     const files = Array.from(fileList || []).filter(Boolean);
     if (!files.length) return;
-    files.sort((a, b) => naturalCompare(a.name, b.name));
+    if (!(opts && opts.keepOrder)) files.sort(compareFiles);
     const append = Boolean(opts && opts.append) && segments.length > 0;
     if (!append) {
       if (activeSeg && !video.paused) video.pause();
@@ -1907,11 +1967,290 @@ async function inspectVideoFPS(file) {
   // Kept for scripts that load one file.
   function loadVideoFile(file) { if (file) loadVideoFiles([file]); }
 
-  fileInput.addEventListener('change', e => { loadVideoFiles(e.target.files); });
-  addClipsInput.addEventListener('change', e => {
-    loadVideoFiles(e.target.files, { append: true });
-    addClipsInput.value = '';
+  fileInput.addEventListener('change', () => {
+    const files = Array.from(fileInput.files || []);
+    fileInput.value = '';
+    chooseVideoFiles(files);
   });
+
+  // ---------------------------------------------------------------- volume, with amplification
+  // Up to 100% the video elements' own volume is used. Above 100% the clips are routed through
+  // Web Audio: each clip has its own gain (only the clip on screen is heard), then a master gain
+  // and a limiter so amplified peaks do not clip harshly.
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  let audioCtx = null, masterGain = null;
+  const VOLUME_KEY = 'video-frame-annotator-volume';
+  function volumeValue() { const v = Number(volumeInput.value) / 100; return Number.isFinite(v) ? clamp(v, 0, 4) : 1; }
+  function ensureAudioGraph() {
+    if (audioCtx) return true;
+    if (!AudioCtor) return false;
+    try {
+      audioCtx = new AudioCtor();
+      masterGain = audioCtx.createGain();
+      const limiter = audioCtx.createDynamicsCompressor();
+      limiter.threshold.value = -1; limiter.knee.value = 0; limiter.ratio.value = 20;
+      limiter.attack.value = 0.003; limiter.release.value = 0.1;
+      masterGain.connect(limiter);
+      limiter.connect(audioCtx.destination);
+    } catch (_) { audioCtx = null; masterGain = null; return false; }
+    for (const seg of segments) setupSegmentAudio(seg);
+    return true;
+  }
+  function setupSegmentAudio(seg) {
+    if (audioCtx && !seg.audioGain) {
+      try {
+        seg.audioGain = audioCtx.createGain();
+        audioCtx.createMediaElementSource(seg.el).connect(seg.audioGain);
+        seg.audioGain.connect(masterGain);
+      } catch (_) { seg.audioGain = null; }
+    }
+    seg.el.volume = audioCtx ? 1 : Math.min(1, volumeValue());
+    updateSegmentGains();
+  }
+  function updateSegmentGains() {
+    if (!audioCtx) return;
+    for (const seg of segments) if (seg.audioGain) seg.audioGain.gain.value = seg === activeSeg && !seg.probing ? 1 : 0;
+  }
+  function resumeAudio() { if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {}); }
+  function applyVolume(save) {
+    const v = volumeValue();
+    volumeLabel.textContent = Math.round(v * 100) + '%';
+    if (v > 1 && !ensureAudioGraph()) volumeInput.title = 'This browser cannot amplify above 100%, so 100% is used.';
+    if (audioCtx) {
+      masterGain.gain.value = v;
+      for (const seg of segments) seg.el.volume = 1;
+      resumeAudio();
+    } else for (const seg of segments) seg.el.volume = Math.min(1, v);
+    if (save) { try { window.localStorage.setItem(VOLUME_KEY, String(Math.round(v * 100))); } catch (_) { /* storage unavailable */ } }
+  }
+  volumeInput.addEventListener('input', () => applyVolume(true));
+  volumeInput.addEventListener('dblclick', () => { volumeInput.value = '100'; applyVolume(true); });
+  try {
+    const saved = Number(window.localStorage.getItem(VOLUME_KEY));
+    if (saved && saved >= 0 && saved <= 400) volumeInput.value = String(saved);
+  } catch (_) { /* storage unavailable */ }
+  volumeLabel.textContent = Math.round(volumeValue() * 100) + '%';
+
+  // ---------------------------------------------------------------- arranging videos before loading
+  // Several videos (or more videos while some are loaded) open the "Arrange videos" dialog:
+  // reorder by drag or ↑/↓, leave videos out, then Concatenate (keep current) or Replace.
+  function probeVideoMeta(file) {
+    return new Promise(resolve => {
+      const el = document.createElement('video');
+      const url = URL.createObjectURL(file);
+      let done = false;
+      const finish = meta => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        el.removeAttribute('src');
+        try { el.load(); } catch (_) { /* ignore */ }
+        URL.revokeObjectURL(url);
+        resolve(meta);
+      };
+      const timer = setTimeout(() => finish(null), 4000);
+      el.preload = 'metadata';
+      el.muted = true;
+      el.addEventListener('loadedmetadata', () => finish({ duration: Number.isFinite(el.duration) ? el.duration : null, width: el.videoWidth || null, height: el.videoHeight || null }));
+      el.addEventListener('error', () => finish({ error: true }));
+      el.src = url;
+      try { el.load(); } catch (_) { /* ignore */ }
+    });
+  }
+
+  let arranging = false;
+  async function chooseVideoFiles(fileList) {
+    const files = Array.from(fileList || []).filter(isVideoFile);
+    if (!files.length) {
+      if (fileList && fileList.length) setStatus('None of the chosen files look like videos.', 'error');
+      return false;
+    }
+    if (arranging) { setStatus('Finish arranging the videos in the open dialog first.', 'error'); return false; }
+    // One video into an empty annotator opens directly, as before.
+    if (!segments.length && files.length === 1) { loadVideoFiles(files); return true; }
+    if (typeof clipOrderDialog.showModal !== 'function') { loadVideoFiles(files); return true; }
+    arranging = true;
+    try {
+      const rows = segments.map(seg => ({ seg, name: seg.name, size: seg.file.size, current: true,
+        meta: { duration: seg.frames ? seg.frames / estimateFPS(seg) : null, width: seg.el.videoWidth || null, height: seg.el.videoHeight || null } }));
+      files.slice().sort(compareFiles).forEach(file => rows.push({ file, name: file.name, size: file.size, current: false, meta: undefined }));
+      const choice = await arrangeDialog(rows);
+      if (!choice) { setStatus('Cancelled. The timeline is unchanged.'); return false; }
+      if (choice.mode === 'replace') {
+        const chosen = choice.rows.filter(r => !r.current).map(r => r.file);
+        if (!chosen.length) return false;
+        loadVideoFiles(chosen, { keepOrder: true });
+      } else arrangeClips(choice.rows);
+      return true;
+    } finally {
+      arranging = false;
+    }
+  }
+
+  function arrangeDialog(rows) {
+    const list = $('clipOrderList');
+    const hasCurrent = rows.some(r => r.current);
+    let dragging = null, closed = false;
+    const fmtMiB = b => (b / 1048576).toFixed(b < 10485760 ? 2 : 1) + ' MiB';
+    const render = () => {
+      list.replaceChildren();
+      const known = rows.map(r => (r.meta && r.meta.duration) || 0);
+      const longest = Math.max(1e-9, ...known);
+      const total = known.reduce((a, b) => a + b, 0);
+      const newRows = rows.filter(r => !r.current);
+      $('clipOrderSummary').textContent = `${rows.length} video(s) · ${formatTime(total)} total${rows.some(r => r.meta === undefined) ? ' so far' : ''} · ${fmtMiB(rows.reduce((a, r) => a + (r.size || 0), 0))}`;
+      const sizes = new Set(rows.filter(r => r.meta && r.meta.width).map(r => r.meta.width + '×' + r.meta.height));
+      $('clipOrderWarning').textContent = sizes.size > 1 ? 'These videos have different picture sizes. That works: each clip keeps its own size, and marker coordinates are in that clip\'s own pixels.' : '';
+      $('clipOrderConcatBtn').hidden = !hasCurrent;
+      $('clipOrderConcatBtn').disabled = !rows.length;
+      $('clipOrderReplaceBtn').disabled = !newRows.length;
+      $('clipOrderReplaceBtn').textContent = hasCurrent ? 'Replace (use new files)' : 'Load in this order';
+      $('clipOrderEnterHint').textContent = hasCurrent ? 'Replace' : 'Load';
+      rows.forEach((row, i) => {
+        const div = document.createElement('div');
+        div.className = 'clip-order-row';
+        div.draggable = true;
+        const grip = document.createElement('span');
+        grip.textContent = '⠿';
+        grip.title = 'Drag to reorder';
+        grip.setAttribute('aria-hidden', 'true');
+        const info = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = (i + 1) + '. ' + row.name;
+        const desc = document.createElement('span');
+        desc.className = 'hint';
+        const m = row.meta;
+        const bits = [row.current ? 'Current' : 'New'];
+        if (m === undefined) bits.push('reading length…');
+        else if (!m || m.error) bits.push(m && m.error ? 'this browser cannot decode it' : 'length unknown');
+        else {
+          if (m.duration) bits.push(formatTime(m.duration));
+          if (m.width) bits.push(m.width + '×' + m.height);
+        }
+        bits.push(fmtMiB(row.size || 0));
+        desc.textContent = bits.join(' · ');
+        const bar = document.createElement('div');
+        bar.className = 'clip-order-bar';
+        bar.style.width = (m && m.duration ? Math.max(0.4, m.duration / longest * 100) : 0.4) + '%';
+        if (m && m.duration && total) bar.title = (m.duration / total * 100).toFixed(1) + '% of the timeline';
+        info.append(title, desc, bar);
+        const actions = document.createElement('div');
+        actions.className = 'clip-order-actions-row';
+        for (const [glyph, label, fn, disabled] of [
+          ['↑', 'Move up', () => { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; render(); }, i === 0],
+          ['↓', 'Move down', () => { [rows[i], rows[i + 1]] = [rows[i + 1], rows[i]]; render(); }, i === rows.length - 1],
+          ['✕', row.current ? 'Remove from the timeline' : 'Leave out', () => { rows.splice(i, 1); render(); }, false]]) {
+          const b = document.createElement('button');
+          b.type = 'button'; b.textContent = glyph; b.title = label; b.disabled = disabled;
+          b.setAttribute('aria-label', label + ': ' + row.name);
+          b.addEventListener('click', fn);
+          actions.appendChild(b);
+        }
+        div.append(grip, info, actions);
+        div.addEventListener('dragstart', e => { dragging = row; div.classList.add('dragging'); if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', row.name); } });
+        div.addEventListener('dragend', () => { dragging = null; div.classList.remove('dragging'); });
+        div.addEventListener('dragover', e => { if (!dragging) return; e.preventDefault(); e.stopPropagation(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'; });
+        div.addEventListener('drop', e => {
+          if (!dragging) return;
+          e.preventDefault(); e.stopPropagation();
+          const from = rows.indexOf(dragging), to = rows.indexOf(row);
+          if (from >= 0 && to >= 0 && from !== to) { rows.splice(from, 1); rows.splice(to, 0, dragging); }
+          dragging = null;
+          render();
+        });
+        list.appendChild(div);
+      });
+    };
+    render();
+    // Fill in lengths and sizes as they are read, without holding the dialog up.
+    rows.filter(r => r.meta === undefined).forEach(r => probeVideoMeta(r.file).then(meta => { r.meta = meta; if (!closed) render(); }));
+    setStatus(hasCurrent ? 'Arrange the videos, then choose Concatenate, Replace or Cancel.' : 'Arrange the videos, then choose Load in this order.');
+    return new Promise(resolve => {
+      const finish = mode => { cleanup(); resolve(mode ? { mode, rows } : null); };
+      const concat = () => finish('concat'), replace = () => finish('replace'), cancel = () => finish(null);
+      const sort = () => {
+        const cur = rows.filter(r => r.current), fresh = rows.filter(r => !r.current);
+        fresh.sort((a, b) => compareFiles(a.file, b.file));
+        rows.splice(0, rows.length, ...cur, ...fresh);
+        render();
+      };
+      const onCancel = e => { e.preventDefault(); cancel(); };
+      const onKey = e => {
+        if (e.key !== 'Enter' || e.isComposing) return;
+        if (e.target && e.target.tagName === 'BUTTON' && e.target !== $('clipOrderReplaceBtn')) return;
+        e.preventDefault(); e.stopPropagation();
+        if (!$('clipOrderReplaceBtn').disabled) replace();
+      };
+      function cleanup() {
+        closed = true;
+        $('clipOrderConcatBtn').removeEventListener('click', concat);
+        $('clipOrderReplaceBtn').removeEventListener('click', replace);
+        $('clipOrderCancelBtn').removeEventListener('click', cancel);
+        $('clipOrderSortBtn').removeEventListener('click', sort);
+        clipOrderDialog.removeEventListener('cancel', onCancel);
+        clipOrderDialog.removeEventListener('keydown', onKey);
+        if (clipOrderDialog.open) clipOrderDialog.close();
+      }
+      $('clipOrderConcatBtn').addEventListener('click', concat);
+      $('clipOrderReplaceBtn').addEventListener('click', replace);
+      $('clipOrderCancelBtn').addEventListener('click', cancel);
+      $('clipOrderSortBtn').addEventListener('click', sort);
+      clipOrderDialog.addEventListener('cancel', onCancel);
+      clipOrderDialog.addEventListener('keydown', onKey);
+      clipOrderDialog.showModal();
+      $('clipOrderReplaceBtn').focus();
+    });
+  }
+
+  // Apply a Concatenate choice: current clips may be reordered or left out, new ones inserted.
+  function arrangeClips(rows) {
+    const keep = new Set(rows.filter(r => r.current).map(r => r.seg));
+    const removed = segments.filter(s => !keep.has(s));
+    let inRemoved = 0;
+    for (const f of Object.keys(markers)) {
+      const n = Number(f);
+      if (removed.some(s => n >= s.startFrame && n < s.startFrame + s.frames)) inRemoved += markers[f].length;
+    }
+    if (inRemoved && !confirm(`${removed.length} video(s) will leave the timeline, with ${inRemoved} marker(s) on them. Delete those markers and continue? Undo history will be cleared.`)) {
+      setStatus('Cancelled. The timeline is unchanged.');
+      return;
+    }
+    const old = segments.map(s => ({ key: s.key, startFrame: s.startFrame, frames: s.frames, pending: removed.includes(s) ? false : s.fpsPending }));
+    const src = activeSeg && !removed.includes(activeSeg) ? sourceOf(getCurrentFrameIndex()) : null;
+    if (activeSeg && !video.paused) video.pause();
+    const added = [];
+    const next = rows.map(r => { if (r.current) return r.seg; const seg = createSegment(r.file); added.push(seg); return seg; });
+    segments.splice(0, segments.length, ...next);
+    computeLayout();
+    const res = remapFrameMap(markers, old, { dropMissing: true });
+    if (res.moved || res.dropped || res.clamped) {
+      for (const k of Object.keys(markers)) delete markers[k];
+      for (const k of Object.keys(res.map)) markers[k] = res.map[k];
+      clearHistory();
+      selection = null; renderEditor();
+      markersChanged();
+    }
+    for (const s of removed) disposeSegment(s);
+    if (!segments.length) {
+      activeSeg = null; video = placeholderVideo; uploadedFilename = null; draftKey = null;
+      playing = false; playPauseBtn.textContent = 'Play';
+      layoutCanvas(true);
+      refreshFPSField(); updateVideoInfo(); updateFrameUI(true); renderClipList(); scheduleTimeline(); requestRender();
+      setStatus('No videos are loaded now.');
+      return;
+    }
+    uploadedFilename = segments[0].name;
+    if (!segments.includes(activeSeg)) { activeSeg = null; activateSegment(segments[0]); if (segments[0].frames) seekToFrame(0); }
+    else if (src && src.seg && src.seg.frames) seekToFrame(src.seg.startFrame + src.frame);
+    draftKey = segments.length === 1 ? segments[0].key : segments.map(s => s.key).join('||');
+    if (added.length) checkDraft(draftKey); else scheduleDraftSave();
+    relayout();
+    for (const seg of added) queueFpsDetection(seg);
+    const bits = [`The timeline now has ${segments.length} video(s)`];
+    if (added.length) bits.push(`${added.length} added`);
+    if (removed.length) bits.push(`${removed.length} removed${res.dropped ? ` with ${res.dropped} marker(s)` : ''}`);
+    setStatus(bits.join(', ') + '.' + (res.moved || res.dropped ? ' Undo history was cleared because frame numbers changed.' : ''), 'ok');
+  }
 
   // ---------------------------------------------------------------- clip list
   function moveClip(i, dir) {
@@ -2055,6 +2394,7 @@ async function inspectVideoFPS(file) {
   function togglePlay() {
     if (!activeSeg || video.readyState < 1) return;
     if (video.paused) {
+      resumeAudio();
       const n = totalFrames();
       // At the very end of the timeline, start again from the first clip.
       if (n && getCurrentFrameIndex() >= n - 1 && (video.ended || !nextSegment(activeSeg))) {
@@ -3049,16 +3389,8 @@ async function inspectVideoFPS(file) {
     if (!files.length) return;
     const videoFiles = files.filter(isVideoFile);
     if (videoFiles.length) {
-      // Dropping onto an empty page starts a timeline; dropping more adds clips to its end.
-      const append = segments.length > 0;
-      if (!append) {
-        try {
-          const transfer = new DataTransfer();
-          videoFiles.forEach(f => transfer.items.add(f));
-          fileInput.files = transfer.files;
-        } catch (_) { /* Some browsers disallow programmatic file-picker updates. */ }
-      }
-      loadVideoFiles(videoFiles, { append });
+      // Several videos, or videos dropped while some are loaded, open the Arrange dialog.
+      chooseVideoFiles(videoFiles);
     }
     const annoFiles = files.filter(file => /\.(json|csv)$/i.test(file.name) || /json|csv/.test(file.type));
     if (annoFiles.length) importAnnotationFiles(annoFiles);
@@ -3309,7 +3641,7 @@ async function inspectVideoFPS(file) {
   let heldKeyCode = null;
 
   document.addEventListener('keydown', e => {
-    if (importDialog.open || helpDialog.open) return;
+    if (document.querySelector('dialog[open]')) return;
     if (isTypingTarget(e.target)) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key;
@@ -3401,7 +3733,7 @@ async function inspectVideoFPS(file) {
     select: selectMarker, undo: performUndo, redo: performRedo,
     buildCsv, buildJson, parseCsv,
     importText(text, name, replace) { return applyImport(parseAnnotationText(text, name || ''), !!replace); },
-    loadVideoFile, loadVideoFiles, render, layoutCanvas, zoomAt, resetZoom,
+    loadVideoFile, loadVideoFiles, chooseVideoFiles, render, layoutCanvas, zoomAt, resetZoom,
     get clips() { return segments.map(sg => ({ name: sg.name, startFrame: sg.startFrame, frames: sg.frames, startTime: sg.startTime, fps: estimateFPS(sg), pending: sg.fpsPending, active: sg === activeSeg })); },
     sourceOf: f => { const s2 = sourceOf(f); return { file: s2.seg ? s2.seg.name : null, frame: s2.frame, time: s2.time }; },
     moveClip, removeClip, timeOfFrame,
@@ -3424,7 +3756,7 @@ async function inspectVideoFPS(file) {
     <div id="teachSection" style="display:none; margin-top:12px; background:#fafafa; border:1px solid #eee; padding:12px;">
       <h3>Quick start</h3>
       <ol>
-        <li>Click "Choose file" next to Video, or drag and drop a video anywhere on the page. Choose several videos at once to join them into one timeline.</li>
+        <li>Click "Choose file" next to Video, or drag and drop a video anywhere on the page. Choose several videos at once to join them into one timeline; a pop-up lets you arrange their order first.</li>
         <li><span style="color:red">Check the FPS indicator. FPS is read from the file's frame timing where possible, or sampled from decoded frames. ⚠ means variable, estimated or unknown FPS; type the right value if frame accuracy matters.</span></li>
         <li>Pick a mode: <strong>Point</strong>, <strong>Bounding Box</strong>, <strong>Circle</strong>, <strong>Square</strong> or <strong>Triangle</strong>, then click or drag on the frame.</li>
         <li>Step through frames with ◀ Prev / Next ▶, the arrow keys, the mouse wheel, the slider or the coloured marker timeline.</li>
@@ -3434,9 +3766,9 @@ async function inspectVideoFPS(file) {
 
       <h3>Detailed instructions</h3>
       <p><strong>Loading a video:</strong> Use the file picker or drop the file. Nothing leaves your computer. Loading another video keeps the current markers, so use Clear All if they belong to the old video.</p>
-      <p><strong>Joining several videos:</strong> Choose several files at once with the Video picker (they are put in name order, so <code>part2</code> comes before <code>part10</code>), use "Add clips" to add more at the end, or drop more videos on the page. They play as one seamless timeline: frame numbers, the slider, the marker timeline and playback run straight across from one clip to the next. The Clips list shows where each clip sits; click a name to jump to it, use ↑ ↓ to change the order, or ✕ to remove a clip (its markers are deleted after you confirm). Each clip keeps its own FPS and picture size; the FPS box shows and edits the clip on screen. When clip lengths or order change, every marker stays on the same frame of its own clip, and undo history is cleared because frame numbers have moved. Hover the marker timeline to see which clip and source frame a block belongs to.</p>
+      <p><strong>Joining several videos:</strong> Choose several files at once with the Video picker, or drop them on the page. The "Arrange videos" pop-up lists them in name order (so <code>part2</code> comes before <code>part10</code>) with each one's length, size and a bar showing its share of the timeline. Drag rows or use ↑ ↓ to set the order, ✕ to leave one out, and "Sort by file name" to start over. When videos are already loaded, the pop-up lists them too: "Concatenate (keep current)" adds the new ones where you placed them and keeps your markers on their own clips, while "Replace (use new files)" starts a fresh timeline with only the new ones. Enter chooses the highlighted button and Escape cancels. The videos play as one seamless timeline: frame numbers, the slider, the marker timeline and playback run straight across from one clip to the next. The Clips list shows where each clip sits; click a name to jump to it, use ↑ ↓ to change the order, or ✕ to remove a clip (its markers are deleted after you confirm). Each clip keeps its own FPS and picture size; the FPS box shows and edits the clip on screen. When clip lengths or order change, every marker stays on the same frame of its own clip, and undo history is cleared because frame numbers have moved. Hover the marker timeline to see which clip and source frame a block belongs to.</p>
       <p><strong>FPS:</strong> A ✓ means the FPS came from reliable timing metadata. ⚠ means it is variable, estimated or unknown (25 is only a fallback). The FPS field can always be edited (press Enter or leave the box to apply it; clear it to go back to the detected value); frame numbers and exported times follow it.</p>
-      <p><strong>Navigating:</strong> "Step" sets how many frames Prev/Next, the arrow keys and the wheel move (Shift+arrow moves 10 steps). ⏮ / ⏭ (Home / End) jump to the first or last frame. "◀ Marked" / "Marked ▶" ([ and ]) jump to the previous or next frame that has markers. Hover the marker timeline to see what is in each block and click it to jump. Space plays and pauses, at the speed you choose.</p>
+      <p><strong>Navigating:</strong> "Step" sets how many frames Prev/Next, the arrow keys and the wheel move (Shift+arrow moves 10 steps). ⏮ / ⏭ (Home / End) jump to the first or last frame. "◀ Marked" / "Marked ▶" ([ and ]) jump to the previous or next frame that has markers. Hover the marker timeline to see what is in each block and click it to jump. Space plays and pauses, at the speed you choose. The slider and marker timeline sit right above the video. Volume goes up to 400%: above 100% quiet videos are amplified, with a limiter so loud parts do not distort (double-click the slider to reset it to 100%).</p>
       <p><strong>Drawing:</strong></p>
       <ul>
         <li><strong>Point:</strong> click.</li>
@@ -3473,7 +3805,7 @@ async function inspectVideoFPS(file) {
         <li>Tags (held key or sticky), free-text labels, per-tag colour, alpha, name, visibility and counts</li>
         <li>Copy/paste between frames, copy previous frame, ghost of the previous annotated frame</li>
         <li>Filterable, paged table of every annotation</li>
-        <li>Marker timeline, jump to previous/next annotated frame, playback speed</li>
+        <li>Marker timeline, jump to previous/next annotated frame, playback speed, volume boost up to 400%</li>
         <li>Full undo/redo, Merge/Replace import, JSON/CSV export, PNG frame export</li>
         <li>Local draft autosave with restore</li>
       </ul>
