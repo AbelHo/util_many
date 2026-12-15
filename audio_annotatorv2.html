@@ -131,6 +131,26 @@ range shown as dB above background); dB readout (hover probe of one FFT frame)
 reverse. Worker render() gathers a dB grid before coloring; FFT plans and the
 spectra cache are keyed by window and padding. Overviews stay Hann/75%/1x, so
 pooled wide views use them regardless of the chosen window/overlap/padding.
+Noise reduction (Audio filter row, off by default) edits the audio itself, after
+the FIR filter, for plots, spectrogram, playback and audio export. Simple mode =
+checkbox: noise learned automatically from the visible section, which alone is
+cleaned; it follows the view (450 ms after navigation settles, at once while
+playing). Settings… opens a non-modal panel: where (visible section / whole
+recording / time range), how the noise is learned (auto percentile, auto adaptive
+window, or a noise-only sample), method (spectral subtraction / Wiener / spectral
+gate), reduction, sensitivity, smoothing, band limits, frame size, removed-noise
+output. Worker: sqrt-Hann STFT at hop n/4 with exact overlap-add, frames aligned to
+absolute hop multiples and gains limited to +/- timeSmooth frames, so any read is
+sample-identical; cached in blocks of 8n. Only whole-recording cleaning changes
+overview keys; moving a section re-renders without pausing playback. Maths:
+tests/audio_annotator_v2/NOISE_REDUCTION.md.
+Export audio… (File row) opens a dialog: whole / visible / selected label / custom
+range; all, shown, mono mix of shown, or one channel; original or processed
+(as shown and heard); same-as-uploaded, WAV 32-bit float/24/16 (TPDF dither),
+FLAC 24/16. A dedicated worker returns a header then 2^18-frame encoded chunks;
+the page streams them to showSaveFilePicker() when available, otherwise folds
+them into a Blob every 64 MiB. Unprocessed WAV channels are copied byte for byte;
+RF64 above 4 GiB; FLAC uses fixed predictors and Rice coding; clipping is counted.
 Source IDs, per-recording offsets and Raven extra fields round-trip in JSON/CSV;
 Audacity TXT and Raven tables omit unsupported tag/color/ID information.
 Double-click plotted label text/geometry to edit in place. Hold left-click 600 ms
@@ -157,11 +177,11 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Standalone browser audio annotation for synchronized native-rate waveforms and spectrograms, reordered virtual WAV/FLAC concatenation, multi-channel labels, native-rate playback, undo/redo, Raven Pro selection-table TXT/TSV import/export with filename and file-offset matching, per-recording Audacity label import and ZIP export, and lossless JSON/CSV annotations with recording-aware remapping.">
-<meta name="keywords" content="audio annotator, Raven Pro selection table, Raven selections TXT, Audacity label ZIP, multi file annotations, audio concatenation, file offset, virtual playlist, WAV, FLAC, spectrogram, waveform, FFT window, zero-padding, auto contrast, background noise removal, viridis, ultrasound, bioacoustics, multi-channel audio labeling, frequency annotation, JSON CSV import export">
+<meta name="description" content="Includes optional spectral noise reduction (automatic or noise-sample, for the visible section, a time range or the whole recording) that also affects playback, and audio export to WAV (16/24-bit, 32-bit float) or FLAC for any time range or channel selection. Standalone browser audio annotation for synchronized native-rate waveforms and spectrograms, reordered virtual WAV/FLAC concatenation, multi-channel labels, native-rate playback, undo/redo, Raven Pro selection-table TXT/TSV import/export with filename and file-offset matching, per-recording Audacity label import and ZIP export, and lossless JSON/CSV annotations with recording-aware remapping.">
+<meta name="keywords" content="noise reduction, spectral subtraction, Wiener filter, spectral gate, denoise audio, audio export, WAV export, FLAC export, FLAC encoder, audio annotator, Raven Pro selection table, Raven selections TXT, Audacity label ZIP, multi file annotations, audio concatenation, file offset, virtual playlist, WAV, FLAC, spectrogram, waveform, FFT window, zero-padding, auto contrast, background noise removal, viridis, ultrasound, bioacoustics, multi-channel audio labeling, frequency annotation, JSON CSV import export">
 <title>Audio Annotator v2</title>
 <style>
-:root{font:14px system-ui,sans-serif;color:#20252b;background:#f7f8fa;color-scheme:light}*{box-sizing:border-box}body{margin:18px auto;padding:0 16px;max-width:1800px}h1{font-size:23px;margin:0 0 6px}h2{font-size:16px;margin:8px 0}p{margin:6px 0}.row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}.grow{flex:1;min-width:120px}.panel{background:white;border:1px solid #d5dbe1;border-radius:5px;padding:10px;margin:10px 0}.hint{font-size:12px;color:#596570}.badge{font-size:12px;padding:3px 7px;background:#e8eef5;border-radius:4px}button,select,input,textarea{font:inherit}textarea{padding:5px 7px;resize:vertical}button,select,input:not([type=range]):not([type=radio]):not([type=checkbox]):not([type=color]){padding:5px 7px}button{cursor:pointer;border:1px solid #b8c2cc;background:#fff;border-radius:4px}button:hover:not(:disabled){background:#edf3f8}button:disabled{opacity:.45;cursor:default}input[type=number]{width:95px}#highPassHz,#lowPassHz{width:110px}#audioFilterInfo.error{color:#a32222}input[type=range]{vertical-align:middle}input[type=color]{width:38px;height:28px;padding:0}label{display:inline-flex;gap:5px;align-items:center}label.stack{display:flex;flex-direction:column;align-items:flex-start}#fileInput{max-width:360px}#status{min-height:22px;white-space:pre-wrap}#status.error{color:#a32222}#status.ok{color:#275b32}#fileInfo{overflow-wrap:anywhere}.plots{min-width:0}.plot{position:relative;width:100%;height:190px;overflow:hidden;border:1px solid #bfc9d1;background:#111b27}.plot.spectral{height:320px;margin-top:8px}.plot canvas{position:absolute;inset:0;width:100%;height:100%;display:block}.plot canvas.overlay{touch-action:none;cursor:crosshair}#scrollSlider,#scrubSlider{flex:1;min-width:160px}#tagInput{width:65px}#labelInput{width:180px}.split{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:12px}.side{min-width:0}.tableWrap{max-height:285px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:12px}th,td{padding:5px;text-align:left;border-bottom:1px solid #e0e5eb;vertical-align:top;overflow-wrap:anywhere}th{position:sticky;top:0;background:#f3f6f8}tr.selected{background:#e5f1ff}td button{padding:2px 5px}#tagsList .row{flex-wrap:nowrap}#tagsList input[type=text]{min-width:0;width:100%}#tagsList input[type=number]{width:55px}#tagFilter{width:100%}#editor input,#editor textarea{width:100%}#editor .row>label{flex:1;min-width:100px}summary{cursor:pointer;font-weight:600}body.dragging{outline:4px dashed #347cb5;outline-offset:-5px}.swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px}kbd{font:12px monospace;border:1px solid #c8cfd6;border-radius:3px;padding:1px 4px}progress{max-width:130px}#frequencyLegend{display:inline-block;width:85px;height:9px;background:linear-gradient(90deg,#080923,#322275,#96377a,#e7834a,#fcf3b0)}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}@media(max-width:1000px){.split{grid-template-columns:1fr}.plot.spectral{height:280px}body{padding:0 8px;margin:10px auto}.side{display:grid;grid-template-columns:1fr 1fr;gap:8px}}@media(max-width:600px){.side{display:block}input[type=range]{max-width:100%}}
+:root{font:14px system-ui,sans-serif;color:#20252b;background:#f7f8fa;color-scheme:light}*{box-sizing:border-box}body{margin:18px auto;padding:0 16px;max-width:1800px}h1{font-size:23px;margin:0 0 6px}h2{font-size:16px;margin:8px 0}p{margin:6px 0}.row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}.grow{flex:1;min-width:120px}.panel{background:white;border:1px solid #d5dbe1;border-radius:5px;padding:10px;margin:10px 0}.hint{font-size:12px;color:#596570}.badge{font-size:12px;padding:3px 7px;background:#e8eef5;border-radius:4px}button,select,input,textarea{font:inherit}textarea{padding:5px 7px;resize:vertical}button,select,input:not([type=range]):not([type=radio]):not([type=checkbox]):not([type=color]){padding:5px 7px}button{cursor:pointer;border:1px solid #b8c2cc;background:#fff;border-radius:4px}button:hover:not(:disabled){background:#edf3f8}button:disabled{opacity:.45;cursor:default}input[type=number]{width:95px}#highPassHz,#lowPassHz{width:110px}#audioFilterInfo.error{color:#a32222}.nr-simple{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;padding-left:10px;border-left:1px solid #d5dbe1}#nrInfo.error,#nrPanelInfo.error,#exSummary.error{color:#a32222}dialog.side-panel{position:fixed;inset:64px 16px auto auto;margin:0;width:min(470px,calc(100vw - 32px));max-height:calc(100vh - 84px);overflow:auto;z-index:30;border:1px solid #b8c2cc;border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:10px 14px}dialog.side-panel h2{margin:0}dialog fieldset{margin:8px 0;border:1px solid #d5dbe1;border-radius:4px}label.choice{display:flex;margin:4px 0}.row.indent{margin:2px 0 6px 24px}#audioExportDialog{width:min(620px,calc(100vw - 32px))}#exProgress{max-width:none;flex:1}input[type=range]{vertical-align:middle}input[type=color]{width:38px;height:28px;padding:0}label{display:inline-flex;gap:5px;align-items:center}label.stack{display:flex;flex-direction:column;align-items:flex-start}#fileInput{max-width:360px}#status{min-height:22px;white-space:pre-wrap}#status.error{color:#a32222}#status.ok{color:#275b32}#fileInfo{overflow-wrap:anywhere}.plots{min-width:0}.plot{position:relative;width:100%;height:190px;overflow:hidden;border:1px solid #bfc9d1;background:#111b27}.plot.spectral{height:320px;margin-top:8px}.plot canvas{position:absolute;inset:0;width:100%;height:100%;display:block}.plot canvas.overlay{touch-action:none;cursor:crosshair}#scrollSlider,#scrubSlider{flex:1;min-width:160px}#tagInput{width:65px}#labelInput{width:180px}.split{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:12px}.side{min-width:0}.tableWrap{max-height:285px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:12px}th,td{padding:5px;text-align:left;border-bottom:1px solid #e0e5eb;vertical-align:top;overflow-wrap:anywhere}th{position:sticky;top:0;background:#f3f6f8}tr.selected{background:#e5f1ff}td button{padding:2px 5px}#tagsList .row{flex-wrap:nowrap}#tagsList input[type=text]{min-width:0;width:100%}#tagsList input[type=number]{width:55px}#tagFilter{width:100%}#editor input,#editor textarea{width:100%}#editor .row>label{flex:1;min-width:100px}summary{cursor:pointer;font-weight:600}body.dragging{outline:4px dashed #347cb5;outline-offset:-5px}.swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px}kbd{font:12px monospace;border:1px solid #c8cfd6;border-radius:3px;padding:1px 4px}progress{max-width:130px}#frequencyLegend{display:inline-block;width:85px;height:9px;background:linear-gradient(90deg,#080923,#322275,#96377a,#e7834a,#fcf3b0)}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}@media(max-width:1000px){.split{grid-template-columns:1fr}.plot.spectral{height:280px}body{padding:0 8px;margin:10px auto}.side{display:grid;grid-template-columns:1fr 1fr;gap:8px}}@media(max-width:600px){.side{display:block}input[type=range]{max-width:100%}}
 
 /* A shared-width vertical plot stack keeps time coordinates pixel-aligned. */
 .plot-stack{display:flex;flex-direction:column;min-width:0}
@@ -286,7 +306,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <body>
 <header><h1>Audio Annotator v2</h1><p class="hint">Local files only · Native-rate analysis · No upload or installation · WAV / RF64 / BW64 / FLAC</p></header>
 <section class="panel" aria-label="File and transport">
-<div class="row"><label>Audio <input id="fileInput" type="file" multiple accept=".wav,.wave,.flac,audio/wav,audio/flac"></label><span class="hint">Choose or drop one or more WAV/FLAC files; recordings can be rearranged before loading.</span></div>
+<div class="row"><label>Audio <input id="fileInput" type="file" multiple accept=".wav,.wave,.flac,audio/wav,audio/flac"></label><span class="hint">Choose or drop one or more WAV/FLAC files; recordings can be rearranged before loading.</span><button type="button" id="exportAudioBtn" disabled title="Save the whole recording, the visible section, a label or any time range as WAV or FLAC">Export audio…</button></div>
 <div id="fileInfo">No audio loaded.</div><div id="status" role="status" aria-live="polite">Choose a recording to begin.</div>
 <div id="audioPartsPanel" hidden><div id="audioParts" class="audio-parts" aria-label="Audio file boundaries"></div><div id="audioPartsInfo" class="hint"></div></div>
 <div class="row"><button id="playPauseBtn" disabled>Play</button><button id="stopBtn" disabled>Stop</button><button id="prevBtn" disabled>◀ Step</button><button id="nextBtn" disabled>Step ▶</button><label>Step (s) <input id="stepInput" type="number" min="0.000001" value="1" step="any"></label><label>Speed <select id="speed"><option>0.01</option><option>0.025</option><option>0.05</option><option>0.1</option><option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option><option>4</option></select>×</label><label>Volume <input id="volume" type="range" min="-60" max="48" value="-12" step="1"><output id="volumeValue">−12 dB</output></label><label><input id="followPlayback" type="checkbox" checked> Follow playback</label></div>
@@ -298,8 +318,8 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <div class="row hint"><span id="channelViewInfo">In Channels: left checkbox shows a waveform, right checkbox shows a spectrogram. Playback mixes channels checked in either column.</span></div>
 <div class="row hint"><label><input id="rememberOverview" type="checkbox"> Remember overviews on this device</label><button id="clearSavedOverviews" disabled>Clear saved overviews</button></div>
 <div id="overviewInfo" class="hint" role="status">Build once for peak-preserving wide views. Detailed zooms still use native samples and FFTs.</div>
-<div class="row" aria-label="Audio frequency filter controls"><strong>Audio filter</strong><label>High-pass cutoff (Hz) <input id="highPassHz" type="number" min="0" step="any" placeholder="Off" aria-label="High-pass cutoff in Hz; blank disables high-pass" disabled></label><label>Low-pass cutoff (Hz) <input id="lowPassHz" type="number" min="0" step="any" placeholder="Off" aria-label="Low-pass cutoff in Hz; blank disables low-pass" disabled></label><span id="audioFilterInfo" class="hint" role="status" aria-live="polite">Off · original audio</span></div>
-<div class="hint">Both blank: no filter. One cutoff: low-pass or high-pass. Both: one band-pass FIR (high-pass cutoff below low-pass). Affects plots, playback and overviews; source audio and annotations stay unchanged.</div>
+<div class="row" aria-label="Audio frequency filter controls"><strong>Audio filter</strong><label>High-pass cutoff (Hz) <input id="highPassHz" type="number" min="0" step="any" placeholder="Off" aria-label="High-pass cutoff in Hz; blank disables high-pass" disabled></label><label>Low-pass cutoff (Hz) <input id="lowPassHz" type="number" min="0" step="any" placeholder="Off" aria-label="Low-pass cutoff in Hz; blank disables low-pass" disabled></label><span id="audioFilterInfo" class="hint" role="status" aria-live="polite">Off · original audio</span><span class="nr-simple"><label title="Reduce steady background noise in the section on screen. The noise level is learned automatically from that section and the cleaning follows the view as you move around."><input id="nrEnabled" type="checkbox" disabled> Noise reduction</label><button type="button" id="nrAdvancedBtn" disabled title="All noise reduction settings: where to clean, how the noise is learned, method and strength">Settings…</button><span id="nrInfo" class="hint" role="status" aria-live="polite">Off</span></span></div>
+<div class="hint">Both blank: no filter. One cutoff: low-pass or high-pass. Both: one band-pass FIR (high-pass cutoff below low-pass). Noise reduction (off by default) learns the background noise automatically and cleans the section on screen; Settings… offers the whole recording, a time range, a noise-only sample and more. Affects plots, playback and audio export; source audio and annotations stay unchanged.</div>
 <div class="row"><label>FFT <select id="fftSize"><option>32</option><option>64</option><option>128</option><option>256</option><option>512</option><option>1024</option><option selected>2048</option><option>4096</option><option>8192</option><option>16384</option></select></label><label>Y-axis scale <select id="frequencyScale" title="Frequency-axis display mapping; annotations remain stored in Hz"><option value="linear" selected>Linear (Hz)</option><option value="log">Logarithmic (octaves)</option><option value="mel">Mel</option><option value="bark">Bark</option><option value="erb">ERB</option><option value="period">Period (1/f)</option></select></label><label>Frequency min (Hz) <input id="displayFreqMin" type="number" min="0" step="any" value="0"></label><label>max (Hz) <input id="displayFreqMax" type="number" min="1" step="any" value="48000"></label><button id="fullBandBtn" disabled>Full Nyquist band</button><label>Floor (dBFS) <input id="dbMin" type="number" min="-180" max="0" value="-100"></label><label>Ceiling <input id="dbMax" type="number" min="-179" max="20" value="0"></label><label>Color <select id="colorMap"><option value="ember">Ember</option><option value="gray">Grayscale</option><option value="ocean">Ocean</option><option value="viridis">Viridis</option><option value="magma">Magma</option><option value="inferno">Inferno</option></select></label><span id="frequencyLegend" aria-hidden="true"></span></div>
 <div class="row spectral-options" id="spectralOptions" aria-label="Optional spectrogram analysis and display settings"><strong>Spectrogram options</strong><label>Window <select id="fftWindow" title="Taper applied to each FFT frame. Hann is the original default."><option value="hann" selected>Hann (default)</option><option value="hamming">Hamming</option><option value="blackman-harris">Blackman-Harris (low leakage)</option><option value="rectangular">Rectangular (none)</option></select></label><label>Overlap <select id="fftOverlap" title="How much neighbouring FFT frames overlap. 75% (hop = FFT/4) is the original default."><option value="50">50% (hop FFT/2)</option><option value="75" selected>75% (default)</option><option value="87.5">87.5% (hop FFT/8, smoother)</option></select></label><label>Frequency detail <select id="fftPad" title="Zero-pads each frame to interpolate finer frequency bins without a longer window. 1x is the original default."><option value="1" selected>1× (off)</option><option value="2">2× zero-padding</option><option value="4">4× zero-padding</option></select></label><label title="Pick floor and ceiling from each view's own levels (30th to 99.7th percentile) instead of the manual Floor and Ceiling"><input id="autoContrast" type="checkbox"> Auto contrast</label><label title="Subtract each frequency's median level across the view, so steady hum and hiss fade and events stand out"><input id="denoise" type="checkbox"> Remove background noise</label><label title="Show the dB level under the cursor and a labelled color bar"><input id="dbReadout" type="checkbox"> dB readout + color bar</label><label title="Flip the color map"><input id="colorReverse" type="checkbox"> Reverse colors</label><button type="button" id="spectralDefaults" title="Turn every spectrogram option off and restore the original analysis settings">Defaults</button></div>
 <div class="row"><button id="panLeft" disabled>◀ Pan</button><input id="scrollSlider" aria-label="Visible window start" type="range" min="0" max="1" step="any" value="0" disabled><button id="panRight" disabled>Pan ▶</button><output id="viewLabel">No window</output></div>
@@ -348,6 +368,61 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <div class="row"><button type="button" id="bracketPrev">◀</button><span id="bracketPage"></span><button type="button" id="bracketNext">▶</button></div>
 <p id="bracketError" role="alert" style="color:#a32222"></p>
 <div class="row import-actions"><button type="button" id="bracketYes">Yes — import checked</button><button type="button" id="bracketNo">No — keep label text</button><button type="button" id="bracketCancel">Cancel import</button></div>
+</dialog>
+<dialog id="nrPanel" class="side-panel" aria-labelledby="nrPanelTitle">
+<div class="row panel-head"><h2 id="nrPanelTitle">Noise reduction</h2><label><input type="checkbox" id="nrPanelEnabled"> On</label><span class="grow"></span><button type="button" id="nrPanelClose" aria-label="Close noise reduction settings">Close</button></div>
+<p class="hint">Changes apply as you edit, so you can watch the spectrogram and listen. The original file is never changed.</p>
+<div class="row"><label>Strength <select id="nrPreset"><option value="gentle">Gentle (−8 dB)</option><option value="standard" selected>Standard (−12 dB)</option><option value="strong">Strong (−20 dB)</option><option value="maximum">Maximum (−35 dB)</option><option value="custom">Custom</option></select></label></div>
+<fieldset><legend>Where to clean</legend>
+<label class="choice"><input type="radio" name="nrScope" value="view" checked> Visible section (follows the view)</label>
+<label class="choice"><input type="radio" name="nrScope" value="all"> Whole recording (also cleans overviews)</label>
+<label class="choice"><input type="radio" name="nrScope" value="range"> Time range</label>
+<div class="row indent"><label>Start (s) <input id="nrRangeStart" type="number" min="0" step="any"></label><label>End (s) <input id="nrRangeEnd" type="number" min="0" step="any"></label><button type="button" id="nrRangeView">Use view</button><button type="button" id="nrRangeLabel">Use selected label</button></div>
+</fieldset>
+<fieldset><legend>How the noise is learned</legend>
+<label class="choice"><input type="radio" name="nrProfile" value="auto" checked> Automatic, from the section being cleaned</label>
+<label class="choice"><input type="radio" name="nrProfile" value="adaptive"> Automatic, follows noise that changes over time</label>
+<div class="row indent"><label title="Each moment uses the noise level measured over this many seconds around it. Make it longer than the sounds you want to keep.">Window (s) <input id="nrAdaptiveWindow" type="number" min="1" max="120" step="any" value="10"></label></div>
+<label class="choice"><input type="radio" name="nrProfile" value="sample"> From a section that has only background noise</label>
+<div class="row indent"><label>Start (s) <input id="nrSampleStart" type="number" min="0" step="any"></label><label>End (s) <input id="nrSampleEnd" type="number" min="0" step="any"></label><button type="button" id="nrSampleView">Use view</button><button type="button" id="nrSampleLabel">Use selected label</button></div>
+<div class="row indent"><label title="Automatic modes treat this share of the quietest moments in each frequency band as noise. Lower it when the sounds you want to keep fill most of the time.">Quiet share (%) <input id="nrPercentile" type="number" min="5" max="95" step="1" value="50"></label></div>
+</fieldset>
+<fieldset><legend>Method and strength</legend>
+<div class="row"><label>Method <select id="nrMethod"><option value="subtract" selected>Spectral subtraction (natural)</option><option value="wiener">Wiener filter (smoother)</option><option value="gate">Spectral gate (strongest, can sound choppy)</option></select></label></div>
+<div class="row"><label title="How far the noise is turned down at most">Reduction <input id="nrReduction" type="range" min="0" max="60" step="1" value="12"></label><output id="nrReductionValue">12 dB</output></div>
+<div class="row"><label title="How far above the noise level a sound must be to be kept. Raise it to remove more noise, lower it to keep quiet sounds.">Sensitivity <input id="nrSensitivity" type="range" min="-6" max="24" step="0.5" value="3"></label><output id="nrSensitivityValue">3 dB</output></div>
+<details><summary>More settings</summary>
+<div class="row"><label title="Averages the cleaning across neighbouring frequencies to avoid a watery, warbling sound">Frequency smoothing <input id="nrFreqSmooth" type="number" min="0" max="16" step="1" value="2"></label><label title="Averages the cleaning across neighbouring moments">Time smoothing <input id="nrTimeSmooth" type="number" min="0" max="8" step="1" value="1"></label></div>
+<div class="row"><label title="Only clean between these frequencies; blank means no limit">Clean from (Hz) <input id="nrBandLow" type="number" min="0" step="any" placeholder="0"></label><label>to (Hz) <input id="nrBandHigh" type="number" min="0" step="any" placeholder="Nyquist"></label></div>
+<div class="row"><label title="Longer frames separate frequencies better; shorter frames follow fast sounds better">Frame size <select id="nrFft"><option value="0" selected>Auto (about 21 ms)</option><option>256</option><option>512</option><option>1024</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option></select></label><label>Output <select id="nrOutput"><option value="clean" selected>Cleaned audio</option><option value="removed">Removed noise only (to check)</option></select></label></div>
+</details>
+</fieldset>
+<div class="row"><button type="button" id="nrDefaults">Simple defaults</button><span id="nrPanelInfo" class="hint" role="status" aria-live="polite"></span></div>
+</dialog>
+<dialog id="audioExportDialog" aria-labelledby="audioExportTitle">
+<h2 id="audioExportTitle">Export audio</h2>
+<fieldset><legend>What to export</legend>
+<label class="choice"><input type="radio" name="exRange" value="all" checked> Whole recording</label>
+<label class="choice"><input type="radio" name="exRange" value="view"> Visible section</label>
+<label class="choice"><input type="radio" name="exRange" value="label"> Selected label’s time range</label>
+<label class="choice"><input type="radio" name="exRange" value="custom"> Custom time range</label>
+<div class="row indent"><label>Start (s) <input id="exStart" type="number" min="0" step="any"></label><label>End (s) <input id="exEnd" type="number" min="0" step="any"></label></div>
+</fieldset>
+<fieldset><legend>Channels</legend>
+<div class="row"><label><select id="exChannels"><option value="all" selected>All channels</option><option value="shown">Channels shown on screen</option><option value="mix">Mono mix of the channels shown</option><option value="one">One channel</option></select></label><label id="exChannelPick" hidden>Channel <select id="exChannel"></select></label></div>
+</fieldset>
+<fieldset><legend>Sound</legend>
+<label class="choice"><input type="radio" name="exProcess" value="original" checked> Original samples</label>
+<label class="choice"><input type="radio" name="exProcess" value="processed"> As shown and heard (audio filter and noise reduction)</label>
+</fieldset>
+<fieldset><legend>Format</legend>
+<div class="row"><label><select id="exFormat"><option value="original">Same as the uploaded file</option><option value="wav32f" selected>WAV 32-bit float (best for further work)</option><option value="wav24">WAV 24-bit</option><option value="wav16">WAV 16-bit (smallest WAV)</option><option value="flac24">FLAC 24-bit (lossless, smaller)</option><option value="flac16">FLAC 16-bit (lossless, smaller)</option></select></label><label id="exDitherWrap" title="Adds a tiny amount of noise when reducing processed audio to 16 bits, which avoids distortion in very quiet passages"><input type="checkbox" id="exDither" checked> Dither</label></div>
+<p class="hint" id="exFormatHint"></p>
+</fieldset>
+<div class="row"><label>File name <input id="exName" type="text" class="grow" style="min-width:260px"></label></div>
+<p class="hint" id="exSummary" role="status" aria-live="polite"></p>
+<div class="row" id="exProgressRow" hidden><progress id="exProgress" max="1" value="0"></progress><span id="exProgressText" class="hint"></span></div>
+<div class="row import-actions"><button type="button" id="exStartBtn">Export</button><button type="button" id="exCancelBtn">Cancel</button></div>
 </dialog>
 <dialog id="jsonExportDialog" aria-labelledby="jsonExportTitle">
 <h2 id="jsonExportTitle">Export JSON</h2>
@@ -401,7 +476,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <p id="importChoiceError" class="import-error" role="alert" hidden></p>
 <div class="row import-actions"><button type="button" data-import-choice="merge">Merge</button><button type="button" data-import-choice="replace">Replace</button><button type="button" data-import-choice="stack">Stack</button><button type="button" data-import-choice="cancel">Cancel</button></div>
 </dialog>
-<details class="panel"><summary>Help, accuracy and large-file behavior</summary><p>Navigate: click to seek, drag to pan. Point: click either view (a spectrogram point also stores frequency). Time range: drag horizontally in either view. Frequency range: drag a time/frequency box in the spectrogram. Reversed drags are normalized; coordinates are clamped to the recording and Nyquist band.</p><p><kbd>Space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> step · <kbd>Home</kbd>/<kbd>End</kbd> seek · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>Ctrl/Cmd+Z</kbd> undo · <kbd>Ctrl/Cmd+Shift+Z</kbd> redo · <kbd>Delete</kbd> remove selected · <kbd>Escape</kbd> cancel drawing.</p><p>The optional high-pass and low-pass cutoff controls are independent. Blank means disabled; with both blank, original samples are shown and played (default). With both set, the app uses one band-pass FIR instead of cascading high- and low-pass filters. All filters work at the source sample rate and are applied consistently to waveform, spectrogram, overview and slowed playback. A symmetric zero-phase FIR preserves annotation timing. Cutoffs must be greater than zero and below Nyquist, and high-pass must be below low-pass. Hamming-window FIR cutoffs have a finite transition band (not brick-wall frequency limits); filtering incurs additional bounded per-block computation and does not change the source or annotations.</p><p>File sample rate and playback output rate are distinct. Analysis retains the file’s native samples, including ultrasound. Playback attempts a native-rate AudioContext and reports any fallback. Changing speed changes pitch; slowing down makes ultrasonic content audible. Output is anti-aliased, and your speakers still have their own frequency limits.</p><p>Spectrogram Y-axis scale: Linear (uniform Hz, good for ultrasound/harmonics), Logarithmic (equal spacing by octave), Mel, Bark, ERB (perceptual mappings), or Period (1/f; mostly useful with pitch/EAC views in Audacity). These are <strong>display-only</strong> coordinate transforms on the native FFT, not Mel/Bark/ERB filterbanks or an EAC calculation. Logarithmic and Period displays clamp the minimum frequency to 1 Hz because 0 is singular; annotations remain in Hz and exports include the chosen viewing scale.</p><p>At four or fewer samples per display pixel, the waveform joins every native sample in chronological order. Wider windows join peak-preserving min/max envelope columns (not an exact sample-by-sample trace). Wide previews sample short intervals per screen column and can miss isolated events. Build waveform + spectral overview reads bounded blocks once and builds multiple detail levels: waveform minima/maxima from every sample and spectral maxima from every FFT hop. The summaries use less than 20 MiB regardless of duration; building can be paused and navigation takes priority. Indexed overview bins preserve peaks but may extend slightly beyond a pixel’s time interval. Spectrograms use hop-aligned Hann windows and peak-bin dBFS, not a calibrated power-spectral-density scale. Completed spectral overviews pool the strongest values across time and frequency bins, quantized to 0.25 dB. They preserve brief analyzed peaks but broaden their time/frequency footprint; they are not average power or individual event counts. The status reports the overview bin resolution. Remember overviews on this device stores only completed summaries, with an eight-entry/128 MiB limit. Reopening the same recording and settings restores them; storage failure leaves the in-memory overview usable. Identification combines file metadata and a SHA-256 fingerprint of bounded content samples, not a full-file hash. If audio is changed externally while retaining its metadata, use Rebuild overview. Clear saved overviews removes these derived caches without changing annotations or the current in-memory view. Intermediate time views refine by pooling every visible FFT hop, within a fixed work budget; closer views use native FFT columns. Larger views retain the peak overview, with its bin resolution shown, so zooming does not silently lose events between sampled columns. Without an overview, views outside that budget remain time-sampled and can miss brief events.</p><p>Choose audio channels using the two checkbox columns: <strong>left = Waveform (time series)</strong>, <strong>right = Spectrogram</strong>. A channel can have either, both, or neither checked. Select all enables both views for every channel; First only shows both views for the first selected channel. At least one plot remains selected. Visible plots are aligned, independently resizable, and playback mixes the union of all channels checked in either column as a normalized mono average. Checking a second view of an already-playing channel does not change the audio mix. Click <strong>Build waveform + spectral overview</strong> to index <strong>every channel selected</strong> in either checkbox column, including channels currently scrolled offscreen. The progress bar shows combined indexing progress, and the same button pauses/resumes or rebuilds all selected indexes. Building may take longer and consume more memory for multichannel recordings; enabling Remember overviews stores derived summaries locally, subject to the local cache's size limit. The first retained checked channel supplies the primary analysis worker; all other visible tracks use a dedicated background analysis worker, showing fast previews followed by full-resolution waveform/spectrogram refinement after navigation settles. Resizing a spectrogram recalculates its own frequency pixels without redoing the main image, and short pans reuse cached margins. Off-screen tracks are not eagerly rendered. Extremely wide views without a per-channel overview use bounded FFT time sampling, so isolated brief signals can still require a dedicated overview for exact peak coverage. A marker drawn on a spectrogram is limited to that channel; choose All channels in the marker editor to apply it to every spectrogram. JSON/CSV channel metadata uses zero-based indices (0 means Channel 1); missing/null channel means all channels. Audacity TXT has no channel metadata and its labels overlay every visible spectrogram. The imported-label checkboxes below the plots control <strong>only spectrogram overlays</strong>: they do not hide labels on waveforms, dedicated stacked label rows, the table, or exports.</p><p>Zoom and pan show a quick, sampled preview, then refine after input settles. Repeated input is coalesced per display frame. Refined views include nearby audio on both sides, so small pans use an immediate cached view while the margin refreshes. The rendered-view cache is limited to six views and 16 MiB, with room kept for recent zoom levels. Returning to a cached level reuses its detail. Other nearby levels can provide a marked zoom preview while new detail is calculated; an enlarged coarse preview is never treated as newly resolved audio detail. When idle, the next zoom in the last-used direction may be prepared in the same cache. Only one prediction is retained; navigation cancels it, and it never evicts a visited view. Playback, imports, overview indexing and hidden tabs suppress this work. Channel and analysis settings must match before a cached view can be reused. Audio bytes, decoded FLAC frames, FFTs and playback lookahead have fixed budgets. Closing/replacing a file terminates its workers and drops caches. A cancelled or superseded render cannot overwrite a newer view. WAV PCM/float and native FLAC are supported; other formats must first be converted to WAV/FLAC. Corrupt, truncated or unsupported files produce an error rather than silently resampling or allocating a whole-file buffer.</p><p>JSON is the preferred lossless interchange. CSV has an explicit metadata row and quoted fields, including multiline labels; user text has a reversible apostrophe prefix for spreadsheet safety. Audacity TXT has tab-delimited time and text records with optional spectral continuation lines (backslash, low Hz, high Hz; -1 for undefined). Extended export preserves spectral bounds; Standard export omits them. TXT cannot retain tags, colors, IDs or multiline/tab-containing text; if necessary, you will be asked before replacing tabs or newlines with spaces in the exported copy. Audacity TXT has no recording identity, so load the matching audio first. Each imported annotation file has a separate visibility checkbox underneath Show annotations / Label text. Merge overlays its labels on the waveform and spectrogram; Replace atomically clears previous labels, tags and stacked rows; Stack adds one independently resizable, time-synchronized label row between the waveform and spectrogram and keeps the labels on the spectrogram, but not the waveform. Every imported file, whether chosen or dropped, opens one Merge / Replace / Stack dialog with optional whole-file tag/color and (for files without tags) frequency-based keyword suggestions. Keyword tags are opt-in and can be reordered by drag or arrow buttons; top-priority matches win. Without selected options, original tags and labels stay unchanged. Each file is parsed once before its dialog, and the import is one undoable operation. Drag the separators between any two rows to resize them (or focus one and press Up/Down). Disabling an imported set hides only its spectrogram drawing, not its waveform or stacked-label drawing, table entries or exports. JSON/CSV exports include source metadata and source IDs; importing any file assigns a new source set matching the chosen mode. Import validates all records before applying changes and supports merge, replace or stack; JSON/CSV imports also detect file mismatches. Large imports support up to 1,000,000 markers and 256 MiB annotation files. Audacity TXT is decoded in bounded slices with progress and cancellation; a failed or cancelled import leaves existing annotations intact. Filters run in cancellable batches. Undo stores bulk snapshots. The marker table shows 100 rows per page: use Jump to page, filters, and the Visible window only option to navigate large collections. Every annotation is represented: dense views show a time-density strip along the bottom of each plot, with height indicating the number of overlapping annotations per time bin (logarithmic scale). This strip summarizes time occupancy, not frequency geometry. Double-click the strip in Navigate mode to zoom, or use the table to select any marker. Sparse views draw individual geometry and collision-limited text; selected markers always draw on top. Table filters affect only the table. Show annotations and Label text control plot clutter without changing or discarding data. Export regularly: annotations are not automatically saved to disk.</p></details>
+<details class="panel"><summary>Help, accuracy and large-file behavior</summary><p>Navigate: click to seek, drag to pan. Point: click either view (a spectrogram point also stores frequency). Time range: drag horizontally in either view. Frequency range: drag a time/frequency box in the spectrogram. Reversed drags are normalized; coordinates are clamped to the recording and Nyquist band.</p><p><kbd>Space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> step · <kbd>Home</kbd>/<kbd>End</kbd> seek · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>Ctrl/Cmd+Z</kbd> undo · <kbd>Ctrl/Cmd+Shift+Z</kbd> redo · <kbd>Delete</kbd> remove selected · <kbd>Escape</kbd> cancel drawing.</p><p>The optional high-pass and low-pass cutoff controls are independent. Blank means disabled; with both blank, original samples are shown and played (default). With both set, the app uses one band-pass FIR instead of cascading high- and low-pass filters. All filters work at the source sample rate and are applied consistently to waveform, spectrogram, overview and slowed playback. A symmetric zero-phase FIR preserves annotation timing. Cutoffs must be greater than zero and below Nyquist, and high-pass must be below low-pass. Hamming-window FIR cutoffs have a finite transition band (not brick-wall frequency limits); filtering incurs additional bounded per-block computation and does not change the source or annotations.</p><p><strong>Noise reduction</strong> is off by default and changes the audio you see, hear and export, never the file. Tick <em>Noise reduction</em> in the Audio filter row for the simple version: the background noise is learned automatically from the section on screen and only that section is cleaned; it follows the view after you stop moving (and immediately when playback turns the page). <em>Settings…</em> opens a panel that stays beside the plots so you can watch and listen while you adjust: clean the visible section, the whole recording (overviews are rebuilt with it) or a time range; learn the noise automatically from the cleaned part (the quietest share of moments per frequency), automatically with a moving window for noise that changes over time, or from a section that holds only noise; choose spectral subtraction (natural), Wiener (smoother) or a spectral gate (strongest); set the maximum reduction, the sensitivity, smoothing, a frequency band and the frame size; and listen to the removed noise alone to check that nothing wanted is lost. Automatic estimates assume the noise is present most of the time; if your sounds fill most of the section, lower the quiet share or use a noise-only sample. Full details and the mathematics are in tests/audio_annotator_v2/NOISE_REDUCTION.md.</p><p><strong>Export audio…</strong> saves the whole recording, the visible section, the selected label's time range or any start–end time; all channels, the channels shown, a mono mix of them or one channel; original samples or the audio as shown and heard (filter and noise reduction). Formats: same as the uploaded file (unprocessed WAV channels are copied byte for byte), WAV 32-bit float (keeps values above full scale), WAV 24-bit or 16-bit (with optional dither), or lossless FLAC 24-bit or 16-bit. Audio is encoded in a background worker in chunks and, in browsers that support choosing a save location, written straight to disk, so long recordings export without filling memory; files above 4 GiB are written as RF64. Exports keep the native sample rate.</p><p>File sample rate and playback output rate are distinct. Analysis retains the file’s native samples, including ultrasound. Playback attempts a native-rate AudioContext and reports any fallback. Changing speed changes pitch; slowing down makes ultrasonic content audible. Output is anti-aliased, and your speakers still have their own frequency limits.</p><p>Spectrogram Y-axis scale: Linear (uniform Hz, good for ultrasound/harmonics), Logarithmic (equal spacing by octave), Mel, Bark, ERB (perceptual mappings), or Period (1/f; mostly useful with pitch/EAC views in Audacity). These are <strong>display-only</strong> coordinate transforms on the native FFT, not Mel/Bark/ERB filterbanks or an EAC calculation. Logarithmic and Period displays clamp the minimum frequency to 1 Hz because 0 is singular; annotations remain in Hz and exports include the chosen viewing scale.</p><p>At four or fewer samples per display pixel, the waveform joins every native sample in chronological order. Wider windows join peak-preserving min/max envelope columns (not an exact sample-by-sample trace). Wide previews sample short intervals per screen column and can miss isolated events. Build waveform + spectral overview reads bounded blocks once and builds multiple detail levels: waveform minima/maxima from every sample and spectral maxima from every FFT hop. The summaries use less than 20 MiB regardless of duration; building can be paused and navigation takes priority. Indexed overview bins preserve peaks but may extend slightly beyond a pixel’s time interval. Spectrograms use hop-aligned Hann windows and peak-bin dBFS, not a calibrated power-spectral-density scale. Completed spectral overviews pool the strongest values across time and frequency bins, quantized to 0.25 dB. They preserve brief analyzed peaks but broaden their time/frequency footprint; they are not average power or individual event counts. The status reports the overview bin resolution. Remember overviews on this device stores only completed summaries, with an eight-entry/128 MiB limit. Reopening the same recording and settings restores them; storage failure leaves the in-memory overview usable. Identification combines file metadata and a SHA-256 fingerprint of bounded content samples, not a full-file hash. If audio is changed externally while retaining its metadata, use Rebuild overview. Clear saved overviews removes these derived caches without changing annotations or the current in-memory view. Intermediate time views refine by pooling every visible FFT hop, within a fixed work budget; closer views use native FFT columns. Larger views retain the peak overview, with its bin resolution shown, so zooming does not silently lose events between sampled columns. Without an overview, views outside that budget remain time-sampled and can miss brief events.</p><p>Choose audio channels using the two checkbox columns: <strong>left = Waveform (time series)</strong>, <strong>right = Spectrogram</strong>. A channel can have either, both, or neither checked. Select all enables both views for every channel; First only shows both views for the first selected channel. At least one plot remains selected. Visible plots are aligned, independently resizable, and playback mixes the union of all channels checked in either column as a normalized mono average. Checking a second view of an already-playing channel does not change the audio mix. Click <strong>Build waveform + spectral overview</strong> to index <strong>every channel selected</strong> in either checkbox column, including channels currently scrolled offscreen. The progress bar shows combined indexing progress, and the same button pauses/resumes or rebuilds all selected indexes. Building may take longer and consume more memory for multichannel recordings; enabling Remember overviews stores derived summaries locally, subject to the local cache's size limit. The first retained checked channel supplies the primary analysis worker; all other visible tracks use a dedicated background analysis worker, showing fast previews followed by full-resolution waveform/spectrogram refinement after navigation settles. Resizing a spectrogram recalculates its own frequency pixels without redoing the main image, and short pans reuse cached margins. Off-screen tracks are not eagerly rendered. Extremely wide views without a per-channel overview use bounded FFT time sampling, so isolated brief signals can still require a dedicated overview for exact peak coverage. A marker drawn on a spectrogram is limited to that channel; choose All channels in the marker editor to apply it to every spectrogram. JSON/CSV channel metadata uses zero-based indices (0 means Channel 1); missing/null channel means all channels. Audacity TXT has no channel metadata and its labels overlay every visible spectrogram. The imported-label checkboxes below the plots control <strong>only spectrogram overlays</strong>: they do not hide labels on waveforms, dedicated stacked label rows, the table, or exports.</p><p>Zoom and pan show a quick, sampled preview, then refine after input settles. Repeated input is coalesced per display frame. Refined views include nearby audio on both sides, so small pans use an immediate cached view while the margin refreshes. The rendered-view cache is limited to six views and 16 MiB, with room kept for recent zoom levels. Returning to a cached level reuses its detail. Other nearby levels can provide a marked zoom preview while new detail is calculated; an enlarged coarse preview is never treated as newly resolved audio detail. When idle, the next zoom in the last-used direction may be prepared in the same cache. Only one prediction is retained; navigation cancels it, and it never evicts a visited view. Playback, imports, overview indexing and hidden tabs suppress this work. Channel and analysis settings must match before a cached view can be reused. Audio bytes, decoded FLAC frames, FFTs and playback lookahead have fixed budgets. Closing/replacing a file terminates its workers and drops caches. A cancelled or superseded render cannot overwrite a newer view. WAV PCM/float and native FLAC are supported; other formats must first be converted to WAV/FLAC. Corrupt, truncated or unsupported files produce an error rather than silently resampling or allocating a whole-file buffer.</p><p>JSON is the preferred lossless interchange. CSV has an explicit metadata row and quoted fields, including multiline labels; user text has a reversible apostrophe prefix for spreadsheet safety. Audacity TXT has tab-delimited time and text records with optional spectral continuation lines (backslash, low Hz, high Hz; -1 for undefined). Extended export preserves spectral bounds; Standard export omits them. TXT cannot retain tags, colors, IDs or multiline/tab-containing text; if necessary, you will be asked before replacing tabs or newlines with spaces in the exported copy. Audacity TXT has no recording identity, so load the matching audio first. Each imported annotation file has a separate visibility checkbox underneath Show annotations / Label text. Merge overlays its labels on the waveform and spectrogram; Replace atomically clears previous labels, tags and stacked rows; Stack adds one independently resizable, time-synchronized label row between the waveform and spectrogram and keeps the labels on the spectrogram, but not the waveform. Every imported file, whether chosen or dropped, opens one Merge / Replace / Stack dialog with optional whole-file tag/color and (for files without tags) frequency-based keyword suggestions. Keyword tags are opt-in and can be reordered by drag or arrow buttons; top-priority matches win. Without selected options, original tags and labels stay unchanged. Each file is parsed once before its dialog, and the import is one undoable operation. Drag the separators between any two rows to resize them (or focus one and press Up/Down). Disabling an imported set hides only its spectrogram drawing, not its waveform or stacked-label drawing, table entries or exports. JSON/CSV exports include source metadata and source IDs; importing any file assigns a new source set matching the chosen mode. Import validates all records before applying changes and supports merge, replace or stack; JSON/CSV imports also detect file mismatches. Large imports support up to 1,000,000 markers and 256 MiB annotation files. Audacity TXT is decoded in bounded slices with progress and cancellation; a failed or cancelled import leaves existing annotations intact. Filters run in cancellable batches. Undo stores bulk snapshots. The marker table shows 100 rows per page: use Jump to page, filters, and the Visible window only option to navigate large collections. Every annotation is represented: dense views show a time-density strip along the bottom of each plot, with height indicating the number of overlapping annotations per time bin (logarithmic scale). This strip summarizes time occupancy, not frequency geometry. Double-click the strip in Navigate mode to zoom, or use the table to select any marker. Sparse views draw individual geometry and collision-limited text; selected markers always draw on top. Table filters affect only the table. Show annotations and Label text control plot clutter without changing or discarding data. Export regularly: annotations are not automatically saved to disk.</p></details>
 <script id="audio-worker" type="text/plain">
 'use strict';
 const MiB = 1048576, PAGE = 65536;
@@ -1082,7 +1157,10 @@ function fftPlan(n, windowName = 'hann', pad = 1) {
    channel mixes produce identical samples without file-wide decoding or delay. */
 const FILTER_BLOCK = 16384, FILTER_FFT = 32768, filteredBlocks = new LRU(32 * MiB);
 let audioFilter = null, filterRevision = 0, filterKernel = null, filterKernelFFT = null;
-const filterSettingsKey = (f = audioFilter) => f ? JSON.stringify([f.high, f.low]) : 'off';
+// Key of the audio the overviews describe: FIR settings plus whole-recording
+// noise reduction. Must match audioFilterKey() in the page.
+const filterSettingsKey = (f = audioFilter, nr = noiseReduction) => (f ? JSON.stringify([f.high, f.low]) : 'off') +
+    (nr && nr.scope === 'all' ? '|nr:' + nrCoreKey(nr) : '');
 function buildFilterKernel(f) {
     const sampleRate = source.sampleRate, nyquist = sampleRate / 2;
     const margins = [f.high === null ? Infinity : Math.min(f.high, nyquist - f.high),
@@ -1172,7 +1250,7 @@ async function filteredBlock(index, channel, revision = filterRevision) {
     if (revision === filterRevision) filteredBlocks.put(key, data, data.byteLength);
     return data;
 }
-async function filteredRead(start, count, channel) {
+async function firRead(start, count, channel) {
     if (!audioFilter) return source.read(start, count, channel);
     if (!Number.isInteger(start) || !Number.isInteger(count) || count < 0 || count > 4194304)
         throw Error('Invalid filtered sample window.');
@@ -1187,6 +1265,262 @@ async function filteredRead(start, count, channel) {
     }
     return out;
 }
+/* Optional spectral noise reduction, applied after the FIR filter and before
+   every consumer (plots, spectrogram, playback, export). The mathematics is in
+   tests/audio_annotator_v2/NOISE_REDUCTION.md. STFT frames start at absolute
+   multiples of the hop and each frame's gain depends only on frames within
+   +/- timeSmooth, so any read of any length returns identical samples. */
+let noiseReduction = null, nrRevision = 0;
+const nrBlocks = new LRU(48 * MiB), nrProfiles = new Map(), nrAdaptive = new LRU(16 * MiB), nrWindows = new Map();
+const NR_FFTS = [0, 256, 512, 1024, 2048, 4096, 8192, 16384];
+function nrFftSize(nr = noiseReduction) {
+    if (nr?.fft) return nr.fft;
+    let n = 256;
+    while (n < source.sampleRate * .021 && n < 16384) n *= 2;
+    return n;
+}
+// Everything except the cleaned region; must match noiseReductionCoreKey() in the page.
+const nrCoreKey = nr => JSON.stringify([nr.profile, nr.profileStart, nr.profileEnd, nr.percentile, nr.fft, nr.reduction,
+    nr.sensitivity, nr.method, nr.freqSmooth, nr.timeSmooth, nr.bandLow, nr.bandHigh, nr.output, nr.adaptiveWindow]);
+const nrFullKey = nr => nr ? nrCoreKey(nr) + '@' + (nr.scope === 'all' ? 'all' : nr.start + '-' + nr.end) : 'off';
+function nrWindow(n) {
+    let w = nrWindows.get(n);
+    if (!w) {
+        // Square-root periodic Hann for both analysis and synthesis: at hop n/4
+        // the products sum to exactly 2 at every sample (scaled out below).
+        w = Float64Array.from({ length: n }, (_, i) => Math.sqrt(.5 - .5 * Math.cos(2 * Math.PI * i / n)));
+        nrWindows.set(n, w);
+    }
+    return w;
+}
+function validNoiseReduction(nr) {
+    if (nr === null || nr === undefined) return null;
+    const frames = source.frames, nyquist = source.sampleRate / 2;
+    const isFrame = v => Number.isInteger(v) && v >= 0 && v <= frames;
+    const inRange = (v, a, b) => typeof v === 'number' && Number.isFinite(v) && v >= a && v <= b;
+    const fail = message => { throw Error('Noise reduction: ' + message); };
+    if (!['all', 'range'].includes(nr.scope)) fail('unknown scope.');
+    if (nr.scope === 'range' && !(isFrame(nr.start) && isFrame(nr.end) && nr.end > nr.start)) fail('the section to clean is empty or outside the recording.');
+    if (!['auto', 'adaptive', 'sample'].includes(nr.profile)) fail('unknown noise estimate.');
+    if (nr.profile !== 'adaptive' && !(isFrame(nr.profileStart) && isFrame(nr.profileEnd) && nr.profileEnd > nr.profileStart))
+        fail('the section used to learn the noise is empty or outside the recording.');
+    if (!inRange(nr.percentile, .05, .95)) fail('percentile must be 5–95%.');
+    if (!NR_FFTS.includes(nr.fft)) fail('unsupported FFT size.');
+    if (!inRange(nr.reduction, 0, 60)) fail('reduction must be 0–60 dB.');
+    if (!inRange(nr.sensitivity, -6, 24)) fail('sensitivity must be −6 to 24 dB.');
+    if (!['subtract', 'wiener', 'gate'].includes(nr.method)) fail('unknown method.');
+    if (!Number.isInteger(nr.freqSmooth) || nr.freqSmooth < 0 || nr.freqSmooth > 16) fail('frequency smoothing must be 0–16 bins.');
+    if (!Number.isInteger(nr.timeSmooth) || nr.timeSmooth < 0 || nr.timeSmooth > 8) fail('time smoothing must be 0–8 frames.');
+    for (const hz of [nr.bandLow, nr.bandHigh])
+        if (hz !== null && !inRange(hz, 0, nyquist)) fail('band limits must be between 0 Hz and Nyquist.');
+    if (nr.bandLow !== null && nr.bandHigh !== null && nr.bandLow >= nr.bandHigh) fail('band low must be below band high.');
+    if (!['clean', 'removed'].includes(nr.output)) fail('unknown output.');
+    if (!inRange(nr.adaptiveWindow, 1, 120)) fail('adaptive window must be 1–120 s.');
+    if (nrFftSize(nr) > frames) fail('the recording is shorter than one analysis frame.');
+    return { ...nr };
+}
+// Windowed power spectrum |X(k)|^2 (k = 0..n/2) of the FIR-filtered frame at pos.
+function nrPower(x, offset, n, out) {
+    const plan = fftPlan(n), w = nrWindow(n), { re, im } = plan;
+    for (let i = 0; i < n; i++) { re[i] = x[offset + i] * w[i]; im[i] = 0; }
+    filterTransform(plan);
+    for (let k = 0; k <= n / 2; k++) out[k] = re[k] * re[k] + im[k] * im[k];
+    return out;
+}
+// Noise power per bin from frames in [a, b): a bias-corrected percentile of the
+// periodogram ('auto'/'adaptive') or the plain mean ('sample' = noise-only section).
+async function nrEstimate(a, b, channel, kind, percentile, maxFrames, revision) {
+    const n = nrFftSize(), hop = n / 4, half = n / 2 + 1;
+    let t0 = Math.ceil(a / hop), t1 = Math.floor((b - n) / hop);
+    if (t1 < t0) { t0 = Math.max(0, Math.floor((a + b - n) / 2 / hop)); t1 = t0; }
+    const total = t1 - t0 + 1, count = Math.min(total, maxFrames), step = total / count;
+    const powers = new Float32Array(count * half), row = new Float64Array(half);
+    for (let j = 0; j < count; j++) {
+        const t = t0 + Math.floor(j * step), x = await firRead(t * hop, n, channel);
+        if (revision !== nrRevision) throw Error('FILTER_CHANGED');
+        nrPower(x, 0, n, row);
+        for (let k = 0; k < half; k++) powers[j * half + k] = row[k];
+    }
+    const noise = new Float32Array(half), column = new Float32Array(count);
+    for (let k = 0; k < half; k++) {
+        if (kind === 'sample') {
+            let sum = 0;
+            for (let j = 0; j < count; j++) sum += powers[j * half + k];
+            noise[k] = sum / count;
+        }
+        else {
+            for (let j = 0; j < count; j++) column[j] = powers[j * half + k];
+            column.sort();
+            // For noise alone |X|^2 is exponential with mean N, so its q-quantile
+            // is -ln(1-q) N: divide to recover the mean noise power.
+            noise[k] = column[Math.min(count - 1, Math.floor(percentile * (count - 1) + .5))] / -Math.log(1 - percentile);
+        }
+    }
+    return noise;
+}
+function nrProfile(channel) {
+    const nr = noiseReduction, key = nrRevision + ':' + channel;
+    if (!nrProfiles.has(key)) {
+        const p = nrEstimate(nr.profileStart, nr.profileEnd, channel, nr.profile, nr.percentile, nr.profile === 'sample' ? 2000 : 400, nrRevision);
+        p.catch(() => nrProfiles.delete(key));
+        nrProfiles.set(key, p);
+    }
+    return nrProfiles.get(key);
+}
+function nrSegmentLength(nr = noiseReduction) {
+    return 2 ** Math.round(Math.log2(Math.max(nrFftSize(nr) * 4, source.sampleRate * nr.adaptiveWindow / 4)));
+}
+async function nrSegment(channel, index) {
+    const nr = noiseReduction, key = nrRevision + ':' + channel + ':' + index, cached = nrAdaptive.get(key);
+    if (cached) return cached;
+    const L = nrSegmentLength(nr), center = (index + .5) * L, half = nr.adaptiveWindow * source.sampleRate / 2;
+    const a = Math.max(0, Math.floor(center - half)), b = Math.min(source.frames, Math.ceil(center + half));
+    const noise = await nrEstimate(a, Math.max(b, a + nrFftSize(nr)), channel, 'auto', nr.percentile, 200, nrRevision);
+    return nrAdaptive.put(key, noise, noise.byteLength);
+}
+// Forward STFT of two real frames with one complex FFT (x_a + i x_b).
+function nrForwardPair(x, offA, offB, n, outRe, outIm, slotA, slotB) {
+    const plan = fftPlan(n), w = nrWindow(n), { re, im } = plan, half = n / 2 + 1;
+    for (let i = 0; i < n; i++) { re[i] = x[offA + i] * w[i]; im[i] = offB < 0 ? 0 : x[offB + i] * w[i]; }
+    filterTransform(plan);
+    for (let k = 0; k < half; k++) {
+        const j = (n - k) % n, zr = re[k], zi = im[k], cr = re[j], ci = im[j];
+        outRe[slotA * half + k] = (zr + cr) / 2; outIm[slotA * half + k] = (zi - ci) / 2;
+        if (slotB >= 0) { outRe[slotB * half + k] = (zi + ci) / 2; outIm[slotB * half + k] = (cr - zr) / 2; }
+    }
+}
+// Inverse STFT of two half spectra; returns plan.re (frame a) and plan.im (frame b).
+function nrInversePair(sRe, sIm, slotA, slotB, n) {
+    const plan = fftPlan(n), { re, im } = plan, half = n / 2 + 1;
+    for (let k = 0; k < n; k++) {
+        const mirror = k > n / 2, j = mirror ? n - k : k, sign = mirror ? -1 : 1;
+        const ar = sRe[slotA * half + j], ai = sign * sIm[slotA * half + j];
+        const br = slotB < 0 ? 0 : sRe[slotB * half + j], bi = slotB < 0 ? 0 : sign * sIm[slotB * half + j];
+        re[k] = ar - bi; im[k] = ai + br;
+    }
+    filterTransform(plan, true);
+    return plan;
+}
+function nrBlockSize(nr = noiseReduction) { return nrFftSize(nr) * 8; }
+async function nrBlock(index, channel, revision) {
+    const key = revision + ':' + channel + ':' + index, cached = nrBlocks.get(key);
+    if (cached) return cached;
+    const nr = noiseReduction, n = nrFftSize(nr), hop = n / 4, half = n / 2 + 1, B = nrBlockSize(nr), m = nr.timeSmooth;
+    const first = index * B, count = Math.min(B, source.frames - first);
+    // Frames overlapping the block's output, then +/- m more for time smoothing.
+    const tA = Math.ceil((first - n + 1) / hop), tB = Math.floor((first + count - 1) / hop), t0 = tA - m, t1 = tB + m, T = t1 - t0 + 1;
+    const x = await firRead(t0 * hop, (T - 1) * hop + n, channel);
+    if (revision !== nrRevision) throw Error('FILTER_CHANGED');
+    let noiseAt;
+    if (nr.profile === 'adaptive') {
+        const L = nrSegmentLength(nr), segments = Math.ceil(source.frames / L), need = new Map();
+        const seg = t => clamp(Math.floor((t * hop + n / 2) / L - .5), 0, segments - 1);
+        for (let t = t0; t <= t1; t++) for (const s of [seg(t), Math.min(segments - 1, seg(t) + 1)])
+            if (!need.has(s)) need.set(s, await nrSegment(channel, s));
+        if (revision !== nrRevision) throw Error('FILTER_CHANGED');
+        noiseAt = (t, k) => {
+            const u = clamp((t * hop + n / 2) / L - .5, 0, segments - 1), s0 = Math.floor(u), s1 = Math.min(segments - 1, s0 + 1), f = u - s0;
+            return need.get(s0)[k] * (1 - f) + need.get(s1)[k] * f;
+        };
+    }
+    else {
+        const profile = await nrProfile(channel);
+        if (revision !== nrRevision) throw Error('FILTER_CHANGED');
+        noiseAt = (t, k) => profile[k];
+    }
+    const sRe = new Float32Array(T * half), sIm = new Float32Array(T * half);
+    for (let j = 0; j < T; j += 2)
+        nrForwardPair(x, j * hop, j + 1 < T ? (j + 1) * hop : -1, n, sRe, sIm, j, j + 1 < T ? j + 1 : -1);
+    // Raw gain mask from the a-posteriori SNR, then box smoothing in frequency and time.
+    const alpha = 10 ** (nr.sensitivity / 10), floor = 10 ** (-nr.reduction / 20), b = nr.freqSmooth;
+    const raw = new Float32Array(T * half), smooth = new Float32Array(T * half);
+    for (let j = 0; j < T; j++) {
+        const t = t0 + j;
+        for (let k = 0; k < half; k++) {
+            const i = j * half + k, power = sRe[i] * sRe[i] + sIm[i] * sIm[i], gamma = power / (noiseAt(t, k) + 1e-30);
+            raw[i] = nr.method === 'gate' ? (gamma > alpha ? 1 : 0) : nr.method === 'wiener' ? Math.max(0, 1 - alpha / gamma) : Math.sqrt(Math.max(0, 1 - alpha / gamma));
+        }
+        if (b) {
+            const base = j * half;
+            for (let k = 0; k < half; k++) {
+                let sum = 0, c = 0;
+                for (let d = Math.max(0, k - b); d <= Math.min(half - 1, k + b); d++) { sum += raw[base + d]; c++; }
+                smooth[base + k] = sum / c;
+            }
+        }
+        else smooth.set(raw.subarray(j * half, (j + 1) * half), j * half);
+    }
+    const binHz = source.sampleRate / n, kLow = nr.bandLow === null ? 0 : Math.ceil(nr.bandLow / binHz), kHigh = nr.bandHigh === null ? half - 1 : Math.floor(nr.bandHigh / binHz);
+    for (let j = m; j < T - m; j++) {
+        for (let k = 0; k < half; k++) {
+            let g = smooth[j * half + k];
+            if (m) { g = 0; for (let d = -m; d <= m; d++) g += smooth[(j + d) * half + k]; g /= 2 * m + 1; }
+            if (k < kLow || k > kHigh) g = 1;
+            g = Math.max(floor, g);
+            sRe[j * half + k] *= g; sIm[j * half + k] *= g;
+        }
+    }
+    // Inverse STFT and weighted overlap-add of frames tA..tB.
+    const y = new Float64Array(count), w = nrWindow(n);
+    for (let j = m; j < T - m; j += 2) {
+        const pairB = j + 1 < T - m ? j + 1 : -1, plan = nrInversePair(sRe, sIm, j, pairB, n);
+        for (const [slot, frame] of [[j, plan.re], [pairB, plan.im]]) {
+            if (slot < 0) continue;
+            const start = (t0 + slot) * hop - first;
+            for (let i = Math.max(0, -start); i < n && start + i < count; i++) y[start + i] += frame[i] * w[i] * .5;
+        }
+    }
+    const out = new Float32Array(count), fade = Math.max(1, Math.round(source.sampleRate * .01)), dry = (first - t0 * hop);
+    for (let i = 0; i < count; i++) {
+        const pos = first + i, original = x[dry + i];
+        let mask = 1;
+        if (nr.scope === 'range') {
+            const r = Math.min((pos - nr.start + .5) / fade, (nr.end - pos - .5) / fade);
+            mask = r <= 0 ? 0 : r >= 1 ? 1 : .5 - .5 * Math.cos(Math.PI * r);
+        }
+        out[i] = nr.output === 'removed' ? mask * (original - y[i]) : original + mask * (y[i] - original);
+    }
+    if (revision === nrRevision) nrBlocks.put(key, out, out.byteLength);
+    return out;
+}
+async function filteredRead(start, count, channel) {
+    // A settings change while a read is in flight restarts it with the new
+    // settings, so playback and plots never mix two versions of the audio.
+    for (let attempt = 0; ; attempt++) {
+        const fir = filterRevision, nr = nrRevision;
+        try { return await cleanRead(start, count, channel); }
+        catch (e) {
+            if (e.message !== 'FILTER_CHANGED' || attempt >= 3 || (fir === filterRevision && nr === nrRevision)) throw e;
+        }
+    }
+}
+async function cleanRead(start, count, channel) {
+    const nr = noiseReduction;
+    if (!nr) return firRead(start, count, channel);
+    if (!Number.isInteger(start) || !Number.isInteger(count) || count < 0 || count > 4194304)
+        throw Error('Invalid filtered sample window.');
+    // Outside the cleaned section the cleaned output equals the input and the
+    // removed-noise output is silence.
+    if (nr.scope === 'range' && (start + count <= nr.start || start >= nr.end))
+        return nr.output === 'removed' ? new Float32Array(count) : firRead(start, count, channel);
+    const out = new Float32Array(count), end = Math.min(source.frames, start + count), B = nrBlockSize(nr), revision = nrRevision;
+    let at = Math.max(0, start);
+    while (at < end) {
+        const index = Math.floor(at / B), local = at - index * B;
+        let block;
+        if (nr.scope === 'range' && (index * B + B <= nr.start || index * B >= nr.end))
+            block = nr.output === 'removed' ? new Float32Array(Math.min(B, source.frames - index * B)) : await firRead(index * B, Math.min(B, source.frames - index * B), channel);
+        else block = await nrBlock(index, channel, revision);
+        if (revision !== nrRevision) throw Error('FILTER_CHANGED');
+        const length = Math.min(end - at, block.length - local);
+        out.set(block.subarray(local, local + length), at - start);
+        at += length;
+    }
+    return out;
+}
+// Overviews describe the recording as a whole, so only whole-recording noise
+// reduction is part of them; section-only cleaning reads the filtered audio.
+const overviewRead = (start, count, channel) => noiseReduction?.scope === 'all' ? filteredRead(start, count, channel) : firRead(start, count, channel);
 function updateAudioFilter(settings) {
     const high = settings?.high ?? null, low = settings?.low ?? null, nyquist = source.sampleRate / 2;
     for (const hz of [high, low])
@@ -1194,28 +1528,347 @@ function updateAudioFilter(settings) {
             throw Error('Filter cutoffs must be greater than 0 and below Nyquist (' + nyquist + ' Hz).');
     if (high !== null && low !== null && high >= low)
         throw Error('High-pass cutoff must be lower than low-pass cutoff.');
-    const next = high === null && low === null ? null : { high, low };
-    if (filterSettingsKey(next) === filterSettingsKey())
-        return { key: filterSettingsKey(), taps: filterKernel?.length || 0 };
-    const kernel = next ? buildFilterKernel(next) : null;
+    const next = high === null && low === null ? null : { high, low }, nextNR = validNoiseReduction(settings?.nr);
+    const firSame = JSON.stringify(next) === JSON.stringify(audioFilter), nrSame = nrFullKey(nextNR) === nrFullKey(noiseReduction);
+    const reply = () => ({ key: filterSettingsKey(), taps: filterKernel?.length || 0, nrFft: noiseReduction ? nrFftSize() : 0 });
+    if (firSame && nrSame) return reply();
+    const kernel = !firSame && next ? buildFilterKernel(next) : filterKernel;
     renderToken++;
     if (pendingRender) postMessage({ id: pendingRender.id, result: { cancelled: true } });
     pendingRender = null;
-    overviewToken++;
-    overviewBatchToken++;
-    if (overview) overview.active = false;
-    if (overviewBatch) overviewBatch.active = false;
-    overviewBatch = null;
-    overview = null;
-    overviewsByChannel.clear();
-    overviewRevision++;
-    audioFilter = next;
-    filterKernel = kernel;
-    filterKernelFFT = null;
-    filterRevision++;
-    filteredBlocks.map.clear(); filteredBlocks.bytes = 0;
+    // Overviews hold whole-recording summaries, so they are rebuilt only when
+    // the audio they describe changes (FIR settings or whole-recording cleaning).
+    if (filterSettingsKey(next, nextNR) !== filterSettingsKey()) {
+        overviewToken++;
+        overviewBatchToken++;
+        if (overview) overview.active = false;
+        if (overviewBatch) overviewBatch.active = false;
+        overviewBatch = null;
+        overview = null;
+        overviewsByChannel.clear();
+        overviewRevision++;
+    }
+    if (!firSame) {
+        audioFilter = next;
+        filterKernel = kernel;
+        filterKernelFFT = null;
+        filterRevision++;
+        filteredBlocks.map.clear(); filteredBlocks.bytes = 0;
+    }
+    // Profiles depend on the FIR output, so any change starts them afresh.
+    noiseReduction = nextNR;
+    nrRevision++;
+    nrBlocks.map.clear(); nrBlocks.bytes = 0;
+    nrAdaptive.map.clear(); nrAdaptive.bytes = 0;
+    nrProfiles.clear();
     spectra.map.clear(); spectra.bytes = 0;
-    return { key: filterSettingsKey(), taps: filterKernel?.length || 0 };
+    return reply();
+}
+/* Audio export. The page asks for a header, then for consecutive chunks of
+   encoded bytes, and writes them straight to disk, so memory stays bounded
+   for any length. Encoders: WAV PCM 8/16/24/32-bit and float 32/64-bit
+   (RIFF, or RF64 above 4 GiB) and FLAC (fixed predictors, Rice residuals). */
+const EXPORT_CHUNK = 262144, FLAC_BLOCK = 4096;
+// What "same as the uploaded file" means for this source, or why it is unavailable.
+function originalFormat(s = source) {
+    const parts = s.parts ? s.parts.map(p => p.source) : [s];
+    const describe = p => p instanceof WavSource ? { container: 'wav', code: p.code, bits: p.bits, channels: p.channels }
+        : p instanceof FlacSource ? { container: 'flac', code: 1, bits: p.bits, channels: p.channels } : null;
+    const first = describe(parts[0]);
+    if (!first) return { reason: 'This recording type has no matching export format.' };
+    if (parts.some(p => JSON.stringify(describe(p)) !== JSON.stringify(first)))
+        return { reason: 'The joined recordings have different formats or channel counts.' };
+    if (first.container === 'flac' && (first.bits > 24 || first.channels > 8))
+        return { reason: 'FLAC above 24-bit or 8 channels is exported as WAV instead.' };
+    return first;
+}
+// Exact bytes of whole sample frames from WAV data (all channels).
+async function wavRaw(s, start, count) {
+    const out = new Uint8Array(count * s.align), end = start + count;
+    for (const seg of s.segments) {
+        let p = Math.max(start, seg.start);
+        const last = Math.min(end, seg.start + seg.frames);
+        while (p < last) {
+            const n = Math.min(last - p, Math.max(1, Math.floor(MiB / s.align)));
+            out.set(await s.bytes.range(seg.offset + (p - seg.start) * s.align, n * s.align), (p - start) * s.align);
+            p += n;
+        }
+    }
+    return out;
+}
+async function sourceRaw(start, count) {
+    if (!source.parts) return wavRaw(source, start, count);
+    const align = source.parts[0].source.align, out = new Uint8Array(count * align);
+    for (let i = source.firstPart(start); i < source.parts.length && source.parts[i].start < start + count; i++) {
+        const part = source.parts[i], a = Math.max(start, part.start), b = Math.min(start + count, part.end);
+        if (b > a) out.set(await wavRaw(part.source, a - part.start, b - a), (a - start) * align);
+    }
+    return out;
+}
+function validExport(p) {
+    const fail = m => { throw Error('Audio export: ' + m); };
+    if (!Number.isInteger(p.start) || !Number.isInteger(p.end) || p.start < 0 || p.end > source.frames || p.end <= p.start) fail('the time range is empty or outside the recording.');
+    if (!Array.isArray(p.channels) || !p.channels.length || p.channels.some(c => !Number.isInteger(c) || c < 0 || c >= source.channels)) fail('invalid channels.');
+    const outChannels = p.mix ? 1 : p.channels.length, f = p.format;
+    if (!['wav', 'flac'].includes(f?.container)) fail('unknown format.');
+    if (f.container === 'wav' && !((f.code === 1 && [8, 16, 24, 32].includes(f.bits)) || (f.code === 3 && [32, 64].includes(f.bits)))) fail('unsupported WAV sample format.');
+    if (f.container === 'flac' && (f.code !== 1 || f.bits < 4 || f.bits > 24 || outChannels > 8)) fail('FLAC supports 4–24-bit integer samples and up to 8 channels.');
+    if (outChannels > 64) fail('too many channels.');
+    if (p.raw) {
+        const o = originalFormat();
+        if (o.container !== 'wav' || p.processed || p.mix || f.container !== 'wav' || f.code !== o.code || f.bits !== o.bits) fail('an exact copy is only possible from unprocessed WAV.');
+    }
+    return { ...p, outChannels, frames: p.end - p.start };
+}
+function u32(d, at, v) { d.setUint32(at, v, true); }
+function exportHeader(params) {
+    const p = validExport(params), f = p.format, channels = p.outChannels;
+    if (f.container === 'flac') {
+        // fLaC + last-and-only metadata block: STREAMINFO (min/max frame size and MD5 unknown).
+        const b = new Uint8Array(42), d = new DataView(b.buffer);
+        b.set([102, 76, 97, 67, 128, 0, 0, 34]);
+        const block = Math.min(FLAC_BLOCK, p.frames);
+        d.setUint16(8, block, false); d.setUint16(10, block, false);
+        const sr = source.sampleRate, total = p.frames;
+        if (sr > 655350 || total >= 2 ** 36) throw Error('Audio export: this recording is too long or its sample rate is too high for FLAC; use WAV.');
+        // 20-bit rate, 3-bit channels-1, 5-bit bits-1, 36-bit total samples.
+        const hi = sr * 16 + (channels - 1) * 2 + ((f.bits - 1) >> 4);
+        b[18] = hi >>> 16 & 255; b[19] = hi >>> 8 & 255; b[20] = hi & 255;
+        b[21] = (((f.bits - 1) & 15) << 4) | Math.floor(total / 2 ** 32);
+        d.setUint32(22, total % 2 ** 32, false);
+        return { header: b, dataBytes: null };
+    }
+    const bytesPerSample = f.bits / 8, align = channels * bytesPerSample, dataBytes = p.frames * align;
+    const extensible = channels > 2 || f.bits > 16, fmtLength = extensible ? 40 : 16, rf64 = 4 + 8 + fmtLength + 8 + dataBytes + (dataBytes % 2) > 0xffffffff;
+    const size = 12 + (rf64 ? 36 : 0) + 8 + fmtLength + 8, b = new Uint8Array(size), d = new DataView(b.buffer);
+    const tag = (at, s) => { for (let i = 0; i < 4; i++) b[at + i] = s.charCodeAt(i); };
+    tag(0, rf64 ? 'RF64' : 'RIFF'); u32(d, 4, rf64 ? 0xffffffff : size - 8 + dataBytes + (dataBytes % 2)); tag(8, 'WAVE');
+    let at = 12;
+    if (rf64) {
+        tag(at, 'ds64'); u32(d, at + 4, 28);
+        const riff = size - 8 + dataBytes + (dataBytes % 2);
+        d.setBigUint64(at + 8, BigInt(riff), true); d.setBigUint64(at + 16, BigInt(dataBytes), true); d.setBigUint64(at + 24, BigInt(p.frames), true); u32(d, at + 32, 0);
+        at += 36;
+    }
+    tag(at, 'fmt '); u32(d, at + 4, fmtLength);
+    d.setUint16(at + 8, extensible ? 65534 : f.code, true); d.setUint16(at + 10, channels, true); u32(d, at + 12, source.sampleRate);
+    u32(d, at + 16, source.sampleRate * align); d.setUint16(at + 20, align, true); d.setUint16(at + 22, f.bits, true);
+    if (extensible) {
+        d.setUint16(at + 24, 22, true); d.setUint16(at + 26, f.bits, true);
+        // Speaker mask 0: channel order is unspecified, as in the source.
+        u32(d, at + 28, 0); d.setUint16(at + 32, f.code, true);
+        b.set([0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113], at + 34);
+    }
+    at += 8 + fmtLength;
+    tag(at, 'data'); u32(d, at + 4, rf64 ? 0xffffffff : dataBytes);
+    return { header: b, dataBytes, padByte: dataBytes % 2 === 1 };
+}
+// Deterministic triangular dither (two uniform values per sample) so any
+// chunking produces the same file.
+function ditherNoise(index) {
+    const u = x => { x = Math.imul(x ^ x >>> 16, 0x7feb352d); x = Math.imul(x ^ x >>> 15, 0x846ca68b); return ((x ^ x >>> 16) >>> 0) / 4294967296; };
+    return u(index * 2 + 1 | 0) + u(index * 2 + 2 | 0) - 1;
+}
+async function exportSamples(p, start, count) {
+    const read = p.processed ? filteredRead : (a, n, c) => source.read(a, n, c);
+    const data = [];
+    if (p.mix) {
+        const sum = new Float32Array(count);
+        for (const c of p.channels) { const x = await read(start, count, c); for (let i = 0; i < count; i++) sum[i] += x[i]; }
+        for (let i = 0; i < count; i++) sum[i] /= p.channels.length;
+        data.push(sum);
+    }
+    else for (const c of p.channels) data.push(await read(start, count, c));
+    return data;
+}
+function quantize(data, bits, dither, firstIndex) {
+    const scale = 2 ** (bits - 1), lo = -scale, hi = scale - 1, channels = data.length, n = data[0].length, out = [];
+    let clipped = 0;
+    for (let c = 0; c < channels; c++) {
+        const x = data[c], q = new Int32Array(n);
+        for (let i = 0; i < n; i++) {
+            let v = x[i] * scale;
+            if (dither) v += ditherNoise((firstIndex + i) * channels + c);
+            v = Math.round(v);
+            if (v < lo) { v = lo; clipped++; } else if (v > hi) { v = hi; clipped++; }
+            q[i] = v;
+        }
+        out.push(q);
+    }
+    return { q: out, clipped };
+}
+async function exportChunk(params) {
+    const p = validExport(params), f = p.format, index = params.index;
+    if (!Number.isInteger(index) || index < 0) throw Error('Audio export: invalid chunk.');
+    const start = p.start + index * EXPORT_CHUNK, count = Math.min(EXPORT_CHUNK, p.end - start);
+    if (count <= 0) throw Error('Audio export: chunk past the end.');
+    const last = start + count >= p.end;
+    if (p.raw) {
+        const o = originalFormat(), all = await sourceRaw(start, count);
+        if (p.channels.length === o.channels && p.channels.every((c, i) => c === i)) return finishWav(all, count, last, 0);
+        const width = o.bits / 8, out = new Uint8Array(count * p.channels.length * width);
+        for (let i = 0; i < count; i++)
+            for (let j = 0; j < p.channels.length; j++)
+                out.set(all.subarray((i * o.channels + p.channels[j]) * width, (i * o.channels + p.channels[j] + 1) * width), (i * p.channels.length + j) * width);
+        return finishWav(out, count, last, 0);
+    }
+    const data = await exportSamples(p, start, count);
+    let peak = 0;
+    for (const x of data) for (let i = 0; i < count; i++) { const v = Math.abs(x[i]); if (v > peak) peak = v; }
+    if (f.container === 'wav' && f.code === 3) {
+        const channels = data.length, width = f.bits / 8, out = new Uint8Array(count * channels * width), d = new DataView(out.buffer);
+        for (let i = 0; i < count; i++)
+            for (let c = 0; c < channels; c++) {
+                const at = (i * channels + c) * width, v = data[c][i];
+                f.bits === 32 ? d.setFloat32(at, v, true) : d.setFloat64(at, v, true);
+            }
+        return finishWav(out, count, last, 0, peak);
+    }
+    const { q, clipped } = quantize(data, f.bits, !!p.dither && f.bits <= 16, start);
+    if (f.container === 'wav') {
+        const channels = q.length, width = f.bits / 8, out = new Uint8Array(count * channels * width), d = new DataView(out.buffer);
+        for (let i = 0; i < count; i++)
+            for (let c = 0; c < channels; c++) {
+                const at = (i * channels + c) * width, v = q[c][i];
+                if (f.bits === 8) out[at] = v + 128;
+                else if (f.bits === 16) d.setInt16(at, v, true);
+                else if (f.bits === 24) { out[at] = v & 255; out[at + 1] = v >> 8 & 255; out[at + 2] = v >> 16 & 255; }
+                else d.setInt32(at, v, true);
+            }
+        return finishWav(out, count, last, clipped, peak);
+    }
+    // FLAC: chunks are whole multiples of the block size, so frame numbers continue.
+    const parts = [], firstFrame = index * (EXPORT_CHUNK / FLAC_BLOCK);
+    for (let b = 0, frame = firstFrame; b < count; b += FLAC_BLOCK, frame++)
+        parts.push(flacFrame(q.map(x => x.subarray(b, Math.min(count, b + FLAC_BLOCK))), f.bits, frame));
+    let total = 0;
+    for (const x of parts) total += x.length;
+    const bytes = new Uint8Array(total);
+    total = 0;
+    for (const x of parts) { bytes.set(x, total); total += x.length; }
+    return { bytes, frames: count, clipped, peak };
+}
+function finishWav(bytes, frames, last, clipped, peak = null) {
+    // RIFF chunks are word aligned: an odd-length data chunk gets one pad byte.
+    if (last && bytes.length % 2) { const padded = new Uint8Array(bytes.length + 1); padded.set(bytes); bytes = padded; }
+    return { bytes, frames, clipped, peak };
+}
+class BitWriter {
+    constructor(size) { this.data = new Uint8Array(size); this.pos = 0; this.acc = 0; this.n = 0; }
+    grow(extra) {
+        if (this.pos + extra <= this.data.length) return;
+        const next = new Uint8Array(Math.max(this.data.length * 2, this.pos + extra));
+        next.set(this.data.subarray(0, this.pos)); this.data = next;
+    }
+    // Write the low n bits of a non-negative value. Up to 24 bits go straight
+    // into a 32-bit accumulator; larger values are split.
+    write(value, n) {
+        if (n > 24) { this.write(Math.floor(value / 16777216), n - 24); value %= 16777216; n = 24; }
+        this.acc = (this.acc << n | value) >>> 0; this.n += n;
+        if (this.n >= 8) {
+            if (this.pos + 4 > this.data.length) this.grow(4);
+            while (this.n >= 8) { this.n -= 8; this.data[this.pos++] = this.acc >>> this.n & 255; }
+            this.acc &= (1 << this.n) - 1;
+        }
+    }
+    signed(value, n) { this.write(value < 0 ? value + 2 ** n : value, n); }
+    zeros(count) { while (count >= 24) { this.write(0, 24); count -= 24; } if (count) this.write(0, count); }
+    align() { if (this.n) this.write(0, 8 - this.n); }
+    bytes() { return this.data.subarray(0, this.pos); }
+}
+const FLAC_RATES = { 88200: 1, 176400: 2, 192000: 3, 8000: 4, 16000: 5, 22050: 6, 24000: 7, 32000: 8, 44100: 9, 48000: 10, 96000: 11 };
+const FLAC_BITS = { 8: 1, 12: 2, 16: 4, 20: 5, 24: 6 };
+// Residuals of the fixed polynomial predictors (FLAC fixed subframes, orders 0–4)
+// in one pass; the order with the smallest absolute sum is kept.
+function bestFixedResidual(x, res) {
+    const n = x.length, maxOrder = Math.min(4, n - 1), sums = [0, 0, 0, 0, 0];
+    for (let i = 4; i < n; i++) {
+        const e0 = x[i], e1 = e0 - x[i - 1], e2 = e1 - (x[i - 1] - x[i - 2]), e3 = e2 - (x[i - 1] - 2 * x[i - 2] + x[i - 3]),
+            e4 = e3 - (x[i - 1] - 3 * x[i - 2] + 3 * x[i - 3] - x[i - 4]);
+        sums[0] += Math.abs(e0); sums[1] += Math.abs(e1); sums[2] += Math.abs(e2); sums[3] += Math.abs(e3); sums[4] += Math.abs(e4);
+    }
+    let order = 0;
+    for (let o = 1; o <= maxOrder; o++) if (sums[o] < sums[order]) order = o;
+    for (let i = order; i < n; i++)
+        res[i] = order === 0 ? x[i] : order === 1 ? x[i] - x[i - 1] : order === 2 ? x[i] - 2 * x[i - 1] + x[i - 2]
+            : order === 3 ? x[i] - 3 * x[i - 1] + 3 * x[i - 2] - x[i - 3] : x[i] - 4 * x[i - 1] + 6 * x[i - 2] - 4 * x[i - 3] + x[i - 4];
+    return order;
+}
+// Rice coding plan: partition order 0–8 and one parameter per partition,
+// using the estimate bits(k) = count (k + 1) + sum(u) / 2^k on zigzag values u.
+function ricePlan(res, order, n) {
+    const finest = (() => { let po = 0; while (po < 8 && n % (2 ** (po + 1)) === 0 && n / 2 ** (po + 1) >= Math.max(16, order + 1)) po++; return po; })();
+    let sums = new Float64Array(2 ** finest), counts = new Float64Array(2 ** finest);
+    const size = n / 2 ** finest;
+    for (let i = order; i < n; i++) { const v = res[i], u = v >= 0 ? 2 * v : -2 * v - 1, p = Math.floor(i / size); sums[p] += u; counts[p]++; }
+    let best = null;
+    const param = (sum, count) => {
+        let k = count && sum > count ? Math.min(30, Math.max(0, Math.floor(Math.log2(sum / count * Math.LN2)))) : 0, cost = Infinity, pick = 0;
+        for (let r = Math.max(0, k - 1); r <= Math.min(30, k + 1); r++) { const c = count * (r + 1) + sum / 2 ** r; if (c < cost) { cost = c; pick = r; } }
+        return [pick, cost];
+    };
+    for (let po = finest; po >= 0; po--) {
+        let bits = 6, method = 0;
+        const params = [];
+        for (let k = 0; k < sums.length; k++) { const [r, c] = param(sums[k], counts[k]); params.push(r); bits += c; if (r > 14) method = 1; }
+        bits += sums.length * (method ? 5 : 4);
+        if (!best || bits < best.bits) best = { bits, partitionOrder: po, params, method };
+        if (po) {
+            const s2 = new Float64Array(sums.length / 2), c2 = new Float64Array(sums.length / 2);
+            for (let k = 0; k < s2.length; k++) { s2[k] = sums[2 * k] + sums[2 * k + 1]; c2[k] = counts[2 * k] + counts[2 * k + 1]; }
+            sums = s2; counts = c2;
+        }
+    }
+    return best;
+}
+function flacSubframe(w, x, bits, res) {
+    const n = x.length;
+    let constant = true;
+    for (let i = 1; i < n && constant; i++) constant = x[i] === x[0];
+    if (constant) { w.write(0, 8); w.signed(x[0], bits); return; }
+    const order = bestFixedResidual(x, res), plan = ricePlan(res, order, n);
+    if (plan.bits + order * bits >= n * bits) {
+        w.write(2, 8); // verbatim
+        for (let i = 0; i < n; i++) w.signed(x[i], bits);
+        return;
+    }
+    w.write(16 + order * 2, 8); // 0 pad, type 001xxx = fixed predictor of this order, no wasted bits
+    for (let i = 0; i < order; i++) w.signed(x[i], bits);
+    w.write(plan.method, 2); w.write(plan.partitionOrder, 4);
+    const parts = 2 ** plan.partitionOrder, size = n / parts;
+    for (let k = 0; k < parts; k++) {
+        const r = plan.params[k], scale = 2 ** r;
+        w.write(r, plan.method ? 5 : 4);
+        for (let i = k ? k * size : order, end = (k + 1) * size; i < end; i++) {
+            const v = res[i], u = v >= 0 ? 2 * v : -2 * v - 1, q = Math.floor(u / scale), low = u - q * scale;
+            // Unary quotient (q zeros, a one) and the low r bits in one write when they fit.
+            if (q + 1 + r <= 24) w.write(scale + low, q + 1 + r);
+            else { w.zeros(q); w.write(1, 1); if (r) w.write(low, r); }
+        }
+    }
+}
+function flacFrame(channels, bits, frameNumber) {
+    const n = channels[0].length, w = new BitWriter(n * channels.length * (bits + 2) / 8 + 64);
+    w.write(0xfff8, 16);
+    const rate = FLAC_RATES[source.sampleRate] || 0;
+    w.write(7, 4); w.write(rate, 4); // block size code 7: 16-bit (n - 1) after the frame number
+    w.write(channels.length - 1, 4); w.write(FLAC_BITS[bits] || 0, 3); w.write(0, 1);
+    // Frame number in FLAC's UTF-8-like coding.
+    if (frameNumber < 128) w.write(frameNumber, 8);
+    else {
+        let bytes = 2;
+        while (frameNumber >= 2 ** (5 * bytes + 1)) bytes++;
+        w.write((0xff00 >> bytes & 255) | Math.floor(frameNumber / 2 ** (6 * (bytes - 1))), 8);
+        for (let i = bytes - 2; i >= 0; i--) w.write(128 | Math.floor(frameNumber / 2 ** (6 * i)) % 64, 8);
+    }
+    w.write(n - 1, 16);
+    w.write(crc8(w.data, 0, w.pos), 8);
+    const res = new Float64Array(n);
+    for (const x of channels) flacSubframe(w, x, bits, res);
+    w.align();
+    const crc = crc16(w.data, w.pos);
+    w.write(crc, 16);
+    return w.bytes().slice();
 }
 function spectrum(samples, n, output = null, options = null) {
     const plan = fftPlan(n, options?.window, options?.pad), { re, im } = plan, size = plan.size;
@@ -1511,7 +2164,7 @@ async function renderLoop() {
                 ...(result.samples ? [result.samples.buffer] : [])]);
         }
         catch (e) {
-            postMessage({ id: job.id, ...(e.message === 'CANCELLED' ? { result: { cancelled: true } } : { error: e.message }) });
+            postMessage({ id: job.id, ...((e.message === 'CANCELLED' || e.message === 'FILTER_CHANGED') ? { result: { cancelled: true } } : { error: e.message }) });
         }
     }
     renderBusy = false;
@@ -1655,7 +2308,7 @@ async function overviewLoop(token) {
             // n/4-hop FFT windows. Keep overlap at chunk boundaries and zero-pad EOF.
             const p = Math.floor(o.nextFrame * o.hop / 65536) * 65536;
             const n = Math.min(65536, source.frames - p);
-            const a = await filteredRead(p - o.fft / 2, n + o.fft, o.channel);
+            const a = await overviewRead(p - o.fft / 2, n + o.fft, o.channel);
             if (o !== overview || !o.active || token !== overviewToken) return;
             const wave = o.waveLevels[0];
             if (o.wavePosition < p + n) {
@@ -1952,6 +2605,20 @@ self.onmessage = async ({ data: m }) => {
             postMessage({ id: m.id, result: updateAudioFilter(m.params) });
             return;
         }
+        if (m.type === 'exportInfo') {
+            postMessage({ id: m.id, result: { original: originalFormat(), chunk: EXPORT_CHUNK } });
+            return;
+        }
+        if (m.type === 'exportHeader') {
+            const result = exportHeader(m.params);
+            postMessage({ id: m.id, result }, [result.header.buffer]);
+            return;
+        }
+        if (m.type === 'exportChunk') {
+            const result = await exportChunk(m.params);
+            postMessage({ id: m.id, result }, [result.bytes.buffer]);
+            return;
+        }
         if (m.type === 'render') {
             renderToken++;
             if (pendingRender)
@@ -1999,7 +2666,7 @@ self.onmessage = async ({ data: m }) => {
                 postMessage({ id: m.id, result }, transfers);
             }
             catch (e) {
-                postMessage({ id: m.id, ...(e.message === 'CANCELLED' ?
+                postMessage({ id: m.id, ...((e.message === 'CANCELLED' || e.message === 'FILTER_CHANGED') ?
                     { result: { cancelled: true } } : { error: e.message }) });
             }
             finally { secondaryBusy = false; }
@@ -2132,7 +2799,7 @@ self.onmessage = async ({ data: m }) => {
 (() => {
     const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), finite = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
     const MAX_MARKERS = 1000000, HISTORY_BYTES = 256 * 1048576, MAX_IMPORT_BYTES = 256 * 1048576;
-    const app = { file: null, files: [], meta: null, loadEpoch: 0, analysis: null, playback: null, start: 0, span: 10, cursor: 0, playing: false, playEpoch: 0, context: null, gain: null, analyser: null, nodes: new Set(), segments: [], nextPosition: 0, nextWhen: 0, pumpBusy: false, renderSerial: 0, renderTimer: 0, refineTimer: 0, renderFrame: 0, renderTarget: null, prefetchTimer: 0, prefetchTarget: null, zoomHint: null, renderCache: [], renderCacheBytes: 0, lastRender: null, renderPending: false, markers: new Map(), tags: new Map(), selected: null, undo: [], redo: [], historyBytes: 0, dirty: false, annotationRevision: 0, recordingFingerprints: [], page: 0, pageSize: 100, markerVersion: 0, markerIndex: null, filteredIndices: new Map(), tableCache: null, overlayLayers: {}, annotationViews: new Map(), importSources: new Map(), spectralOverlayVisibility: new Map(), sourceVersion: 0, trackHeights: new Map(), resizeObserver: null, plotRenderTimer: 0, tableTimer: 0, tableSerial: 0, importBusy: false, importSerial: 0, held: null, gesture: null, overview: { active: false, progress: 0 }, overviewBatch: null, viewChannel: 0, overviewRequest: 0, audioFilter: null, filterSerial: 0, filterUpdating: false, filterQueued: false, filterResumePlayback: false, filterTaps: 0, selectedChannels: new Set([0]), selectedWaveChannels: new Set([0]), selectedSpecChannels: new Set([0]), secondaryViews: new Map(), secondaryFrameCounter: 0, secondaryAnalysis: null, secondaryRunning: false, secondaryCancelPending: false, secondarySerial: 0, secondaryTimer: 0, visibleSecondary: new Set(), secondaryObserver: null, focusSerial: 0 };
+    const app = { file: null, files: [], meta: null, loadEpoch: 0, analysis: null, playback: null, start: 0, span: 10, cursor: 0, playing: false, playEpoch: 0, context: null, gain: null, analyser: null, nodes: new Set(), segments: [], nextPosition: 0, nextWhen: 0, pumpBusy: false, renderSerial: 0, renderTimer: 0, refineTimer: 0, renderFrame: 0, renderTarget: null, prefetchTimer: 0, prefetchTarget: null, zoomHint: null, renderCache: [], renderCacheBytes: 0, lastRender: null, renderPending: false, markers: new Map(), tags: new Map(), selected: null, undo: [], redo: [], historyBytes: 0, dirty: false, annotationRevision: 0, recordingFingerprints: [], page: 0, pageSize: 100, markerVersion: 0, markerIndex: null, filteredIndices: new Map(), tableCache: null, overlayLayers: {}, annotationViews: new Map(), importSources: new Map(), spectralOverlayVisibility: new Map(), sourceVersion: 0, trackHeights: new Map(), resizeObserver: null, plotRenderTimer: 0, tableTimer: 0, tableSerial: 0, importBusy: false, importSerial: 0, held: null, gesture: null, overview: { active: false, progress: 0 }, overviewBatch: null, viewChannel: 0, overviewRequest: 0, audioFilter: null, filterSerial: 0, filterUpdating: false, filterQueued: false, filterResumePlayback: false, filterTaps: 0, nrSettings: { enabled: false }, noiseReduction: null, nrFft: 0, nrTimer: 0, exportInfo: null, exportPrepared: false, exportJob: null, selectedChannels: new Set([0]), selectedWaveChannels: new Set([0]), selectedSpecChannels: new Set([0]), secondaryViews: new Map(), secondaryFrameCounter: 0, secondaryAnalysis: null, secondaryRunning: false, secondaryCancelPending: false, secondarySerial: 0, secondaryTimer: 0, visibleSecondary: new Set(), secondaryObserver: null, focusSerial: 0 };
     const workerURL = URL.createObjectURL(new Blob([$('audio-worker').textContent], { type: 'text/javascript' }));
     class RPC {
         constructor() {
@@ -2989,7 +3656,7 @@ self.onmessage = async ({ data: m }) => {
     }
     function secondaryWaveKey(ch, canvas, waveVisible = true) {
         const g = geom(canvas);
-        return JSON.stringify([app.loadEpoch, ch, app.span, audioFilterKey(),
+        return JSON.stringify([app.loadEpoch, ch, app.span, audioRenderKey(),
             waveVisible, Math.ceil(g.w)]);
     }
     function secondarySpectrumKey(waveKey, canvas) {
@@ -3120,7 +3787,152 @@ self.onmessage = async ({ data: m }) => {
             if (!app.selectedChannels.has(ch) || ch === channel()) app.secondaryViews.delete(ch);
     }
 
-    function audioFilterKey(f = app.audioFilter) { return f ? JSON.stringify([f.high, f.low]) : 'off'; }
+    /* Noise reduction settings. app.nrSettings holds what the user chose (times
+       in seconds); app.noiseReduction is what the workers run (sample frames). */
+    const NR_DEFAULTS = Object.freeze({ enabled: false, scope: 'view', rangeStart: null, rangeEnd: null, profile: 'auto', percentile: 50,
+        adaptiveWindow: 10, sampleStart: null, sampleEnd: null, method: 'subtract', reduction: 12, sensitivity: 3, freqSmooth: 2,
+        timeSmooth: 1, bandLow: null, bandHigh: null, fft: 0, output: 'clean' });
+    const NR_PRESETS = { gentle: { method: 'subtract', reduction: 8, sensitivity: 2, freqSmooth: 2, timeSmooth: 1 },
+        standard: { method: 'subtract', reduction: 12, sensitivity: 3, freqSmooth: 2, timeSmooth: 1 },
+        strong: { method: 'wiener', reduction: 20, sensitivity: 6, freqSmooth: 3, timeSmooth: 2 },
+        maximum: { method: 'gate', reduction: 35, sensitivity: 9, freqSmooth: 4, timeSmooth: 2 } };
+    // Same field order as nrCoreKey() in the worker.
+    function noiseReductionCoreKey(nr) {
+        return JSON.stringify([nr.profile, nr.profileStart, nr.profileEnd, nr.percentile, nr.fft, nr.reduction,
+            nr.sensitivity, nr.method, nr.freqSmooth, nr.timeSmooth, nr.bandLow, nr.bandHigh, nr.output, nr.adaptiveWindow]);
+    }
+    function noiseReductionKey(nr = app.noiseReduction) {
+        return nr ? noiseReductionCoreKey(nr) + '@' + (nr.scope === 'all' ? 'all' : nr.start + '-' + nr.end) : 'off';
+    }
+    // Key of the audio the overviews describe; must match filterSettingsKey() in the worker.
+    function audioFilterKey(f = app.audioFilter, nr = app.noiseReduction) {
+        return (f ? JSON.stringify([f.high, f.low]) : 'off') + (nr && nr.scope === 'all' ? '|nr:' + noiseReductionCoreKey(nr) : '');
+    }
+    // Key of the samples drawn and played, including section-only cleaning.
+    function audioRenderKey() { return audioFilterKey() + '#' + noiseReductionKey(); }
+    function effectiveNoiseReduction(s = app.nrSettings) {
+        if (!s.enabled || !app.meta) return null;
+        const sr = app.meta.sampleRate, frames = app.meta.frames ?? Math.round(app.meta.duration * sr);
+        const frame = t => clamp(Math.round(t * sr), 0, frames);
+        const section = (a, b, what) => {
+            if (a === null || b === null || !Number.isFinite(a) || !Number.isFinite(b)) throw Error('Enter a start and end time for ' + what + '.');
+            const start = frame(Math.min(a, b)), end = frame(Math.max(a, b));
+            if (end - start < 2) throw Error('The ' + what + ' is too short or outside the recording.');
+            return [start, end];
+        };
+        let start = 0, end = frames;
+        if (s.scope === 'view') { start = frame(app.start); end = Math.max(start + 2, frame(app.start + app.span)); }
+        else if (s.scope === 'range') [start, end] = section(s.rangeStart, s.rangeEnd, 'the time range to clean');
+        let profileStart = null, profileEnd = null;
+        if (s.profile === 'auto') { profileStart = start; profileEnd = Math.min(frames, end); }
+        else if (s.profile === 'sample') [profileStart, profileEnd] = section(s.sampleStart, s.sampleEnd, 'the noise-only section');
+        const nyquist = sr / 2, band = v => v === null ? null : clamp(v, 0, nyquist);
+        let bandLow = band(s.bandLow), bandHigh = band(s.bandHigh);
+        if (bandLow !== null && bandHigh !== null && bandLow >= bandHigh) throw Error('“Clean from” must be below “to”.');
+        if (bandLow === 0) bandLow = null;
+        if (bandHigh === nyquist) bandHigh = null;
+        return { scope: s.scope === 'all' ? 'all' : 'range', start, end: Math.min(frames, end), profile: s.profile, profileStart, profileEnd,
+            percentile: clamp(s.percentile, 5, 95) / 100, fft: s.fft, reduction: clamp(s.reduction, 0, 60), sensitivity: clamp(s.sensitivity, -6, 24),
+            method: s.method, freqSmooth: clamp(Math.round(s.freqSmooth), 0, 16), timeSmooth: clamp(Math.round(s.timeSmooth), 0, 8),
+            bandLow, bandHigh, output: s.output, adaptiveWindow: clamp(s.adaptiveWindow, 1, 120) };
+    }
+    function noiseReductionLabel(s = app.nrSettings, nr = app.noiseReduction) {
+        if (!s.enabled || !nr) return 'Off';
+        const where = s.scope === 'view' ? 'visible section' : s.scope === 'all' ? 'whole recording' : fmt(nr.start / app.meta.sampleRate, 3) + '–' + fmt(nr.end / app.meta.sampleRate, 3) + ' s';
+        const learn = s.profile === 'auto' ? 'auto' : s.profile === 'adaptive' ? 'auto, changing noise' : 'noise sample';
+        const method = { subtract: 'subtraction', wiener: 'Wiener', gate: 'gate' }[s.method];
+        return 'On · ' + learn + ' · ' + where + ' · ' + method + ' up to −' + fmt(s.reduction) + ' dB' + (s.output === 'removed' ? ' · playing removed noise' : '');
+    }
+    function showNoiseReductionState(error = '') {
+        const label = error ? error + ' · previous noise settings kept' : noiseReductionLabel();
+        for (const id of ['nrInfo', 'nrPanelInfo']) {
+            $(id).textContent = label + (id === 'nrPanelInfo' && !error && app.noiseReduction ? ' · frame ' + app.nrFft + ' samples (' + fmt(app.nrFft / app.meta.sampleRate * 1000, 1) + ' ms)' : '');
+            $(id).classList.toggle('error', !!error);
+        }
+        $('nrEnabled').checked = app.nrSettings.enabled;
+        $('nrPanelEnabled').checked = app.nrSettings.enabled;
+    }
+    function writeNoiseReductionPanel(s = app.nrSettings) {
+        const num = v => v === null || v === undefined ? '' : String(v);
+        $('nrPanelEnabled').checked = s.enabled;
+        for (const r of document.querySelectorAll('input[name=nrScope]')) r.checked = r.value === s.scope;
+        for (const r of document.querySelectorAll('input[name=nrProfile]')) r.checked = r.value === s.profile;
+        $('nrRangeStart').value = num(s.rangeStart); $('nrRangeEnd').value = num(s.rangeEnd);
+        $('nrSampleStart').value = num(s.sampleStart); $('nrSampleEnd').value = num(s.sampleEnd);
+        $('nrAdaptiveWindow').value = num(s.adaptiveWindow); $('nrPercentile').value = num(s.percentile);
+        $('nrMethod').value = s.method; $('nrReduction').value = s.reduction; $('nrSensitivity').value = s.sensitivity;
+        $('nrFreqSmooth').value = s.freqSmooth; $('nrTimeSmooth').value = s.timeSmooth;
+        $('nrBandLow').value = num(s.bandLow); $('nrBandHigh').value = num(s.bandHigh);
+        $('nrFft').value = String(s.fft); $('nrOutput').value = s.output;
+        const preset = Object.entries(NR_PRESETS).find(([, p]) => Object.entries(p).every(([k, v]) => s[k] === v));
+        $('nrPreset').value = preset ? preset[0] : 'custom';
+        syncNoiseReductionPanel();
+    }
+    function syncNoiseReductionPanel() {
+        $('nrReductionValue').textContent = $('nrReduction').value + ' dB';
+        $('nrSensitivityValue').textContent = $('nrSensitivity').value + ' dB';
+        const scope = document.querySelector('input[name=nrScope]:checked')?.value, profile = document.querySelector('input[name=nrProfile]:checked')?.value;
+        for (const id of ['nrRangeStart', 'nrRangeEnd', 'nrRangeView', 'nrRangeLabel']) $(id).disabled = scope !== 'range';
+        for (const id of ['nrSampleStart', 'nrSampleEnd', 'nrSampleView', 'nrSampleLabel']) $(id).disabled = profile !== 'sample';
+        $('nrAdaptiveWindow').disabled = profile !== 'adaptive';
+        $('nrPercentile').disabled = profile === 'sample';
+        const selected = app.markers.get(app.selected);
+        if (!selected || !(selected.end > selected.start)) $('nrRangeLabel').disabled = $('nrSampleLabel').disabled = true;
+    }
+    function readNoiseReductionPanel() {
+        const num = (id, fallback = null) => {
+            const input = $(id), value = input.value.trim();
+            if (input.validity.badInput) throw Error('Enter a number in ' + (input.closest('label')?.textContent.trim() || id) + '.');
+            if (!value) return fallback;
+            const v = Number(value);
+            if (!Number.isFinite(v)) throw Error('Enter a number in ' + (input.closest('label')?.textContent.trim() || id) + '.');
+            return v;
+        };
+        return { enabled: $('nrPanelEnabled').checked, scope: document.querySelector('input[name=nrScope]:checked')?.value || 'view',
+            rangeStart: num('nrRangeStart'), rangeEnd: num('nrRangeEnd'), profile: document.querySelector('input[name=nrProfile]:checked')?.value || 'auto',
+            percentile: num('nrPercentile', 50), adaptiveWindow: num('nrAdaptiveWindow', 10), sampleStart: num('nrSampleStart'), sampleEnd: num('nrSampleEnd'),
+            method: $('nrMethod').value, reduction: Number($('nrReduction').value), sensitivity: Number($('nrSensitivity').value),
+            freqSmooth: num('nrFreqSmooth', 0), timeSmooth: num('nrTimeSmooth', 0), bandLow: num('nrBandLow'), bandHigh: num('nrBandHigh'),
+            fft: Number($('nrFft').value), output: $('nrOutput').value };
+    }
+    // Live apply from the panel, debounced so typing and slider drags coalesce.
+    function noiseReductionPanelChanged(e) {
+        if (e?.target?.id === 'nrPreset') {
+            const p = NR_PRESETS[$('nrPreset').value];
+            if (p) { $('nrMethod').value = p.method; $('nrReduction').value = p.reduction; $('nrSensitivity').value = p.sensitivity; $('nrFreqSmooth').value = p.freqSmooth; $('nrTimeSmooth').value = p.timeSmooth; }
+        }
+        else if (['nrMethod', 'nrReduction', 'nrSensitivity', 'nrFreqSmooth', 'nrTimeSmooth'].includes(e?.target?.id)) $('nrPreset').value = 'custom';
+        syncNoiseReductionPanel();
+        let next;
+        try { next = readNoiseReductionPanel(); }
+        catch (error) { showNoiseReductionState(error.message); return; }
+        app.nrSettings = next;
+        $('nrEnabled').checked = next.enabled;
+        clearTimeout(app.nrTimer);
+        app.nrTimer = setTimeout(() => applyAudioFilter().catch(report), e?.type === 'input' ? 350 : 60);
+    }
+    function setNoiseReductionTimes(prefix, a, b) {
+        $(prefix + 'Start').value = fmt(a, 6); $(prefix + 'End').value = fmt(b, 6);
+        noiseReductionPanelChanged({ type: 'change' });
+    }
+    function selectedLabelRange() {
+        const m = app.markers.get(app.selected);
+        return m && m.end > m.start ? [m.start, m.end] : null;
+    }
+    // In "visible section" mode the cleaning follows navigation once it settles.
+    function followNoiseReduction() {
+        if (!app.nrSettings.enabled || app.nrSettings.scope !== 'view') return;
+        clearTimeout(app.nrTimer);
+        // During playback the view jumps a page at a time, so clean the new page at once.
+        app.nrTimer = setTimeout(() => applyAudioFilter().catch(report), app.playing ? 30 : 450);
+    }
+    function resetNoiseReduction() {
+        clearTimeout(app.nrTimer);
+        app.nrSettings = { ...NR_DEFAULTS }; app.noiseReduction = null; app.nrFft = 0;
+        writeNoiseReductionPanel();
+        showNoiseReductionState();
+        $('nrPanel').open && $('nrPanel').close();
+    }
     function readAudioFilterInputs() {
         if (!app.meta) return null;
         const cutoff = id => {
@@ -3147,63 +3959,86 @@ self.onmessage = async ({ data: m }) => {
         if (!app.meta) return;
         // Coalesce edits while worker responses or overview restoration are pending.
         if (app.filterUpdating) { app.filterQueued = true; return; }
-        let next;
+        clearTimeout(app.nrTimer);
+        let next, nextNR = app.noiseReduction, nrError = '';
         try { next = readAudioFilterInputs(); }
         catch (e) {
             $('audioFilterInfo').textContent = e.message + ' · previous filter retained';
             $('audioFilterInfo').classList.add('error');
             return;
         }
+        try { nextNR = effectiveNoiseReduction(); }
+        catch (e) { nrError = e.message; }
         $('audioFilterInfo').classList.remove('error');
-        if (audioFilterKey(next) === audioFilterKey()) {
+        const firSame = audioFilterKey(next, null) === audioFilterKey(app.audioFilter, null), nrSame = noiseReductionKey(nextNR) === noiseReductionKey();
+        if (firSame && nrSame) {
             $('audioFilterInfo').textContent = audioFilterLabel(app.audioFilter, app.filterTaps);
+            showNoiseReductionState(nrError);
             return;
         }
-        const serial = ++app.filterSerial, epoch = app.loadEpoch, previous = app.audioFilter, wasPlaying = app.playing || app.filterResumePlayback;
-        app.filterResumePlayback = wasPlaying;
+        // Changes to what the overviews describe (FIR, whole-recording cleaning)
+        // pause playback and rebuild them; moving section-only cleaning does not.
+        const hard = audioFilterKey(next, nextNR) !== audioFilterKey();
+        const serial = ++app.filterSerial, epoch = app.loadEpoch, previous = app.audioFilter, previousNR = app.noiseReduction;
+        const wasPlaying = hard && (app.playing || app.filterResumePlayback);
+        const params = (f, nr) => ({ high: f?.high ?? null, low: f?.low ?? null, nr });
         app.filterUpdating = true;
-        pause();
-        $('playPauseBtn').disabled = true;
+        if (hard) {
+            app.filterResumePlayback = wasPlaying;
+            pause();
+            $('playPauseBtn').disabled = true;
+        }
         cancelZoomPrefetch();
         app.renderSerial++;
         clearTimeout(app.renderTimer); app.renderTimer = 0;
         clearTimeout(app.refineTimer); app.refineTimer = 0;
         app.analysis?.call('cancelRender').catch(() => {});
         app.renderTarget = null;
-        app.lastRender = null; app.renderCache = []; app.renderCacheBytes = 0;
+        app.renderCache = []; app.renderCacheBytes = 0;
+        if (hard) app.lastRender = null;
         // A filter change invalidates every secondary waveform and FFT preview.
         app.secondaryViews.clear();
         app.secondarySerial++;
         clearTimeout(app.secondaryTimer);
         app.renderPending = true;
-        $('renderInfo').textContent = 'Applying audio filter…';
-        $('audioFilterInfo').textContent = 'Applying · ' + audioFilterLabel(next);
+        $('renderInfo').textContent = firSame ? 'Applying noise reduction…' : 'Applying audio filter…';
+        if (!firSame) $('audioFilterInfo').textContent = 'Applying · ' + audioFilterLabel(next);
+        if (!nrSame) $('nrInfo').textContent = nextNR ? 'Applying…' : 'Off';
         paintAll();
         try {
             const [analysis] = await Promise.all([
-                app.analysis.call('setFilter', next), app.playback.call('setFilter', next),
-                ...(app.secondaryAnalysis ? [app.secondaryAnalysis.call('setFilter', next)] : [])
+                app.analysis.call('setFilter', params(next, nextNR)), app.playback.call('setFilter', params(next, nextNR)),
+                ...(app.secondaryAnalysis ? [app.secondaryAnalysis.call('setFilter', params(next, nextNR))] : [])
             ]);
             if (epoch !== app.loadEpoch || serial !== app.filterSerial) return;
             app.audioFilter = next;
-            app.overviewBatch = null;
+            app.noiseReduction = nextNR;
+            app.nrFft = analysis.nrFft || 0;
             app.filterTaps = analysis.taps;
             $('audioFilterInfo').textContent = audioFilterLabel(next, analysis.taps);
-            updateOverviewControls({ active: false, progress: 0 });
-            await restoreOverview();
-            if (epoch !== app.loadEpoch || serial !== app.filterSerial) return;
+            showNoiseReductionState(nrError);
+            if (hard) {
+                app.overviewBatch = null;
+                updateOverviewControls({ active: false, progress: 0 });
+                await restoreOverview();
+                if (epoch !== app.loadEpoch || serial !== app.filterSerial) return;
+            }
             requestRender();
             if (wasPlaying && !app.filterQueued) { app.filterResumePlayback = false; await play(); }
         }
         catch (e) {
             if (epoch !== app.loadEpoch || serial !== app.filterSerial) return;
             try {
-                await Promise.all([app.analysis.call('setFilter', previous), app.playback.call('setFilter', previous),
-                    ...(app.secondaryAnalysis ? [app.secondaryAnalysis.call('setFilter', previous)] : [])]);
+                await Promise.all([app.analysis.call('setFilter', params(previous, previousNR)), app.playback.call('setFilter', params(previous, previousNR)),
+                    ...(app.secondaryAnalysis ? [app.secondaryAnalysis.call('setFilter', params(previous, previousNR))] : [])]);
             } catch { /* Preserve original error. */ }
             app.audioFilter = previous;
-            $('audioFilterInfo').textContent = e.message + ' · previous filter retained';
-            $('audioFilterInfo').classList.add('error');
+            app.noiseReduction = previousNR;
+            if (!firSame) {
+                $('audioFilterInfo').textContent = e.message + ' · previous filter retained';
+                $('audioFilterInfo').classList.add('error');
+            }
+            else showNoiseReductionState(e.message);
             requestRender();
             app.filterResumePlayback = false;
             if (wasPlaying) await play();
@@ -3284,7 +4119,7 @@ self.onmessage = async ({ data: m }) => {
         $('displayFreqMin').max = $('displayFreqMax').max = app.meta ? app.meta.sampleRate / 2 : 48000;
         return f;
     }
-    const readyControls = ['highPassHz', 'lowPassHz', 'channelSelectAll', 'channelSolo', 'playPauseBtn', 'stopBtn', 'prevBtn', 'nextBtn', 'gotoBtn', 'scrubSlider', 'zoomIn', 'zoomOut', 'fitBtn', 'panLeft', 'panRight', 'scrollSlider', 'fullBandBtn', 'overviewBtn', 'clearSavedOverviews', 'addPointBtn', 'exportJson', 'exportCsv', 'exportRaven', 'exportTxt', 'importBtn'];
+    const readyControls = ['highPassHz', 'lowPassHz', 'nrEnabled', 'nrAdvancedBtn', 'exportAudioBtn', 'channelSelectAll', 'channelSolo', 'playPauseBtn', 'stopBtn', 'prevBtn', 'nextBtn', 'gotoBtn', 'scrubSlider', 'zoomIn', 'zoomOut', 'fitBtn', 'panLeft', 'panRight', 'scrollSlider', 'fullBandBtn', 'overviewBtn', 'clearSavedOverviews', 'addPointBtn', 'exportJson', 'exportCsv', 'exportRaven', 'exportTxt', 'importBtn'];
     function ready(enabled) {
         for (const id of readyControls)
             $(id).disabled = !enabled;
@@ -3356,6 +4191,10 @@ self.onmessage = async ({ data: m }) => {
         $('highPassHz').value = ''; $('lowPassHz').value = '';
         $('audioFilterInfo').textContent = 'Off · original audio';
         $('audioFilterInfo').classList.remove('error');
+        resetNoiseReduction();
+        if (app.exportJob) stopAudioExport();
+        app.exportInfo = null; app.exportPrepared = false;
+        if ($('audioExportDialog').open) $('audioExportDialog').close();
         app.overviewRequest++;
         app.importSerial++;
         pause();
@@ -3704,6 +4543,7 @@ self.onmessage = async ({ data: m }) => {
         const changed = previousStart !== app.start || previousSpan !== app.span;
         if (changed && $('visibleOnly').checked)
             app.markers.size < 10000 ? renderMarkerTable() : scheduleMarkerTable();
+        if (changed) followNoiseReduction();
         if (changed || !app.lastRender) requestRender();
     }
     function zoom(factor, anchor = app.start + app.span / 2) {
@@ -3790,7 +4630,7 @@ self.onmessage = async ({ data: m }) => {
         return JSON.stringify([app.loadEpoch, channel(), Number($('fftSize').value),
             f.min, f.max, currentScale(), min, max, $('colorMap').value, spectralSettingsKey(),
             Math.ceil(g.w), Math.ceil(g.h), $('specPlot').hidden, $('wavePlot').hidden,
-            audioFilterKey(),
+            audioRenderKey(),
             !!app.overview.complete, app.overview.revision || 0]);
     }
     function sameZoom(a, b) {
@@ -3945,7 +4785,7 @@ self.onmessage = async ({ data: m }) => {
     function renderDescription(r, prefix = 'Waveform: ') {
         const s = r.stats;
         return prefix + (r.mode === 'hidden' ? 'waveform off' : r.mode === 'samples' ?
-            (app.audioFilter ? 'connected filtered native-rate samples' : 'connected native samples') :
+            (app.audioFilter || app.noiseReduction ? 'connected filtered native-rate samples' : 'connected native samples') :
             r.mode + ' connected envelope') +
             (r.mode === 'sampled' ? ' preview — zoom or build overview' : '') + ' · Δf ' +
             fmt(app.meta.sampleRate / r.fft, 2) + ' Hz' + ((r.pad || 1) > 1 ? ' (bins every ' + fmt(app.meta.sampleRate / r.fft / r.pad, 2) + ' Hz, ' + r.pad + '× zero-padded)' : '') +
@@ -6492,6 +7332,201 @@ self.onmessage = async ({ data: m }) => {
         check();
         return new Blob([...body, ...directory, end], {type:'application/zip'});
     }
+    /* Audio export. A dedicated worker encodes consecutive chunks; each chunk is
+       written to disk (File System Access API) as it arrives, or gathered into
+       a Blob that the browser can keep on disk, so whole recordings export
+       without holding the decoded audio in memory. */
+    const EXPORT_FORMATS = { wav32f: { container: 'wav', code: 3, bits: 32 }, wav24: { container: 'wav', code: 1, bits: 24 }, wav16: { container: 'wav', code: 1, bits: 16 },
+        flac24: { container: 'flac', code: 1, bits: 24 }, flac16: { container: 'flac', code: 1, bits: 16 } };
+    function sizeText(bytes) {
+        return bytes >= 1073741824 ? fmt(bytes / 1073741824, 2) + ' GiB' : bytes >= 1048576 ? fmt(bytes / 1048576, 1) + ' MiB' : fmt(bytes / 1024, 1) + ' KiB';
+    }
+    function shownChannels() {
+        return [...new Set([...app.selectedWaveChannels, ...app.selectedSpecChannels])].filter(c => c < app.meta.channels).sort((a, b) => a - b);
+    }
+    function originalFormatText(o) {
+        return o.reason ? 'unavailable: ' + o.reason : o.container === 'flac' ? 'FLAC ' + o.bits + '-bit' : 'WAV ' + o.bits + '-bit ' + (o.code === 3 ? 'float' : 'PCM');
+    }
+    async function openAudioExport() {
+        if (!app.meta || app.exportJob) return;
+        const epoch = app.loadEpoch;
+        app.exportInfo ||= await app.analysis.call('exportInfo');
+        if (epoch !== app.loadEpoch) return;
+        const o = app.exportInfo.original, select = $('exChannel');
+        select.replaceChildren(...Array.from({ length: app.meta.channels }, (_, c) => new Option('Channel ' + (c + 1), String(c))));
+        $('exChannels').querySelector('[value=all]').textContent = app.meta.channels === 1 ? 'The one channel' : 'All ' + app.meta.channels + ' channels';
+        const original = $('exFormat').querySelector('[value=original]');
+        original.textContent = 'Same as the uploaded file (' + originalFormatText(o) + ')';
+        original.disabled = !!o.reason;
+        if (!app.exportPrepared) {
+            app.exportPrepared = true;
+            $('exStart').value = fmt(app.start, 6); $('exEnd').value = fmt(app.start + app.span, 6);
+            $('exFormat').value = o.reason ? 'wav32f' : 'original';
+            $('exName').value = '';
+        }
+        const active = !!(app.audioFilter || app.noiseReduction);
+        document.querySelector('input[name=exProcess][value=processed]').parentElement.lastChild.textContent =
+            active ? ' As shown and heard (' + [app.audioFilter && audioFilterLabel(app.audioFilter).split(' · ')[0], app.noiseReduction && 'noise reduction'].filter(Boolean).join(' + ') + ')' : ' As shown and heard (no filter or noise reduction is on, so this equals the original)';
+        document.querySelector('input[name=exProcess][value=' + (active ? 'processed' : 'original') + ']').checked = true;
+        document.querySelector('input[name=exRange][value=label]').disabled = !selectedLabelRange();
+        if (document.querySelector('input[name=exRange]:checked').disabled) document.querySelector('input[name=exRange][value=all]').checked = true;
+        $('exProgressRow').hidden = true;
+        $('exStartBtn').disabled = false;
+        $('exCancelBtn').textContent = 'Cancel';
+        updateAudioExportSummary();
+        $('audioExportDialog').showModal();
+    }
+    function audioExportPlan() {
+        const meta = app.meta, sr = meta.sampleRate, frames = meta.frames ?? Math.round(meta.duration * sr), o = app.exportInfo.original;
+        const range = document.querySelector('input[name=exRange]:checked').value;
+        let a = 0, b = meta.duration;
+        if (range === 'view') { a = app.start; b = app.start + app.span; }
+        else if (range === 'label') { const r = selectedLabelRange(); if (!r) throw Error('Select a label with a time range first.'); [a, b] = r; }
+        else if (range === 'custom') {
+            a = Number($('exStart').value); b = Number($('exEnd').value);
+            if (!$('exStart').value.trim() || !$('exEnd').value.trim() || !Number.isFinite(a) || !Number.isFinite(b)) throw Error('Enter a start and end time.');
+            if (b <= a) throw Error('The end time must be after the start time.');
+        }
+        const start = clamp(Math.round(a * sr), 0, frames), end = clamp(Math.round(b * sr), 0, frames);
+        if (end <= start) throw Error('The time range is empty or outside the recording.');
+        const how = $('exChannels').value, shown = shownChannels();
+        const channels = how === 'all' ? Array.from({ length: meta.channels }, (_, c) => c) : how === 'one' ? [Number($('exChannel').value)] : shown;
+        const mix = how === 'mix' && channels.length > 1, outChannels = mix ? 1 : channels.length;
+        const processed = document.querySelector('input[name=exProcess]:checked').value === 'processed' && !!(app.audioFilter || app.noiseReduction);
+        const choice = $('exFormat').value;
+        let format, raw = false;
+        if (choice === 'original') {
+            if (o.reason) throw Error('Same-as-uploaded format is ' + originalFormatText(o) + ' Choose WAV or FLAC.');
+            format = { container: o.container, code: o.code, bits: o.bits };
+            raw = o.container === 'wav' && !processed && !mix;
+        }
+        else format = EXPORT_FORMATS[choice];
+        if (format.container === 'flac' && outChannels > 8) throw Error('FLAC holds at most 8 channels; choose WAV or fewer channels.');
+        // Dither only where samples are not already on the 16-bit grid.
+        const sourceBits = o.reason ? 32 : o.code === 3 ? 33 : o.bits;
+        const dither = $('exDither').checked && format.code === 1 && format.bits <= 16 && (processed || mix || sourceBits > format.bits);
+        const count = end - start, bytesPerFrame = outChannels * format.bits / 8;
+        const estimate = format.container === 'flac' ? count * bytesPerFrame * .6 : count * bytesPerFrame + 80;
+        const ext = format.container === 'flac' ? '.flac' : '.wav';
+        const stem = app.file.name.replace(/\.[^.]+$/, '') + (app.files.length > 1 ? '+' + (app.files.length - 1) + '-files' : '');
+        const suffix = range === 'all' ? '' : '_' + fmt(start / sr, 3).replace('.', 'p') + '-' + fmt(end / sr, 3).replace('.', 'p') + 's';
+        const typed = $('exName').value.trim().replace(/[\\/:*?"<>|]+/g, '_');
+        const name = typed ? (typed.toLowerCase().endsWith(ext) ? typed : typed.replace(/\.(wav|flac)$/i, '') + ext)
+            : stem + suffix + (mix ? '_mix' : how === 'one' ? '_ch' + (channels[0] + 1) : '') + (processed ? '_processed' : '') + ext;
+        return { params: { start, end, channels, mix, processed, raw, dither, format }, name, estimate, outChannels, seconds: count / sr, dither };
+    }
+    function updateAudioExportSummary() {
+        $('exChannelPick').hidden = $('exChannels').value !== 'one';
+        for (const id of ['exStart', 'exEnd']) $(id).disabled = document.querySelector('input[name=exRange]:checked').value !== 'custom';
+        const choice = $('exFormat').value, o = app.exportInfo?.original || {};
+        $('exDitherWrap').hidden = !(['wav16', 'flac16'].includes(choice) || (choice === 'original' && o.code === 1 && o.bits <= 16));
+        const hints = { original: o.reason ? '' : o.container === 'wav' ? 'Unprocessed channels are copied byte for byte from the file.' : 'Re-encoded losslessly at the original bit depth.',
+            wav32f: 'Keeps every value exactly, including anything above full scale after filtering.', wav24: 'Studio resolution; values above full scale are clipped.',
+            wav16: 'CD resolution; values above full scale are clipped.', flac24: 'Lossless and usually 40–60% smaller than WAV.', flac16: 'Lossless at 16 bits and usually 40–60% smaller than WAV.' };
+        $('exFormatHint').textContent = hints[choice] || '';
+        if (!$('exName').value.trim() || $('exName').dataset.auto === '1') {
+            try { $('exName').value = ''; $('exName').placeholder = audioExportPlan().name; } catch { /* shown below */ }
+        }
+        try {
+            const plan = audioExportPlan();
+            $('exSummary').textContent = fmt(plan.seconds, 3) + ' s · ' + plan.outChannels + ' channel' + (plan.outChannels > 1 ? 's' : '') + ' · ' + fmt(app.meta.sampleRate) + ' Hz · ' +
+                (plan.params.format.container === 'flac' ? 'about ' : '') + sizeText(plan.estimate) + (plan.params.processed ? ' · as shown and heard' : ' · original samples') +
+                (plan.params.raw ? ' · exact copy' : '') + (plan.dither ? ' · dithered' : '') + (!window.showSaveFilePicker && plan.estimate > 1073741824 ? ' · large file: your browser will hold it until the download starts' : '');
+            $('exSummary').classList.remove('error');
+            $('exStartBtn').disabled = !!app.exportJob;
+        }
+        catch (e) {
+            $('exSummary').textContent = e.message;
+            $('exSummary').classList.add('error');
+            $('exStartBtn').disabled = true;
+        }
+    }
+    async function runAudioExport() {
+        if (app.exportJob) return;
+        let plan;
+        try { plan = audioExportPlan(); }
+        catch (e) { $('exSummary').textContent = e.message; $('exSummary').classList.add('error'); return; }
+        const name = $('exName').value.trim() ? plan.name : ($('exName').placeholder || plan.name);
+        // Ask for the destination first, while the click still counts as a user gesture.
+        let writable = null;
+        if (window.showSaveFilePicker) {
+            try {
+                const flac = plan.params.format.container === 'flac';
+                const handle = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: flac ? 'FLAC audio' : 'WAV audio', accept: { [flac ? 'audio/flac' : 'audio/wav']: [flac ? '.flac' : '.wav'] } }] });
+                writable = await handle.createWritable();
+            }
+            catch (e) {
+                if (e.name === 'AbortError') return;
+                writable = null;
+            }
+        }
+        const job = { cancelled: false, writable, worker: null }, epoch = app.loadEpoch, started = performance.now();
+        app.exportJob = job;
+        $('exStartBtn').disabled = true;
+        $('exCancelBtn').textContent = 'Stop export';
+        $('exProgressRow').hidden = false;
+        $('exProgress').value = 0;
+        $('exProgressText').textContent = 'Starting…';
+        let parts = [], pendingBytes = 0, written = 0, clipped = 0;
+        const write = async bytes => {
+            written += bytes.length;
+            if (job.writable) { await job.writable.write(bytes); return; }
+            parts.push(bytes); pendingBytes += bytes.length;
+            // Fold chunks into one Blob every 64 MiB so the browser can move them out of JavaScript memory.
+            if (pendingBytes >= 67108864) { parts = [new Blob(parts)]; pendingBytes = 0; }
+        };
+        try {
+            const w = job.worker = new RPC();
+            await w.call('init', app.files.length === 1 ? app.file : app.files);
+            if (plan.params.processed)
+                await w.call('setFilter', { high: app.audioFilter?.high ?? null, low: app.audioFilter?.low ?? null, nr: app.noiseReduction });
+            const { header } = await w.call('exportHeader', plan.params), chunk = app.exportInfo.chunk;
+            await write(header);
+            const total = Math.ceil((plan.params.end - plan.params.start) / chunk);
+            let next = w.call('exportChunk', { ...plan.params, index: 0 });
+            for (let index = 0; index < total; index++) {
+                const result = await next;
+                if (job.cancelled || epoch !== app.loadEpoch) throw Error('EXPORT_STOPPED');
+                // Encode the next chunk while this one is written.
+                if (index + 1 < total) next = w.call('exportChunk', { ...plan.params, index: index + 1 });
+                await write(result.bytes);
+                clipped += result.clipped;
+                const done = (index + 1) / total, elapsed = (performance.now() - started) / 1000;
+                $('exProgress').value = done;
+                $('exProgressText').textContent = Math.round(done * 100) + '% · ' + sizeText(written) + (done < 1 && elapsed > 2 ? ' · about ' + Math.ceil(elapsed / done - elapsed) + ' s left' : '');
+            }
+            if (job.writable) await job.writable.close();
+            else downloadBlob(new Blob(parts, { type: plan.params.format.container === 'flac' ? 'audio/flac' : 'audio/wav' }), name);
+            parts = [];
+            const note = clipped ? ' ' + clipped.toLocaleString() + ' samples were above full scale and were clipped; WAV 32-bit float keeps them.' : '';
+            status('Exported ' + name + ' (' + sizeText(written) + ', ' + fmt(plan.seconds, 3) + ' s) in ' + fmt((performance.now() - started) / 1000, 1) + ' s.' + note);
+            if ($('audioExportDialog').open) $('audioExportDialog').close();
+        }
+        catch (e) {
+            parts = [];
+            if (job.writable) await job.writable.abort().catch(() => {});
+            if (e.message === 'EXPORT_STOPPED' || job.cancelled) status('Audio export stopped; no file was saved.');
+            else {
+                $('exSummary').textContent = e.message;
+                $('exSummary').classList.add('error');
+                report(e);
+            }
+        }
+        finally {
+            job.worker?.close();
+            if (app.exportJob === job) app.exportJob = null;
+            $('exProgressRow').hidden = true;
+            $('exCancelBtn').textContent = 'Cancel';
+            if ($('audioExportDialog').open) updateAudioExportSummary();
+        }
+    }
+    function stopAudioExport() {
+        const job = app.exportJob;
+        if (!job) { $('audioExportDialog').close(); return; }
+        job.cancelled = true;
+        // Terminating the worker rejects the pending chunk at once.
+        job.worker?.close();
+    }
     function downloadBlob(blob, filename) {
         const url = URL.createObjectURL(blob), a = document.createElement('a');
         a.href = url;
@@ -7137,6 +8172,42 @@ self.onmessage = async ({ data: m }) => {
     });
     handle('volume', 'input', updateVolume);
     for (const id of ['highPassHz', 'lowPassHz']) handle(id, 'change', applyAudioFilter);
+    handle('exportAudioBtn', 'click', openAudioExport);
+    handle('exStartBtn', 'click', runAudioExport);
+    handle('exCancelBtn', 'click', stopAudioExport);
+    $('audioExportDialog').addEventListener('cancel', e => { if (app.exportJob) { e.preventDefault(); stopAudioExport(); } });
+    for (const el of $('audioExportDialog').querySelectorAll('input, select'))
+        el.addEventListener(el.type === 'number' || el.type === 'text' ? 'input' : 'change', () => { try { updateAudioExportSummary(); } catch (error) { report(error); } });
+    handle('nrEnabled', 'change', () => {
+        app.nrSettings = { ...app.nrSettings, enabled: $('nrEnabled').checked };
+        $('nrPanelEnabled').checked = app.nrSettings.enabled;
+        return applyAudioFilter();
+    });
+    handle('nrAdvancedBtn', 'click', () => {
+        const panel = $('nrPanel');
+        if (panel.open) { panel.close(); return; }
+        writeNoiseReductionPanel();
+        // Non-modal, so the plots stay visible and playable while settings change.
+        panel.show();
+        $('nrPanelEnabled').focus();
+    });
+    handle('nrPanelClose', 'click', () => $('nrPanel').close());
+    $('nrPanel').addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); $('nrPanel').close(); $('nrAdvancedBtn').focus(); } });
+    for (const el of $('nrPanel').querySelectorAll('input, select'))
+        for (const type of ['input', 'change']) {
+            if (type === 'input' && !(el.type === 'range' || el.type === 'number')) continue;
+            el.addEventListener(type, e => { try { noiseReductionPanelChanged(e); } catch (error) { report(error); } });
+        }
+    handle('nrRangeView', 'click', () => setNoiseReductionTimes('nrRange', app.start, app.start + app.span));
+    handle('nrSampleView', 'click', () => setNoiseReductionTimes('nrSample', app.start, app.start + app.span));
+    handle('nrRangeLabel', 'click', () => { const r = selectedLabelRange(); if (r) setNoiseReductionTimes('nrRange', ...r); });
+    handle('nrSampleLabel', 'click', () => { const r = selectedLabelRange(); if (r) setNoiseReductionTimes('nrSample', ...r); });
+    handle('nrDefaults', 'click', () => {
+        app.nrSettings = { ...NR_DEFAULTS, enabled: app.nrSettings.enabled, rangeStart: app.nrSettings.rangeStart, rangeEnd: app.nrSettings.rangeEnd,
+            sampleStart: app.nrSettings.sampleStart, sampleEnd: app.nrSettings.sampleEnd };
+        writeNoiseReductionPanel();
+        return applyAudioFilter();
+    });
     handle('speed', 'change', () => {
         if (app.playing) {
             pause();
@@ -7852,7 +8923,7 @@ self.onmessage = async ({ data: m }) => {
                 spectrumMode: v.result.spectrumMode, detailed: v.detailed,
                 preview: v.result.preview, coversWindow: sameZoom(v.viewSpan, app.span) &&
                     v.result.start <= app.start + 1e-9 &&
-                    v.result.start + v.result.span >= app.start + app.span - 1e-9 }])), start: app.start, span: app.span, cursor: app.cursor, playing: app.playing, renderPending: app.renderPending, audioFilter: app.audioFilter ? { ...app.audioFilter, taps: app.filterTaps } : null, render: app.lastRender ? { start: app.lastRender.start, span: app.lastRender.span, fmin: app.lastRender.fmin, fmax: app.lastRender.fmax, scale: app.lastRender.scale, mode: app.lastRender.mode, fft: app.lastRender.fft, elapsedMs: app.lastRender.elapsedMs } : null, markerCount: app.markers.size, markersTruncated: app.markers.size > 50000 && !options.allMarkers, markers: inspectMarkers(options.allMarkers ? app.markers.size : 50000), sources: Array.from(app.importSources.values(), source => ({ ...source })), tags: Array.from(app.tags, ([key, v]) => ({ key, ...v })), undo: app.undo.length, redo: app.redo.length, selected: app.selected, overview: { ...app.overview }, overviewBatch: app.overviewBatch ?
+                    v.result.start + v.result.span >= app.start + app.span - 1e-9 }])), start: app.start, span: app.span, cursor: app.cursor, playing: app.playing, renderPending: app.renderPending, audioFilter: app.audioFilter ? { ...app.audioFilter, taps: app.filterTaps } : null, noiseReduction: app.noiseReduction ? { ...app.noiseReduction, fft: app.nrFft } : null, render: app.lastRender ? { start: app.lastRender.start, span: app.lastRender.span, fmin: app.lastRender.fmin, fmax: app.lastRender.fmax, scale: app.lastRender.scale, mode: app.lastRender.mode, fft: app.lastRender.fft, elapsedMs: app.lastRender.elapsedMs } : null, markerCount: app.markers.size, markersTruncated: app.markers.size > 50000 && !options.allMarkers, markers: inspectMarkers(options.allMarkers ? app.markers.size : 50000), sources: Array.from(app.importSources.values(), source => ({ ...source })), tags: Array.from(app.tags, ([key, v]) => ({ key, ...v })), undo: app.undo.length, redo: app.redo.length, selected: app.selected, overview: { ...app.overview }, overviewBatch: app.overviewBatch ?
             { ...app.overviewBatch, channels: [...app.overviewBatch.channels],
                 completed: [...app.overviewBatch.completed] } : null, outputRate: app.context?.sampleRate || null, scheduledNodes: app.nodes.size }), readNativeSamples: (start, count, ch = 0) => app.analysis.call('read', { start, count, channel: ch }).then(a => Array.from(a)), readFilteredSamples: (start, count, ch = 0) => app.analysis.call('readFiltered', { start, count, channel: ch }).then(a => Array.from(a)), frequencyAxis: () => ({ scale: currentScale(), ...getDisplayFreqRange() }), frequencyPosition: hz => scaleFraction(hz), frequencyAtPosition: position => fractionHz(position), readSpectrum: (time, fft = 4096, ch = 0) => app.analysis.call('spectrum', { time, fft, channel: ch }).then(r => ({ sampleRate: r.sampleRate, db: Array.from(r.db) })), diagnostics: async () => ({ analysis: await app.analysis.call('stats'), playback: await app.playback.call('stats'),
             secondary: app.secondaryAnalysis ? await app.secondaryAnalysis.call('stats') : null,
