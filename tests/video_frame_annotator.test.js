@@ -1,0 +1,23 @@
+// Run: node tests/video_frame_annotator.test.js
+// Dependency-free static checks for video_frame_annotator.html.
+// These do NOT exercise the browser DOM, video decoding or user events.
+const fs = require("node:fs");
+const path = require("node:path");
+function verify(html) {
+  const assert = (test, message) => { if (!test) throw new Error(message); };
+  const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]);
+  assert(scripts.length >= 1, "Inline scripts present");
+  scripts.forEach(s => new Function(s));
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+  assert(ids.length === new Set(ids).size, "Unique HTML IDs");
+  const used = new Set([...scripts.join("\n").matchAll(/\$\('([^']+)'\)|getElementById\('([^']+)'\)/g)].map(m => m[1] || m[2]));
+  const missing = [...used].filter(id => !ids.includes(id));
+  assert(!missing.length, "Elements referenced by the script exist: missing " + missing.join(", "));
+  const header = "frame,time_seconds,marker_index,type,x,y,x1,y1,x2,y2,radius,r,g,b,a,tag,tag_name,label,source_file,source_frame,source_time_seconds";
+  assert(scripts[0].includes(`'${header}'`), "CSV export header");
+  assert(html.includes('name="description"') && html.includes('name="keywords"'), "Description and keywords meta tags");
+  assert(html.trimStart().startsWith("<!--") && html.includes("Programmer Reference Summary"), "Programmer Reference Summary comment");
+  assert(html.includes("window.videoAnnotator"), "Inspection API");
+  return "Passed: JS parsing, unique DOM IDs, referenced elements, CSV header, meta tags, summary comment.";
+}
+console.log(verify(fs.readFileSync(path.join(__dirname, "..", "video_frame_annotator.html"), "utf8")));
