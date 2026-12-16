@@ -87,7 +87,7 @@ to preserve native-rate analysis. Missing channels in an individual recording
 are silent while playback normalizes over the channels actually present.
 No Focus controls. Per-marker 0-based channel
 scope is optional: null means all displayed channels. Annotations created on a
-spectrogram are scoped to that channel; Audacity TXT remains all-channel.
+waveform or spectrogram are scoped to that channel; Audacity TXT remains all-channel.
 Imported-source checkboxes affect spectrogram overlays only: waveform overlays,
 stacked label rows, marker table, undo and exports remain unchanged.
 Per-file modes: [Merge] adds an overlaid label set; [Replace] clears existing labels,
@@ -3579,6 +3579,7 @@ self.onmessage = async ({ data: m }) => {
         const wasPlaying = app.playing && playbackChanged, epoch = app.loadEpoch, serial = ++app.focusSerial;
         const referenceChanged = !union.has(channel());
         if (wasPlaying) pause(); // Clear queued samples before a new channel mix.
+        if (app.highlight && !union.has(app.highlight.channel)) setHighlight(null);
         app.selectedWaveChannels = waves;
         app.selectedSpecChannels = specs;
         app.selectedChannels = union;
@@ -4459,8 +4460,8 @@ self.onmessage = async ({ data: m }) => {
         }
         const h = app.highlight;
         const start = h ? Math.round(h.start * app.meta.sampleRate) : 0, end = h ? Math.round(h.end * app.meta.sampleRate) : app.meta.frames;
-        if (app.cursor * app.meta.sampleRate < start || app.cursor * app.meta.sampleRate >= end - 1e-6) app.cursor = start / app.meta.sampleRate;
-        app.playBounds = { start, end, channels: h?.channel != null ? [h.channel] : orderedChannels(), band: h?.freqMin != null && $('highlightFilter').checked ? [h.freqMin, h.freqMax] : null };
+        if (app.cursor < start / app.meta.sampleRate || app.cursor * app.meta.sampleRate >= end - 1e-6) app.cursor = start / app.meta.sampleRate;
+        app.playBounds = { start, end, selected: !!h, channels: h?.channel != null ? [h.channel] : orderedChannels(), band: h?.freqMin != null && $('highlightFilter').checked ? [h.freqMin, h.freqMax] : null };
         const epoch = ++app.playEpoch, loadEpoch = app.loadEpoch;
         try {
             const context = await ensureAudioContext();
@@ -4491,7 +4492,7 @@ self.onmessage = async ({ data: m }) => {
         try {
             const context = app.context;
             while (app.playing && epoch === app.playEpoch && app.nextWhen < context.currentTime + 2 && app.nextPosition < app.playBounds.end) {
-                const position = app.nextPosition, speed = Number($('speed').value), result = await app.playback.call('audio', { position, frames: Math.max(1, Math.round(context.sampleRate * .45)), speed, outputRate: context.sampleRate, channels: app.playBounds.channels, ...(app.highlight ? { selectionStart: app.playBounds.start, selectionEnd: app.playBounds.end, band: app.playBounds.band } : {}) });
+                const position = app.nextPosition, speed = Number($('speed').value), result = await app.playback.call('audio', { position, frames: Math.max(1, Math.round(context.sampleRate * .45)), speed, outputRate: context.sampleRate, channels: app.playBounds.channels, ...(app.playBounds.selected ? { selectionStart: app.playBounds.start, selectionEnd: app.playBounds.end, band: app.playBounds.band } : {}) });
                 if (!app.playing || epoch !== app.playEpoch)
                     return;
                 if (!result.data.length) {
@@ -5340,6 +5341,12 @@ self.onmessage = async ({ data: m }) => {
             ctx.fillRect(x1, y, width, h);
             ctx.globalAlpha = style.alpha;
             ctx.strokeRect(x1, y, width, h);
+            if (selected && !preview && document.querySelector('input[name=mode]:checked')?.value === 'navigate') {
+                ctx.globalAlpha = 1;
+                const cy = y + h / 2, cx = x1 + width / 2;
+                for (const [x, yy] of [[x1, cy], [x1 + width, cy], ...(selectedFreq ? [[cx, y], [cx, y + h], [x1, y], [x1 + width, y], [x1, y + h], [x1 + width, y + h]] : [])])
+                    ctx.fillRect(x - 2.5, yy - 2.5, 5, 5);
+            }
         }
         if (showText && (m.tag || m.label)) {
             ctx.font = '11px system-ui';
@@ -5740,6 +5747,8 @@ self.onmessage = async ({ data: m }) => {
         app.selected = app.markers.has(id) ? id : null;
         const m = app.markers.get(app.selected);
         if (jump && m) {
+            if (app.highlight) setHighlight(null);
+            app.highlightAnchor = null;
             seek(m.start, false);
             if (m.start < app.start || m.end > app.start + app.span)
                 setView(Math.max(0, m.start - (m.end - m.start) * .1), Math.max(app.span, (m.end - m.start) * 1.2));
@@ -6179,6 +6188,7 @@ self.onmessage = async ({ data: m }) => {
         $('selectionInfo').textContent = m ? m.type.replaceAll('_', ' ') + ' · ' +
             (m.channel == null ? 'all channels' : channelName(m.channel)) + (m.type === 'point' ? '' : ' · Δ ' + durationText(m.start, m.end)) :
             'Select a marker from the table, or click one in Navigate mode.';
+        $('selectionInfo').title = m?.id || '';
         if (!m)
             return;
         $('editStart').value = String(m.start);
@@ -7965,7 +7975,7 @@ self.onmessage = async ({ data: m }) => {
                 const y2 = selectedFreq ? fY(m.freqMin ?? 0, p.g) : p.g.top + p.g.h;
                 d = Math.hypot(Math.max(x1 - p.x, 0, p.x - x2), Math.max(y1 - p.y, 0, p.y - y2));
             }
-            if (d <= distance) {
+            if (d < distance || (d === distance && (m.id === app.selected || best?.id !== app.selected))) {
                 distance = d;
                 best = m;
             }
@@ -7976,7 +7986,7 @@ self.onmessage = async ({ data: m }) => {
         const rate = app.meta?.sampleRate || 1, seconds = Math.max(0, end - start);
         const frames = Math.max(0, Math.round(end * rate) - Math.round(start * rate));
         const digits = Math.min(10, Math.max(3, Math.ceil(Math.log10(rate))));
-        return fmt(seconds, digits) + ' s · ' + frames.toLocaleString() + ' samples';
+        return (seconds > 0 && Number(seconds.toFixed(digits)) === 0 ? seconds.toPrecision(3) : fmt(seconds, digits)) + ' s · ' + frames.toLocaleString() + ' samples';
     }
     function updateHighlightInfo(h = app.highlight) {
         const band = h?.freqMin != null && h.freqMax > h.freqMin;
@@ -8174,6 +8184,7 @@ self.onmessage = async ({ data: m }) => {
             if (!g || g.canvas !== canvas || g.pointerId !== e.pointerId)
                 return;
             g.current = canvasPoint(e, canvas);
+            if (Math.hypot(g.current.x - g.point.x, g.current.y - g.point.y) > 3) g.moved = true;
             app.gesture = null;
             try {
                 canvas.releasePointerCapture(e.pointerId);
@@ -8186,19 +8197,20 @@ self.onmessage = async ({ data: m }) => {
                         setHighlight(h, { ...g.point, channel: g.audioChannel });
                     else updateHighlightInfo();
                 } else if (g.kind === 'markerDrag') {
-                    if (g.moved && app.markers.get(g.original.id) === g.original) {
+                    if (!g.moved) {
+                        const anchor = { time: g.point.time, frequency: isSpec ? g.point.frequency : null, channel: trackId ? null : Number(layer().split(':')[1]) };
+                        if (app.highlight) setHighlight(null, anchor); else app.highlightAnchor = anchor;
+                    } else if (app.markers.get(g.original.id) === g.original) {
                         const next = normalizeMarker(draggedMarker(g));
                         if (JSON.stringify(next) !== JSON.stringify(g.original))
                             transact({ markers: [{ id: next.id, before: g.original, after: next }], afterSelection: next.id });
                     }
                 } else if (g.kind === 'pan') {
                     if (!g.moved && e.button === 0) {
+                        const anchor = { time: g.point.time, frequency: g.isSpec ? g.point.frequency : null, channel: g.audioChannel };
+                        if (app.highlight) setHighlight(null, anchor); else app.highlightAnchor = anchor;
                         if (g.nearby) selectMarker(g.nearby);
-                        else {
-                            const anchor = { time: g.point.time, frequency: g.isSpec ? g.point.frequency : null, channel: g.audioChannel };
-                            if (app.highlight) setHighlight(null, anchor); else app.highlightAnchor = anchor;
-                            seek(g.point.time);
-                        }
+                        else seek(g.point.time);
                     }
                 }
                 else if (g.mode === 'point') {
@@ -8229,6 +8241,7 @@ self.onmessage = async ({ data: m }) => {
             paintOverlays();
         });
         canvas.addEventListener('pointercancel', cancelGesture);
+        canvas.addEventListener('contextmenu', e => { if (e.ctrlKey || app.deleteKeys.size) e.preventDefault(); });
         canvas.addEventListener('dblclick', e => {
             cancelPendingPoint();
             if (!app.meta || !$('showAnnotations').checked || e.shiftKey || e.ctrlKey || e.metaKey || app.deleteKeys.size) return;
@@ -8947,6 +8960,7 @@ self.onmessage = async ({ data: m }) => {
                 e.preventDefault();
                 if (app.gesture) cancelGesture();
                 else if (app.highlight) setHighlight(null);
+                app.deleteKeys.clear(); app.deleteChord = false;
             }
             else if (/^[a-zA-Z0-9]$/.test(e.key))
                 app.held = e.key;
