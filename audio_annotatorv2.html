@@ -43,7 +43,7 @@ Mouse wheel pans; Ctrl/Cmd+wheel zooms time; Alt+wheel continuously adjusts
 waveform amplitude or zooms spectrogram frequency; Shift+wheel scrubs. Waveform
 amplitude uses the preset selector plus one retained custom value, with no preset
 limits on wheel scaling (only JavaScript's finite numeric range). Navigate mode drags the view; other modes add points, time ranges, or
-frequency/time boxes. Shift+click removes a nearby marker; Delete removes selection.
+frequency/time boxes. Shift+click/drag highlights audio in Navigate mode; Ctrl+click or held Delete/Backspace+click removes a nearby marker.
 Hold an alphanumeric key when drawing for case-sensitive tags, like the video tool.
 JSON/CSV, Raven Pro selection-table TSV and Audacity TXT imports are atomic
 (up to 1M markers / 256 MiB files), preserving tags and metadata where the
@@ -322,14 +322,14 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <div class="hint">Both blank: no filter. One cutoff: low-pass or high-pass. Both: one band-pass FIR (high-pass cutoff below low-pass). Noise reduction (off by default) learns the background noise automatically and cleans the section on screen; Settings… offers the whole recording, a time range, a noise-only sample and more. Affects plots, playback and audio export; source audio and annotations stay unchanged.</div>
 <div class="row"><label>FFT <select id="fftSize"><option>32</option><option>64</option><option>128</option><option>256</option><option>512</option><option>1024</option><option selected>2048</option><option>4096</option><option>8192</option><option>16384</option></select></label><label>Y-axis scale <select id="frequencyScale" title="Frequency-axis display mapping; annotations remain stored in Hz"><option value="linear" selected>Linear (Hz)</option><option value="log">Logarithmic (octaves)</option><option value="mel">Mel</option><option value="bark">Bark</option><option value="erb">ERB</option><option value="period">Period (1/f)</option></select></label><label>Frequency min (Hz) <input id="displayFreqMin" type="number" min="0" step="any" value="0"></label><label>max (Hz) <input id="displayFreqMax" type="number" min="1" step="any" value="48000"></label><button id="fullBandBtn" disabled>Full Nyquist band</button><label>Floor (dBFS) <input id="dbMin" type="number" min="-180" max="0" value="-100"></label><label>Ceiling <input id="dbMax" type="number" min="-179" max="20" value="0"></label><label>Color <select id="colorMap"><option value="ember">Ember</option><option value="gray">Grayscale</option><option value="ocean">Ocean</option><option value="viridis">Viridis</option><option value="magma">Magma</option><option value="inferno">Inferno</option></select></label><span id="frequencyLegend" aria-hidden="true"></span></div>
 <div class="row spectral-options" id="spectralOptions" aria-label="Optional spectrogram analysis and display settings"><strong>Spectrogram options</strong><label>Window <select id="fftWindow" title="Taper applied to each FFT frame. Hann is the original default."><option value="hann" selected>Hann (default)</option><option value="hamming">Hamming</option><option value="blackman-harris">Blackman-Harris (low leakage)</option><option value="rectangular">Rectangular (none)</option></select></label><label>Overlap <select id="fftOverlap" title="How much neighbouring FFT frames overlap. 75% (hop = FFT/4) is the original default."><option value="50">50% (hop FFT/2)</option><option value="75" selected>75% (default)</option><option value="87.5">87.5% (hop FFT/8, smoother)</option></select></label><label>Frequency detail <select id="fftPad" title="Zero-pads each frame to interpolate finer frequency bins without a longer window. 1x is the original default."><option value="1" selected>1× (off)</option><option value="2">2× zero-padding</option><option value="4">4× zero-padding</option></select></label><label title="Pick floor and ceiling from each view's own levels (30th to 99.7th percentile) instead of the manual Floor and Ceiling"><input id="autoContrast" type="checkbox"> Auto contrast</label><label title="Subtract each frequency's median level across the view, so steady hum and hiss fade and events stand out"><input id="denoise" type="checkbox"> Remove background noise</label><label title="Show the dB level under the cursor and a labelled color bar"><input id="dbReadout" type="checkbox"> dB readout + color bar</label><label title="Flip the color map"><input id="colorReverse" type="checkbox"> Reverse colors</label><button type="button" id="spectralDefaults" title="Turn every spectrogram option off and restore the original analysis settings">Defaults</button></div>
-<div class="row"><button id="panLeft" disabled>◀ Pan</button><input id="scrollSlider" aria-label="Visible window start" type="range" min="0" max="1" step="any" value="0" disabled><button id="panRight" disabled>Pan ▶</button><output id="viewLabel">No window</output></div>
+<div class="row"><button id="panLeft" disabled>◀ Pan</button><input id="scrollSlider" aria-label="Visible window start" type="range" min="0" max="1" step="any" value="0" disabled><button id="panRight" disabled>Pan ▶</button><button id="wheelLock" type="button" aria-label="Lock vertical wheel navigation" aria-pressed="false" title="Lock plain vertical wheel panning; wheel scrolls page instead" style="padding:2px 4px;line-height:1;font-size:12px">🔓</button><output id="viewLabel">No window</output></div>
 </section>
 <div class="split has-splitter" id="mainSplit">
 <main class="plots">
 <section class="panel" aria-label="Annotation tools">
 <div class="row"><strong>Mode</strong><label><input type="radio" name="mode" value="navigate" checked> Navigate</label><label><input type="radio" name="mode" value="point"> Point</label><label><input type="radio" name="mode" value="time_range"> Time range</label><label><input type="radio" name="mode" value="frequency_range"> Frequency range</label></div>
 <div class="row"><label>Tag <input id="tagInput" type="text" maxlength="64" placeholder="Key"></label><label>Label <textarea id="labelInput" rows="1" maxlength="2000" placeholder="Optional note"></textarea></label><button id="addPointBtn" disabled>Add point at cursor</button><button id="undoBtn" disabled>Undo</button><button id="redoBtn" disabled>Redo</button><button id="clearBtn" disabled>Clear markers</button></div>
-<p class="hint">Vertical wheel: pan · Horizontal scroll: scrub time · Ctrl/Cmd+wheel: time zoom · Alt+wheel: fine waveform amplitude / spectrogram frequency zoom · Shift+wheel: scrub · Shift+click: remove nearby · Hold an alphanumeric key while drawing to tag.</p>
+<p class="hint">Vertical wheel: pan · Horizontal scroll: scrub time · Ctrl/Cmd+wheel: time zoom · Alt+wheel: fine waveform amplitude / spectrogram frequency zoom · Shift+wheel: scrub · Shift+click/drag: highlight in Navigate · Ctrl+click or hold Delete/Backspace+click: remove nearby · Drag marker body/edges in Navigate · Hold an alphanumeric key while drawing to tag.</p>
 </section>
 <div class="frame-toolbar" id="frameToolbar" aria-label="Plot frame size"><strong>Frame</strong><button type="button" id="frameShrink" title="Make every visible row 15% shorter">Smaller</button><button type="button" id="frameGrow" title="Make every visible row 15% taller">Larger</button><button type="button" id="frameFit" title="Scale the visible rows so the whole frame fits the browser window height">Fit to window</button><button type="button" id="frameReset" title="Restore default row heights and show every hidden row">Reset layout</button><button type="button" id="sidePanelToggle" aria-pressed="false" title="Hide or show the Tags / Selected marker side panel to widen the plots">Hide side panel</button><output id="frameSize" class="frame-size"></output><span class="hint">Drag the bar under the frame to resize everything · drag a row divider to resize that row (Shift+drag trades height with the row below; double-click restores its default) · each row has hide ▾ and remove × buttons</span></div>
 <div class="plot-stack" id="plotStack" aria-label="Synchronized audio and label tracks">
@@ -338,6 +338,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 </div>
 <div class="plot-frame-resizer" id="frameResizer" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Resize the whole waveform and spectrogram frame" title="Drag to resize the whole frame; double-click to fit the window">Resize frame</div>
 <div class="row hint"><span id="renderInfo" class="grow">No analysis yet.</span><span id="dbScale" class="db-scale" hidden aria-label="Spectrogram color bar"><span id="dbScaleMin"></span><span id="dbScaleBar" class="db-scale-bar"></span><span id="dbScaleMax"></span></span><output id="hoverInfo"></output><output id="dbReadoutValue"></output></div>
+<div class="row hint" id="highlightBar" style="font-variant-numeric:tabular-nums;gap:8px"><strong>Selection</strong><output id="highlightInfo" class="grow" aria-live="polite">Click, then Shift+click, or Shift+drag to highlight.</output><label title="Audition the selected frequency band without changing global filters"><input id="highlightFilter" type="checkbox" checked disabled> Band-only playback</label><button id="clearHighlight" type="button" disabled title="Clear highlight (Esc)">× Clear</button></div>
 <div class="row hint"><label><input id="showAnnotations" type="checkbox" checked> Show annotations</label><label><input id="showLabelText" type="checkbox" checked> Label text</label><span id="annotationRenderInfo" class="grow">No annotations in view.</span></div>
 <div id="importSourceControls" class="row hint" aria-label="Annotation sets: hide, show or remove each imported file or the manual labels" hidden></div>
 <section class="panel" aria-label="Annotation import and export">
@@ -345,7 +346,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <div class="row"><label>Filter <input id="markerFilter" type="search" placeholder="Tag, label or type"></label><label><input id="visibleOnly" type="checkbox"> Visible window only</label><span id="markerCount" class="grow">0 markers</span><button id="pagePrev">◀</button><span id="pageLabel">1 / 1</span><button id="pageNext">▶</button><label>Max rows <input id="maxRows" type="number" min="1" max="1000" value="100" step="1" style="width:80px" title="Maximum annotation rows per page (1–1000)"></label><label>Jump to page <input id="pageJump" type="number" min="1" value="1" step="1" style="width:75px" aria-label="Jump to annotation page"></label></div>
 <div class="row hint"><span id="draftStatus" role="status" class="grow">Local annotation autosave: waiting for audio</span><button id="restoreDraft" type="button" hidden>Restore draft</button><button id="discardDraft" type="button" hidden>Discard draft</button></div>
 <div class="row hint"><progress id="importProgress" max="1" value="0" hidden aria-label="Annotation import progress"></progress><button id="cancelImport" disabled>Cancel import</button><span id="tableStatus" role="status"></span></div>
-<div class="tableWrap"><table><thead><tr><th>Type</th><th>Time (s)</th><th>Frequency (Hz)</th><th>Recording / local time</th><th>Tag / label</th><th>Actions</th></tr></thead><tbody id="markerRows"></tbody></table></div>
+<div class="tableWrap"><table><thead><tr><th>Type</th><th>Time (s)</th><th>Frequency (Hz)</th><th>Channel</th><th>Recording / local time</th><th>Tag / label</th><th>Actions</th></tr></thead><tbody id="markerRows"></tbody></table></div>
 </section>
 </main>
 <div class="split-resizer" id="splitResizer" tabindex="0" role="separator" aria-orientation="vertical" aria-label="Resize the plot area and side panel" title="Drag to change the side panel width; double-click to restore"></div>
@@ -476,7 +477,7 @@ Y-axis scales: Linear, Logarithmic, Mel, Bark, ERB and Period. The same\ntransfo
 <p id="importChoiceError" class="import-error" role="alert" hidden></p>
 <div class="row import-actions"><button type="button" data-import-choice="merge">Merge</button><button type="button" data-import-choice="replace">Replace</button><button type="button" data-import-choice="stack">Stack</button><button type="button" data-import-choice="cancel">Cancel</button></div>
 </dialog>
-<details class="panel"><summary>Help, accuracy and large-file behavior</summary><p>Navigate: click to seek, drag to pan. Point: click either view (a spectrogram point also stores frequency). Time range: drag horizontally in either view. Frequency range: drag a time/frequency box in the spectrogram. Reversed drags are normalized; coordinates are clamped to the recording and Nyquist band.</p><p><kbd>Space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> step · <kbd>Home</kbd>/<kbd>End</kbd> seek · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>Ctrl/Cmd+Z</kbd> undo · <kbd>Ctrl/Cmd+Shift+Z</kbd> redo · <kbd>Delete</kbd> remove selected · <kbd>Escape</kbd> cancel drawing.</p><p>The optional high-pass and low-pass cutoff controls are independent. Blank means disabled; with both blank, original samples are shown and played (default). With both set, the app uses one band-pass FIR instead of cascading high- and low-pass filters. All filters work at the source sample rate and are applied consistently to waveform, spectrogram, overview and slowed playback. A symmetric zero-phase FIR preserves annotation timing. Cutoffs must be greater than zero and below Nyquist, and high-pass must be below low-pass. Hamming-window FIR cutoffs have a finite transition band (not brick-wall frequency limits); filtering incurs additional bounded per-block computation and does not change the source or annotations.</p><p><strong>Noise reduction</strong> is off by default and changes the audio you see, hear and export, never the file. Tick <em>Noise reduction</em> in the Audio filter row for the simple version: the background noise is learned automatically from the section on screen and only that section is cleaned; it follows the view after you stop moving (and immediately when playback turns the page). <em>Settings…</em> opens a panel that stays beside the plots so you can watch and listen while you adjust: clean the visible section, the whole recording (overviews are rebuilt with it) or a time range; learn the noise automatically from the cleaned part (the quietest share of moments per frequency), automatically with a moving window for noise that changes over time, or from a section that holds only noise; choose spectral subtraction (natural), Wiener (smoother) or a spectral gate (strongest); set the maximum reduction, the sensitivity, smoothing, a frequency band and the frame size; and listen to the removed noise alone to check that nothing wanted is lost. Automatic estimates assume the noise is present most of the time; if your sounds fill most of the section, lower the quiet share or use a noise-only sample. Full details and the mathematics are in tests/audio_annotator_v2/NOISE_REDUCTION.md.</p><p><strong>Export audio…</strong> saves the whole recording, the visible section, the selected label's time range or any start–end time; all channels, the channels shown, a mono mix of them or one channel; original samples or the audio as shown and heard (filter and noise reduction). Formats: same as the uploaded file (unprocessed WAV channels are copied byte for byte), WAV 32-bit float (keeps values above full scale), WAV 24-bit or 16-bit (with optional dither), or lossless FLAC 24-bit or 16-bit. Audio is encoded in a background worker in chunks and, in browsers that support choosing a save location, written straight to disk, so long recordings export without filling memory; files above 4 GiB are written as RF64. Exports keep the native sample rate.</p><p>File sample rate and playback output rate are distinct. Analysis retains the file’s native samples, including ultrasound. Playback attempts a native-rate AudioContext and reports any fallback. Changing speed changes pitch; slowing down makes ultrasonic content audible. Output is anti-aliased, and your speakers still have their own frequency limits.</p><p>Spectrogram Y-axis scale: Linear (uniform Hz, good for ultrasound/harmonics), Logarithmic (equal spacing by octave), Mel, Bark, ERB (perceptual mappings), or Period (1/f; mostly useful with pitch/EAC views in Audacity). These are <strong>display-only</strong> coordinate transforms on the native FFT, not Mel/Bark/ERB filterbanks or an EAC calculation. Logarithmic and Period displays clamp the minimum frequency to 1 Hz because 0 is singular; annotations remain in Hz and exports include the chosen viewing scale.</p><p>At four or fewer samples per display pixel, the waveform joins every native sample in chronological order. Wider windows join peak-preserving min/max envelope columns (not an exact sample-by-sample trace). Wide previews sample short intervals per screen column and can miss isolated events. Build waveform + spectral overview reads bounded blocks once and builds multiple detail levels: waveform minima/maxima from every sample and spectral maxima from every FFT hop. The summaries use less than 20 MiB regardless of duration; building can be paused and navigation takes priority. Indexed overview bins preserve peaks but may extend slightly beyond a pixel’s time interval. Spectrograms use hop-aligned Hann windows and peak-bin dBFS, not a calibrated power-spectral-density scale. Completed spectral overviews pool the strongest values across time and frequency bins, quantized to 0.25 dB. They preserve brief analyzed peaks but broaden their time/frequency footprint; they are not average power or individual event counts. The status reports the overview bin resolution. Remember overviews on this device stores only completed summaries, with an eight-entry/128 MiB limit. Reopening the same recording and settings restores them; storage failure leaves the in-memory overview usable. Identification combines file metadata and a SHA-256 fingerprint of bounded content samples, not a full-file hash. If audio is changed externally while retaining its metadata, use Rebuild overview. Clear saved overviews removes these derived caches without changing annotations or the current in-memory view. Intermediate time views refine by pooling every visible FFT hop, within a fixed work budget; closer views use native FFT columns. Larger views retain the peak overview, with its bin resolution shown, so zooming does not silently lose events between sampled columns. Without an overview, views outside that budget remain time-sampled and can miss brief events.</p><p>Choose audio channels using the two checkbox columns: <strong>left = Waveform (time series)</strong>, <strong>right = Spectrogram</strong>. A channel can have either, both, or neither checked. Select all enables both views for every channel; First only shows both views for the first selected channel. At least one plot remains selected. Visible plots are aligned, independently resizable, and playback mixes the union of all channels checked in either column as a normalized mono average. Checking a second view of an already-playing channel does not change the audio mix. Click <strong>Build waveform + spectral overview</strong> to index <strong>every channel selected</strong> in either checkbox column, including channels currently scrolled offscreen. The progress bar shows combined indexing progress, and the same button pauses/resumes or rebuilds all selected indexes. Building may take longer and consume more memory for multichannel recordings; enabling Remember overviews stores derived summaries locally, subject to the local cache's size limit. The first retained checked channel supplies the primary analysis worker; all other visible tracks use a dedicated background analysis worker, showing fast previews followed by full-resolution waveform/spectrogram refinement after navigation settles. Resizing a spectrogram recalculates its own frequency pixels without redoing the main image, and short pans reuse cached margins. Off-screen tracks are not eagerly rendered. Extremely wide views without a per-channel overview use bounded FFT time sampling, so isolated brief signals can still require a dedicated overview for exact peak coverage. A marker drawn on a spectrogram is limited to that channel; choose All channels in the marker editor to apply it to every spectrogram. JSON/CSV channel metadata uses zero-based indices (0 means Channel 1); missing/null channel means all channels. Audacity TXT has no channel metadata and its labels overlay every visible spectrogram. The imported-label checkboxes below the plots control <strong>only spectrogram overlays</strong>: they do not hide labels on waveforms, dedicated stacked label rows, the table, or exports.</p><p>Zoom and pan show a quick, sampled preview, then refine after input settles. Repeated input is coalesced per display frame. Refined views include nearby audio on both sides, so small pans use an immediate cached view while the margin refreshes. The rendered-view cache is limited to six views and 16 MiB, with room kept for recent zoom levels. Returning to a cached level reuses its detail. Other nearby levels can provide a marked zoom preview while new detail is calculated; an enlarged coarse preview is never treated as newly resolved audio detail. When idle, the next zoom in the last-used direction may be prepared in the same cache. Only one prediction is retained; navigation cancels it, and it never evicts a visited view. Playback, imports, overview indexing and hidden tabs suppress this work. Channel and analysis settings must match before a cached view can be reused. Audio bytes, decoded FLAC frames, FFTs and playback lookahead have fixed budgets. Closing/replacing a file terminates its workers and drops caches. A cancelled or superseded render cannot overwrite a newer view. WAV PCM/float and native FLAC are supported; other formats must first be converted to WAV/FLAC. Corrupt, truncated or unsupported files produce an error rather than silently resampling or allocating a whole-file buffer.</p><p>JSON is the preferred lossless interchange. CSV has an explicit metadata row and quoted fields, including multiline labels; user text has a reversible apostrophe prefix for spreadsheet safety. Audacity TXT has tab-delimited time and text records with optional spectral continuation lines (backslash, low Hz, high Hz; -1 for undefined). Extended export preserves spectral bounds; Standard export omits them. TXT cannot retain tags, colors, IDs or multiline/tab-containing text; if necessary, you will be asked before replacing tabs or newlines with spaces in the exported copy. Audacity TXT has no recording identity, so load the matching audio first. Each imported annotation file has a separate visibility checkbox underneath Show annotations / Label text. Merge overlays its labels on the waveform and spectrogram; Replace atomically clears previous labels, tags and stacked rows; Stack adds one independently resizable, time-synchronized label row between the waveform and spectrogram and keeps the labels on the spectrogram, but not the waveform. Every imported file, whether chosen or dropped, opens one Merge / Replace / Stack dialog with optional whole-file tag/color and (for files without tags) frequency-based keyword suggestions. Keyword tags are opt-in and can be reordered by drag or arrow buttons; top-priority matches win. Without selected options, original tags and labels stay unchanged. Each file is parsed once before its dialog, and the import is one undoable operation. Drag the separators between any two rows to resize them (or focus one and press Up/Down). Disabling an imported set hides only its spectrogram drawing, not its waveform or stacked-label drawing, table entries or exports. JSON/CSV exports include source metadata and source IDs; importing any file assigns a new source set matching the chosen mode. Import validates all records before applying changes and supports merge, replace or stack; JSON/CSV imports also detect file mismatches. Large imports support up to 1,000,000 markers and 256 MiB annotation files. Audacity TXT is decoded in bounded slices with progress and cancellation; a failed or cancelled import leaves existing annotations intact. Filters run in cancellable batches. Undo stores bulk snapshots. The marker table shows 100 rows per page: use Jump to page, filters, and the Visible window only option to navigate large collections. Every annotation is represented: dense views show a time-density strip along the bottom of each plot, with height indicating the number of overlapping annotations per time bin (logarithmic scale). This strip summarizes time occupancy, not frequency geometry. Double-click the strip in Navigate mode to zoom, or use the table to select any marker. Sparse views draw individual geometry and collision-limited text; selected markers always draw on top. Table filters affect only the table. Show annotations and Label text control plot clutter without changing or discarding data. Export regularly: annotations are not automatically saved to disk.</p></details>
+<details class="panel"><summary>Help, accuracy and large-file behavior</summary><p>Navigate: click to seek, drag empty space to pan. Shift+click extends from the last click (or adjusts the nearer edge of an existing highlight); Shift+drag creates a new highlight. Spectrogram Shift+drag selects both time and frequency. The Selection readout gives seconds, native sample frames, channel and frequency bandwidth; Play auditions only that channel and interval, with optional native-rate FIR band filtering. Esc clears the highlight, and Stop returns to its beginning. Drag a saved range interior to move it, edges to resize it, or corners to adjust both dimensions. Alt+drag or middle-button drag pans over markers. The small lock disables unmodified vertical wheel navigation only. Ctrl+click or hold Delete/Backspace and click deletes a nearby marker; releasing Delete/Backspace without clicking deletes the selected marker. Point: click either view (a spectrogram point also stores frequency). Time range: drag horizontally in either view. Frequency range: drag a time/frequency box in the spectrogram. Reversed drags are normalized; coordinates are clamped to the recording and Nyquist band.</p><p><kbd>Space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> step · <kbd>Home</kbd>/<kbd>End</kbd> seek · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>Ctrl/Cmd+Z</kbd> undo · <kbd>Ctrl/Cmd+Shift+Z</kbd> redo · <kbd>Delete</kbd> remove selected · <kbd>Escape</kbd> cancel drawing.</p><p>The optional high-pass and low-pass cutoff controls are independent. Blank means disabled; with both blank, original samples are shown and played (default). With both set, the app uses one band-pass FIR instead of cascading high- and low-pass filters. All filters work at the source sample rate and are applied consistently to waveform, spectrogram, overview and slowed playback. A symmetric zero-phase FIR preserves annotation timing. Cutoffs must be greater than zero and below Nyquist, and high-pass must be below low-pass. Hamming-window FIR cutoffs have a finite transition band (not brick-wall frequency limits); filtering incurs additional bounded per-block computation and does not change the source or annotations.</p><p><strong>Noise reduction</strong> is off by default and changes the audio you see, hear and export, never the file. Tick <em>Noise reduction</em> in the Audio filter row for the simple version: the background noise is learned automatically from the section on screen and only that section is cleaned; it follows the view after you stop moving (and immediately when playback turns the page). <em>Settings…</em> opens a panel that stays beside the plots so you can watch and listen while you adjust: clean the visible section, the whole recording (overviews are rebuilt with it) or a time range; learn the noise automatically from the cleaned part (the quietest share of moments per frequency), automatically with a moving window for noise that changes over time, or from a section that holds only noise; choose spectral subtraction (natural), Wiener (smoother) or a spectral gate (strongest); set the maximum reduction, the sensitivity, smoothing, a frequency band and the frame size; and listen to the removed noise alone to check that nothing wanted is lost. Automatic estimates assume the noise is present most of the time; if your sounds fill most of the section, lower the quiet share or use a noise-only sample. Full details and the mathematics are in tests/audio_annotator_v2/NOISE_REDUCTION.md.</p><p><strong>Export audio…</strong> saves the whole recording, the visible section, the selected label's time range or any start–end time; all channels, the channels shown, a mono mix of them or one channel; original samples or the audio as shown and heard (filter and noise reduction). Formats: same as the uploaded file (unprocessed WAV channels are copied byte for byte), WAV 32-bit float (keeps values above full scale), WAV 24-bit or 16-bit (with optional dither), or lossless FLAC 24-bit or 16-bit. Audio is encoded in a background worker in chunks and, in browsers that support choosing a save location, written straight to disk, so long recordings export without filling memory; files above 4 GiB are written as RF64. Exports keep the native sample rate.</p><p>File sample rate and playback output rate are distinct. Analysis retains the file’s native samples, including ultrasound. Playback attempts a native-rate AudioContext and reports any fallback. Changing speed changes pitch; slowing down makes ultrasonic content audible. Output is anti-aliased, and your speakers still have their own frequency limits.</p><p>Spectrogram Y-axis scale: Linear (uniform Hz, good for ultrasound/harmonics), Logarithmic (equal spacing by octave), Mel, Bark, ERB (perceptual mappings), or Period (1/f; mostly useful with pitch/EAC views in Audacity). These are <strong>display-only</strong> coordinate transforms on the native FFT, not Mel/Bark/ERB filterbanks or an EAC calculation. Logarithmic and Period displays clamp the minimum frequency to 1 Hz because 0 is singular; annotations remain in Hz and exports include the chosen viewing scale.</p><p>At four or fewer samples per display pixel, the waveform joins every native sample in chronological order. Wider windows join peak-preserving min/max envelope columns (not an exact sample-by-sample trace). Wide previews sample short intervals per screen column and can miss isolated events. Build waveform + spectral overview reads bounded blocks once and builds multiple detail levels: waveform minima/maxima from every sample and spectral maxima from every FFT hop. The summaries use less than 20 MiB regardless of duration; building can be paused and navigation takes priority. Indexed overview bins preserve peaks but may extend slightly beyond a pixel’s time interval. Spectrograms use hop-aligned Hann windows and peak-bin dBFS, not a calibrated power-spectral-density scale. Completed spectral overviews pool the strongest values across time and frequency bins, quantized to 0.25 dB. They preserve brief analyzed peaks but broaden their time/frequency footprint; they are not average power or individual event counts. The status reports the overview bin resolution. Remember overviews on this device stores only completed summaries, with an eight-entry/128 MiB limit. Reopening the same recording and settings restores them; storage failure leaves the in-memory overview usable. Identification combines file metadata and a SHA-256 fingerprint of bounded content samples, not a full-file hash. If audio is changed externally while retaining its metadata, use Rebuild overview. Clear saved overviews removes these derived caches without changing annotations or the current in-memory view. Intermediate time views refine by pooling every visible FFT hop, within a fixed work budget; closer views use native FFT columns. Larger views retain the peak overview, with its bin resolution shown, so zooming does not silently lose events between sampled columns. Without an overview, views outside that budget remain time-sampled and can miss brief events.</p><p>Choose audio channels using the two checkbox columns: <strong>left = Waveform (time series)</strong>, <strong>right = Spectrogram</strong>. A channel can have either, both, or neither checked. Select all enables both views for every channel; First only shows both views for the first selected channel. At least one plot remains selected. Visible plots are aligned, independently resizable, and playback mixes the union of all channels checked in either column as a normalized mono average. Checking a second view of an already-playing channel does not change the audio mix. Click <strong>Build waveform + spectral overview</strong> to index <strong>every channel selected</strong> in either checkbox column, including channels currently scrolled offscreen. The progress bar shows combined indexing progress, and the same button pauses/resumes or rebuilds all selected indexes. Building may take longer and consume more memory for multichannel recordings; enabling Remember overviews stores derived summaries locally, subject to the local cache's size limit. The first retained checked channel supplies the primary analysis worker; all other visible tracks use a dedicated background analysis worker, showing fast previews followed by full-resolution waveform/spectrogram refinement after navigation settles. Resizing a spectrogram recalculates its own frequency pixels without redoing the main image, and short pans reuse cached margins. Off-screen tracks are not eagerly rendered. Extremely wide views without a per-channel overview use bounded FFT time sampling, so isolated brief signals can still require a dedicated overview for exact peak coverage. A marker drawn on either audio plot is limited to that channel; choose All channels in the marker editor or the table Channel cell to apply it to every displayed channel. Markers drawn on a stacked label track or added with Add point at cursor default to all channels. JSON/CSV channel metadata uses zero-based indices (0 means Channel 1); missing/null channel means all channels. Audacity TXT has no channel metadata and its labels overlay every visible spectrogram. The imported-label checkboxes below the plots control <strong>only spectrogram overlays</strong>: they do not hide labels on waveforms, dedicated stacked label rows, the table, or exports.</p><p>Zoom and pan show a quick, sampled preview, then refine after input settles. Repeated input is coalesced per display frame. Refined views include nearby audio on both sides, so small pans use an immediate cached view while the margin refreshes. The rendered-view cache is limited to six views and 16 MiB, with room kept for recent zoom levels. Returning to a cached level reuses its detail. Other nearby levels can provide a marked zoom preview while new detail is calculated; an enlarged coarse preview is never treated as newly resolved audio detail. When idle, the next zoom in the last-used direction may be prepared in the same cache. Only one prediction is retained; navigation cancels it, and it never evicts a visited view. Playback, imports, overview indexing and hidden tabs suppress this work. Channel and analysis settings must match before a cached view can be reused. Audio bytes, decoded FLAC frames, FFTs and playback lookahead have fixed budgets. Closing/replacing a file terminates its workers and drops caches. A cancelled or superseded render cannot overwrite a newer view. WAV PCM/float and native FLAC are supported; other formats must first be converted to WAV/FLAC. Corrupt, truncated or unsupported files produce an error rather than silently resampling or allocating a whole-file buffer.</p><p>JSON is the preferred lossless interchange. CSV has an explicit metadata row and quoted fields, including multiline labels; user text has a reversible apostrophe prefix for spreadsheet safety. Audacity TXT has tab-delimited time and text records with optional spectral continuation lines (backslash, low Hz, high Hz; -1 for undefined). Extended export preserves spectral bounds; Standard export omits them. TXT cannot retain tags, colors, IDs or multiline/tab-containing text; if necessary, you will be asked before replacing tabs or newlines with spaces in the exported copy. Audacity TXT has no recording identity, so load the matching audio first. Each imported annotation file has a separate visibility checkbox underneath Show annotations / Label text. Merge overlays its labels on the waveform and spectrogram; Replace atomically clears previous labels, tags and stacked rows; Stack adds one independently resizable, time-synchronized label row between the waveform and spectrogram and keeps the labels on the spectrogram, but not the waveform. Every imported file, whether chosen or dropped, opens one Merge / Replace / Stack dialog with optional whole-file tag/color and (for files without tags) frequency-based keyword suggestions. Keyword tags are opt-in and can be reordered by drag or arrow buttons; top-priority matches win. Without selected options, original tags and labels stay unchanged. Each file is parsed once before its dialog, and the import is one undoable operation. Drag the separators between any two rows to resize them (or focus one and press Up/Down). Disabling an imported set hides only its spectrogram drawing, not its waveform or stacked-label drawing, table entries or exports. JSON/CSV exports include source metadata and source IDs; importing any file assigns a new source set matching the chosen mode. Import validates all records before applying changes and supports merge, replace or stack; JSON/CSV imports also detect file mismatches. Large imports support up to 1,000,000 markers and 256 MiB annotation files. Audacity TXT is decoded in bounded slices with progress and cancellation; a failed or cancelled import leaves existing annotations intact. Filters run in cancellable batches. Undo stores bulk snapshots. The marker table shows 100 rows per page: use Jump to page, filters, and the Visible window only option to navigate large collections. Every annotation is represented: dense views show a time-density strip along the bottom of each plot, with height indicating the number of overlapping annotations per time bin (logarithmic scale). This strip summarizes time occupancy, not frequency geometry. Double-click the strip in Navigate mode to zoom, or use the table to select any marker. Sparse views draw individual geometry and collision-limited text; selected markers always draw on top. Table filters affect only the table. Show annotations and Label text control plot clutter without changing or discarding data. Export regularly: annotations are not automatically saved to disk.</p></details>
 <script id="audio-worker" type="text/plain">
 'use strict';
 const MiB = 1048576, PAGE = 65536;
@@ -2539,21 +2540,55 @@ async function audioChunk(p) {
         channels.some(ch => !Number.isInteger(ch) || (p.channels === undefined ? ch < -1 : ch < 0) || ch >= source.channels) ||
         new Set(channels).size !== channels.length)
         throw Error('Invalid playback channel selection.');
-    const frames = Math.max(0, Math.min(Math.floor(p.frames), Math.ceil((source.frames - p.position) / ratio), Math.floor(262144 / ratio)));
+    const end = p.selectionEnd ?? source.frames, start = p.selectionStart ?? 0;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > source.frames || start > end || p.position < start || p.position > end)
+        throw Error('Invalid playback bounds.');
+    const frames = Math.max(0, Math.min(Math.floor(p.frames), Math.ceil((end - p.position) / ratio), Math.floor(262144 / ratio)));
     if (!frames)
-        return { data: new Float32Array(), next: source.frames };
+        return { data: new Float32Array(), next: end };
     const first = Math.floor(p.position) - 32, count = Math.ceil(p.position + frames * ratio) - first + 33;
-    const a = await filteredRead(first, count, channels[0]);
+    let kernel = null;
+    if (p.band != null) {
+        const [lo, hi] = p.band, ny = source.sampleRate / 2;
+        if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo < 0 || hi > ny || lo >= hi) throw Error('Invalid audition band.');
+        if (lo > 0 || hi < ny) kernel = buildFilterKernel({ high: lo > 0 ? lo : null, low: hi < ny ? hi : null });
+    }
+    const radius = kernel ? (kernel.length - 1) / 2 : 0, readFirst = first - radius, readCount = count + radius * 2;
+    let a = await filteredRead(readFirst, readCount, channels[0]);
     if (channels.length > 1) {
         // Mix before playback-only sinc resampling, using one reusable accumulator
         // instead of retaining an AudioBuffer for each channel.
         for (let c = 1; c < channels.length; c++) {
-            const next = await filteredRead(first, count, channels[c]);
-            for (let i = 0; i < count; i++) a[i] += next[i];
+            const next = await filteredRead(readFirst, readCount, channels[c]);
+            for (let i = 0; i < readCount; i++) a[i] += next[i];
         }
     }
-    if (source.normalizePlaybackMix) source.normalizePlaybackMix(a, first, channels);
-    else if (channels.length > 1) for (let i = 0; i < count; i++) a[i] /= channels.length;
+    if (source.normalizePlaybackMix) source.normalizePlaybackMix(a, readFirst, channels);
+    else if (channels.length > 1) for (let i = 0; i < readCount; i++) a[i] /= channels.length;
+    // Zero outside the audition interval, including the sinc/FIR halo.
+    const mask = (data, offset) => {
+        data.fill(0, 0, Math.max(0, Math.min(data.length, start - offset)));
+        data.fill(0, Math.max(0, Math.min(data.length, end - offset)));
+    };
+    if (p.selectionEnd != null) mask(a, readFirst);
+    if (kernel) {
+        const plan = fftPlan(FILTER_FFT);
+        plan.re.fill(0); plan.im.fill(0); plan.re.set(kernel); filterTransform(plan);
+        const kr = plan.re.slice(), ki = plan.im.slice(), filtered = new Float32Array(count);
+        // Bounded overlap-save; each block has its own symmetric native-rate halo.
+        for (let at = 0; at < count; at += FILTER_BLOCK) {
+            const length = Math.min(FILTER_BLOCK, count - at);
+            plan.re.fill(0); plan.im.fill(0);
+            plan.re.set(a.subarray(at, at + length + 2 * radius)); filterTransform(plan);
+            for (let k = 0; k < FILTER_FFT; k++) {
+                const re = plan.re[k] * kr[k] - plan.im[k] * ki[k];
+                plan.im[k] = plan.re[k] * ki[k] + plan.im[k] * kr[k]; plan.re[k] = re;
+            }
+            filterTransform(plan, true);
+            for (let i = 0; i < length; i++) filtered[at + i] = plan.re[i + 2 * radius];
+        }
+        a = filtered; mask(a, first);
+    }
     const out = new Float32Array(frames);
     if (ratio === 1 && Number.isInteger(p.position))
         out.set(a.subarray(32, 32 + frames));
@@ -2567,7 +2602,7 @@ async function audioChunk(p) {
             out[i] = v;
         }
     }
-    return { data: out, next: Math.min(source.frames, p.position + frames * ratio) };
+    return { data: out, next: Math.min(end, p.position + frames * ratio) };
 }
 self.onmessage = async ({ data: m }) => {
     try {
@@ -2800,6 +2835,7 @@ self.onmessage = async ({ data: m }) => {
     const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), finite = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
     const MAX_MARKERS = 1000000, HISTORY_BYTES = 256 * 1048576, MAX_IMPORT_BYTES = 256 * 1048576;
     const app = { file: null, files: [], meta: null, loadEpoch: 0, analysis: null, playback: null, start: 0, span: 10, cursor: 0, playing: false, playEpoch: 0, context: null, gain: null, analyser: null, nodes: new Set(), segments: [], nextPosition: 0, nextWhen: 0, pumpBusy: false, renderSerial: 0, renderTimer: 0, refineTimer: 0, renderFrame: 0, renderTarget: null, prefetchTimer: 0, prefetchTarget: null, zoomHint: null, renderCache: [], renderCacheBytes: 0, lastRender: null, renderPending: false, markers: new Map(), tags: new Map(), selected: null, undo: [], redo: [], historyBytes: 0, dirty: false, annotationRevision: 0, recordingFingerprints: [], page: 0, pageSize: 100, markerVersion: 0, markerIndex: null, filteredIndices: new Map(), tableCache: null, overlayLayers: {}, annotationViews: new Map(), importSources: new Map(), spectralOverlayVisibility: new Map(), sourceVersion: 0, trackHeights: new Map(), resizeObserver: null, plotRenderTimer: 0, tableTimer: 0, tableSerial: 0, importBusy: false, importSerial: 0, held: null, gesture: null, overview: { active: false, progress: 0 }, overviewBatch: null, viewChannel: 0, overviewRequest: 0, audioFilter: null, filterSerial: 0, filterUpdating: false, filterQueued: false, filterResumePlayback: false, filterTaps: 0, nrSettings: { enabled: false }, noiseReduction: null, nrFft: 0, nrTimer: 0, exportInfo: null, exportPrepared: false, exportJob: null, selectedChannels: new Set([0]), selectedWaveChannels: new Set([0]), selectedSpecChannels: new Set([0]), secondaryViews: new Map(), secondaryFrameCounter: 0, secondaryAnalysis: null, secondaryRunning: false, secondaryCancelPending: false, secondarySerial: 0, secondaryTimer: 0, visibleSecondary: new Set(), secondaryObserver: null, focusSerial: 0 };
+    Object.assign(app, { highlight: null, highlightAnchor: null, playBounds: null, wheelLocked: false, deleteKeys: new Set(), deleteChord: false });
     const workerURL = URL.createObjectURL(new Blob([$('audio-worker').textContent], { type: 'text/javascript' }));
     class RPC {
         constructor() {
@@ -4168,6 +4204,9 @@ self.onmessage = async ({ data: m }) => {
             return false;
         const file = files[0];
         resetDraftState();
+        app.highlight = app.highlightAnchor = null;
+        updateHighlightInfo();
+        cancelGesture();
         closeInlineMarkerEditor();
         cancelPendingPoint();
         cancelZoomPrefetch();
@@ -4418,8 +4457,10 @@ self.onmessage = async ({ data: m }) => {
             pause();
             return;
         }
-        if (app.cursor >= app.meta.duration)
-            app.cursor = 0;
+        const h = app.highlight;
+        const start = h ? Math.round(h.start * app.meta.sampleRate) : 0, end = h ? Math.round(h.end * app.meta.sampleRate) : app.meta.frames;
+        if (app.cursor * app.meta.sampleRate < start || app.cursor * app.meta.sampleRate >= end - 1e-6) app.cursor = start / app.meta.sampleRate;
+        app.playBounds = { start, end, channels: h?.channel != null ? [h.channel] : orderedChannels(), band: h?.freqMin != null && $('highlightFilter').checked ? [h.freqMin, h.freqMax] : null };
         const epoch = ++app.playEpoch, loadEpoch = app.loadEpoch;
         try {
             const context = await ensureAudioContext();
@@ -4427,7 +4468,7 @@ self.onmessage = async ({ data: m }) => {
             if (epoch !== app.playEpoch || loadEpoch !== app.loadEpoch)
                 return;
             app.playing = true;
-            app.nextPosition = app.cursor * app.meta.sampleRate;
+            app.nextPosition = Math.max(start, Math.min(end, app.cursor * app.meta.sampleRate));
             // Allow FLAC decoding and multi-file boundaries time to fill the
             // queue before the first sample reaches the audio hardware.
             app.nextWhen = context.currentTime + .4;
@@ -4449,12 +4490,12 @@ self.onmessage = async ({ data: m }) => {
         app.pumpBusy = true;
         try {
             const context = app.context;
-            while (app.playing && epoch === app.playEpoch && app.nextWhen < context.currentTime + 2 && app.nextPosition < app.meta.frames) {
-                const position = app.nextPosition, speed = Number($('speed').value), result = await app.playback.call('audio', { position, frames: Math.max(1, Math.round(context.sampleRate * .45)), speed, outputRate: context.sampleRate, channels: orderedChannels() });
+            while (app.playing && epoch === app.playEpoch && app.nextWhen < context.currentTime + 2 && app.nextPosition < app.playBounds.end) {
+                const position = app.nextPosition, speed = Number($('speed').value), result = await app.playback.call('audio', { position, frames: Math.max(1, Math.round(context.sampleRate * .45)), speed, outputRate: context.sampleRate, channels: app.playBounds.channels, ...(app.highlight ? { selectionStart: app.playBounds.start, selectionEnd: app.playBounds.end, band: app.playBounds.band } : {}) });
                 if (!app.playing || epoch !== app.playEpoch)
                     return;
                 if (!result.data.length) {
-                    app.nextPosition = app.meta.frames;
+                    app.nextPosition = app.playBounds.end;
                     break;
                 }
                 const buffer = context.createBuffer(1, result.data.length, context.sampleRate);
@@ -4474,10 +4515,11 @@ self.onmessage = async ({ data: m }) => {
             const now = context.currentTime;
             while (app.segments.length > 1 && app.segments[0].when + app.segments[0].duration < now - 1)
                 app.segments.shift();
-            if (app.nextPosition >= app.meta.frames && now >= app.nextWhen) {
-                app.cursor = app.meta.duration;
+            if (app.nextPosition >= app.playBounds.end && now >= app.nextWhen) {
+                const endTime = app.playBounds.end / app.meta.sampleRate;
                 pause();
-                updateTransport();
+                app.cursor = endTime;
+                updateTransport(); paintOverlays();
                 return;
             }
         }
@@ -5414,13 +5456,24 @@ self.onmessage = async ({ data: m }) => {
         ctx.rect(g.left, g.top, g.w, g.h);
         ctx.clip();
         const selected = app.markers.get(app.selected);
-        if (show && selected && markerVisibleOn(selected, key) &&
+        if (show && selected && !(app.gesture?.kind === 'markerDrag' && app.gesture.moved && app.gesture.original.id === selected.id) && markerVisibleOn(selected, key) &&
             selected.end >= app.start && selected.start <= app.start + app.span)
             drawMarker(ctx, g, selected, isSpec, false, text, true);
         if (app.gesture?.kind === 'annotate' && app.gesture.current) {
             const marker = gestureMarker(app.gesture);
             if (marker && markerVisibleOn(marker, key))
                 drawMarker(ctx, g, marker, isSpec, true);
+        }
+        if (show && app.gesture?.kind === 'markerDrag' && app.gesture.moved) {
+            const m = draggedMarker(app.gesture);
+            if (markerVisibleOn(m, key)) { ctx.setLineDash([5, 3]); drawMarker(ctx, g, m, isSpec, true, false, true); ctx.setLineDash([]); }
+        }
+        const h = app.gesture?.kind === 'highlight' ? selectionForGesture(app.gesture) : app.highlight;
+        if (h && !trackId && h.channel === Number(key.slice(key.indexOf(':') + 1))) {
+            const x1 = tX(h.start, g), x2 = tX(h.end, g), y = isSpec && h.freqMax != null ? fY(h.freqMax, g) : g.top;
+            const bottom = isSpec && h.freqMin != null ? fY(h.freqMin, g) : g.top + g.h;
+            ctx.fillStyle = 'rgba(56,189,248,.23)'; ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2;
+            ctx.fillRect(x1, y, x2 - x1, bottom - y); ctx.strokeRect(x1, y, x2 - x1, bottom - y);
         }
         const x = tX(app.cursor, g);
         ctx.strokeStyle = '#fff';
@@ -5898,6 +5951,9 @@ self.onmessage = async ({ data: m }) => {
             read = () => ({ ...old, type: old.type === 'point' ? 'point' : mode.value === 'none' ? 'time_range' : 'frequency_range',
                 frequency: mode.value === 'point' ? lo.value : null, freqMin: mode.value === 'band' ? lo.value : null,
                 freqMax: mode.value === 'band' ? hi.value : null });
+        } else if (field === 'channel') {
+            const scope = select('Channel scope', [['', 'All channels'], ...Array.from({ length: app.meta.channels }, (_, c) => [String(c), channelName(c)])], old.channel == null ? '' : String(old.channel));
+            read = () => ({ ...old, channel: scope.value });
         } else if (field === 'recording') {
             const parts = recordingParts(), index = partIndexAtTime(old.start, parts);
             if (index < 0) return;
@@ -6038,6 +6094,11 @@ self.onmessage = async ({ data: m }) => {
                 td.textContent = text;
                 tr.append(td);
             }
+            const scope = document.createElement('td');
+            scope.textContent = m.channel == null ? 'All' : String(m.channel + 1);
+            markEditableCell(scope, 'channel');
+            scope.setAttribute('aria-label', m.channel == null ? 'All channels' : channelName(m.channel));
+            tr.append(scope);
             const part = partAtTime(m.start);
             const recording = document.createElement('td');
             recording.textContent = part ? part.name + ' · +' + fmt(m.start - part.start, 4) + ' s' : '—';
@@ -6058,7 +6119,7 @@ self.onmessage = async ({ data: m }) => {
         }
         if (!rows.length) {
             const tr = document.createElement('tr'), td = document.createElement('td');
-            td.colSpan = 5;
+            td.colSpan = 7;
             td.textContent = 'No matching markers.';
             tr.append(td);
             fragment.append(tr);
@@ -6116,7 +6177,7 @@ self.onmessage = async ({ data: m }) => {
         const m = app.markers.get(app.selected);
         $('editFields').disabled = !m;
         $('selectionInfo').textContent = m ? m.type.replaceAll('_', ' ') + ' · ' +
-            (m.channel == null ? 'all channels' : channelName(m.channel)) + ' · ' + m.id :
+            (m.channel == null ? 'all channels' : channelName(m.channel)) + (m.type === 'point' ? '' : ' · Δ ' + durationText(m.start, m.end)) :
             'Select a marker from the table, or click one in Navigate mode.';
         if (!m)
             return;
@@ -7911,7 +7972,76 @@ self.onmessage = async ({ data: m }) => {
         }, filteredMarkerIndex(layer));
         return best;
     }
-    function gestureMarker(g) { const a = g.point, b = g.current || a; const type = g.mode; return { id: 'preview', type, start: Math.min(a.time, b.time), end: type === 'point' ? Math.min(a.time, b.time) : Math.max(a.time, b.time), frequency: type === 'point' && g.isSpec ? a.frequency : null, freqMin: type === 'frequency_range' ? Math.min(a.frequency, b.frequency) : null, freqMax: type === 'frequency_range' ? Math.max(a.frequency, b.frequency) : null, tag: g.tag, label: g.label, color: '#69df98', alpha: .8, sourceId: g.trackId || null, channel: g.isSpec ? g.audioChannel : null }; }
+    function durationText(start, end) {
+        const rate = app.meta?.sampleRate || 1, seconds = Math.max(0, end - start);
+        const frames = Math.max(0, Math.round(end * rate) - Math.round(start * rate));
+        const digits = Math.min(10, Math.max(3, Math.ceil(Math.log10(rate))));
+        return fmt(seconds, digits) + ' s · ' + frames.toLocaleString() + ' samples';
+    }
+    function updateHighlightInfo(h = app.highlight) {
+        const band = h?.freqMin != null && h.freqMax > h.freqMin;
+        $('highlightInfo').textContent = h ? durationText(h.start, h.end) + ' | ' + fmt(h.start, 9) + '–' + fmt(h.end, 9) + ' s | ' + (h.channel == null ? 'All shown channels' : channelName(h.channel)) + (band ? ' | ' + fmt(h.freqMin, 2) + '–' + fmt(h.freqMax, 2) + ' Hz (Δ ' + fmt(h.freqMax - h.freqMin, 2) + ' Hz)' : '') : 'Click, then Shift+click, or Shift+drag to highlight.';
+        $('highlightFilter').disabled = !band;
+        $('clearHighlight').disabled = !h;
+    }
+    function setHighlight(h, anchor = null) {
+        pause();
+        app.highlight = h;
+        app.highlightAnchor = anchor;
+        if (h) app.cursor = h.start;
+        updateHighlightInfo(); updateTransport(); paintOverlays();
+    }
+    function selectionForGesture(g) {
+        const a = g.moved ? g.point : g.anchor, b = g.current || g.point;
+        const h = { start: Math.min(a.time, b.time), end: Math.max(a.time, b.time), channel: g.audioChannel, freqMin: null, freqMax: null };
+        if (g.isSpec && a.frequency != null && Math.abs(a.frequency - b.frequency) > 1e-9) {
+            h.freqMin = Math.min(a.frequency, b.frequency); h.freqMax = Math.max(a.frequency, b.frequency);
+        }
+        return h;
+    }
+    function selectionAnchor(point, ch, isSpec) {
+        const h = app.highlight;
+        if (h && h.channel === ch) {
+            const time = Math.abs(point.time - h.start) <= Math.abs(point.time - h.end) ? h.end : h.start;
+            const frequency = isSpec && h.freqMin != null ? (Math.abs(point.frequency - h.freqMin) <= Math.abs(point.frequency - h.freqMax) ? h.freqMax : h.freqMin) : null;
+            return { time, frequency };
+        }
+        const a = app.highlightAnchor;
+        return { time: a?.time ?? app.cursor, frequency: isSpec && a?.channel === ch ? a.frequency : null };
+    }
+    function markerDragEdges(m, p, isSpec) {
+        const x1 = tX(m.start, p.g), x2 = tX(m.end, p.g), tol = 7;
+        const t = Math.min(Math.abs(p.x - x1), Math.abs(p.x - x2)) <= tol ? (Math.abs(p.x - x1) <= Math.abs(p.x - x2) ? 'start' : 'end') : null;
+        let f = null;
+        if (isSpec && m.type === 'frequency_range') {
+            const y1 = fY(m.freqMax ?? app.meta.sampleRate / 2, p.g), y2 = fY(m.freqMin ?? 0, p.g);
+            if (Math.min(Math.abs(p.y - y1), Math.abs(p.y - y2)) <= tol) f = Math.abs(p.y - y1) <= Math.abs(p.y - y2) ? 'freqMax' : 'freqMin';
+        }
+        return { t, f };
+    }
+    function draggedMarker(g) {
+        const old = g.original, m = { ...old }, p = g.current, a = g.point, rate = app.meta.sampleRate;
+        const dt = (p.x - a.x) / a.g.w * g.span, snap = x => Math.round(x * rate) / rate;
+        const { t, f } = g.edges, ny = rate / 2;
+        if (t === 'start') m.start = clamp(snap(old.start + dt), 0, Math.max(0, old.end - 1 / rate));
+        else if (t === 'end') m.end = clamp(snap(old.end + dt), Math.min(app.meta.duration, old.start + 1 / rate), app.meta.duration);
+        else if (!f) {
+            const shift = clamp(snap(dt), -old.start, app.meta.duration - old.end);
+            m.start = old.start + shift; m.end = old.end + shift;
+        }
+        if (g.isSpec && old.type === 'frequency_range') {
+            const df = p.frequency - a.frequency, lo = old.freqMin ?? 0, hi = old.freqMax ?? ny;
+            if (f === 'freqMin') m.freqMin = clamp(lo + df, 0, hi);
+            else if (f === 'freqMax') m.freqMax = clamp(hi + df, lo, ny);
+            else if (!t) {
+                const shift = clamp(df, -lo, ny - hi);
+                if (old.freqMin != null) m.freqMin = lo + shift;
+                if (old.freqMax != null) m.freqMax = hi + shift;
+            }
+        }
+        return m;
+    }
+    function gestureMarker(g) { const a = g.point, b = g.current || a; const type = g.mode; return { id: 'preview', type, start: Math.min(a.time, b.time), end: type === 'point' ? Math.min(a.time, b.time) : Math.max(a.time, b.time), frequency: type === 'point' && g.isSpec ? a.frequency : null, freqMin: type === 'frequency_range' ? Math.min(a.frequency, b.frequency) : null, freqMax: type === 'frequency_range' ? Math.max(a.frequency, b.frequency) : null, tag: g.tag, label: g.label, color: '#69df98', alpha: .8, sourceId: g.trackId || null, channel: g.audioChannel }; }
     function cancelGesture() {
         const g = app.gesture;
         app.gesture = null;
@@ -7921,6 +8051,7 @@ self.onmessage = async ({ data: m }) => {
             }
             catch { }
         }
+        updateHighlightInfo();
         paintOverlays();
     }
     let pendingPointTimer = 0;
@@ -7962,12 +8093,27 @@ self.onmessage = async ({ data: m }) => {
             e.preventDefault();
             canvas.focus({ preventScroll: true });
             const nearby = markerAtText(point, layer(), canvas) || nearestMarker(point, isSpec, trackId, canvas);
-            if (e.shiftKey && !app.held) {
-                if (nearby)
-                    removeMarker(nearby.id);
+            if (e.button === 0 && (e.ctrlKey || e.metaKey || app.deleteKeys.size)) {
+                if (app.deleteKeys.size) app.deleteChord = true;
+                if (nearby) removeMarker(nearby.id);
                 return;
             }
             const mode = document.querySelector('input[name=mode]:checked').value, pan = mode === 'navigate' || e.button === 1 || e.altKey;
+            const audioChannel = trackId ? null : Number(layer().split(':')[1]);
+            if (mode === 'navigate' && e.button === 0 && e.shiftKey && !e.altKey && !trackId) {
+                pause();
+                app.gesture = { kind: 'highlight', canvas, isSpec, audioChannel, point, current: point,
+                    anchor: selectionAnchor(point, audioChannel, isSpec), pointerId: e.pointerId, moved: false };
+                canvas.setPointerCapture(e.pointerId);
+                updateHighlightInfo(selectionForGesture(app.gesture)); paintOverlays(); return;
+            }
+            if (mode === 'navigate' && e.button === 0 && !e.altKey && nearby && nearby.type !== 'point') {
+                selectMarker(nearby.id);
+                app.gesture = { kind: 'markerDrag', canvas, isSpec, trackId, point, current: point,
+                    original: nearby, edges: markerDragEdges(nearby, point, isSpec), span: app.span,
+                    pointerId: e.pointerId, moved: false };
+                canvas.setPointerCapture(e.pointerId); return;
+            }
             if (mode === 'frequency_range' && !isSpec && !pan) {
                 status('Draw frequency ranges in the spectrogram.', true);
                 return;
@@ -7976,7 +8122,7 @@ self.onmessage = async ({ data: m }) => {
             // annotation. A nearby Point click is briefly deferred on pointerup
             // so its matching double-click can open the editor without adding one.
             app.gesture = { kind: pan ? 'pan' : 'annotate', canvas, isSpec, trackId, mode, point,
-                audioChannel: isSpec ? Number(layer().slice(5)) : null,
+                audioChannel,
                 current: point, pointerId: e.pointerId, viewStart: app.start, span: app.span,
                 tag: app.held ?? $('tagInput').value, label: $('labelInput').value,
                 nearby: nearby?.id, moved: false };
@@ -8002,11 +8148,18 @@ self.onmessage = async ({ data: m }) => {
                 }
             }
             const g = app.gesture;
-            if (!g || g.canvas !== canvas || g.pointerId !== e.pointerId)
+            if (!g || g.canvas !== canvas || g.pointerId !== e.pointerId) {
+                if (document.querySelector('input[name=mode]:checked').value === 'navigate' && p.inside) {
+                    const m = nearestMarker(p, isSpec, trackId, canvas);
+                    const edge = m && m.type !== 'point' ? markerDragEdges(m, p, isSpec) : null;
+                    canvas.style.cursor = e.shiftKey ? 'crosshair' : edge?.t && edge?.f ? 'nwse-resize' : edge?.t ? 'ew-resize' : edge?.f ? 'ns-resize' : edge ? 'move' : '';
+                } else canvas.style.cursor = '';
                 return;
+            }
             g.current = p;
             if (Math.hypot(p.x - g.point.x, p.y - g.point.y) > 3)
                 g.moved = true;
+            if (g.kind === 'highlight') updateHighlightInfo(selectionForGesture(g));
             if (g.kind === 'pan' && g.moved)
                 setView(g.viewStart - (p.x - g.point.x) / p.g.w * g.span, g.span);
             paintOverlays();
@@ -8027,12 +8180,25 @@ self.onmessage = async ({ data: m }) => {
             }
             catch { }
             try {
-                if (g.kind === 'pan') {
-                    if (!g.moved) {
-                        if (g.nearby)
-                            selectMarker(g.nearby);
-                        else
+                if (g.kind === 'highlight') {
+                    const h = selectionForGesture(g);
+                    if (Math.round(h.end * app.meta.sampleRate) > Math.round(h.start * app.meta.sampleRate))
+                        setHighlight(h, { ...g.point, channel: g.audioChannel });
+                    else updateHighlightInfo();
+                } else if (g.kind === 'markerDrag') {
+                    if (g.moved && app.markers.get(g.original.id) === g.original) {
+                        const next = normalizeMarker(draggedMarker(g));
+                        if (JSON.stringify(next) !== JSON.stringify(g.original))
+                            transact({ markers: [{ id: next.id, before: g.original, after: next }], afterSelection: next.id });
+                    }
+                } else if (g.kind === 'pan') {
+                    if (!g.moved && e.button === 0) {
+                        if (g.nearby) selectMarker(g.nearby);
+                        else {
+                            const anchor = { time: g.point.time, frequency: g.isSpec ? g.point.frequency : null, channel: g.audioChannel };
+                            if (app.highlight) setHighlight(null, anchor); else app.highlightAnchor = anchor;
                             seek(g.point.time);
+                        }
                     }
                 }
                 else if (g.mode === 'point') {
@@ -8065,7 +8231,7 @@ self.onmessage = async ({ data: m }) => {
         canvas.addEventListener('pointercancel', cancelGesture);
         canvas.addEventListener('dblclick', e => {
             cancelPendingPoint();
-            if (!app.meta || !$('showAnnotations').checked) return;
+            if (!app.meta || !$('showAnnotations').checked || e.shiftKey || e.ctrlKey || e.metaKey || app.deleteKeys.size) return;
             const p = canvasPoint(e, canvas);
             if (!p.inside) return;
             const marker = markerAtText(p, layer(), canvas) || nearestMarker(p, isSpec, trackId, canvas);
@@ -8088,10 +8254,11 @@ self.onmessage = async ({ data: m }) => {
         canvas.addEventListener('wheel', e => {
             if (!app.meta)
                 return;
+            const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+            if (app.wheelLocked && !horizontal && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) return;
             e.preventDefault();
-            if (app.gesture)
-                cancelGesture();
-            const p = canvasPoint(e, canvas), horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+            if (app.gesture) cancelGesture();
+            const p = canvasPoint(e, canvas);
             const delta = (horizontal ? e.deltaX : e.deltaY) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? (horizontal ? p.g.w : p.g.h) : 1);
             // Horizontal wheel/trackpad gestures scrub the playhead and keep the
             // same screen-relative position where possible. Vertical wheel still pans.
@@ -8162,7 +8329,15 @@ self.onmessage = async ({ data: m }) => {
             loadAudio(event.data.file).catch(report);
     });
     handle('playPauseBtn', 'click', play);
-    handle('stopBtn', 'click', () => seek(0, false));
+    handle('stopBtn', 'click', () => seek(app.highlight?.start ?? 0, false));
+    handle('clearHighlight', 'click', () => setHighlight(null));
+    handle('highlightFilter', 'change', () => { if (app.playing) { pause(); return play(); } });
+    handle('wheelLock', 'click', () => {
+        app.wheelLocked = !app.wheelLocked;
+        $('wheelLock').textContent = app.wheelLocked ? '🔒' : '🔓';
+        $('wheelLock').setAttribute('aria-pressed', String(app.wheelLocked));
+        $('wheelLock').title = app.wheelLocked ? 'Unlock vertical wheel panning' : 'Lock plain vertical wheel panning; wheel scrolls page instead';
+    });
     handle('prevBtn', 'click', () => seek(app.cursor - Math.max(1 / app.meta.sampleRate, finite($('stepInput').value, 1))));
     handle('nextBtn', 'click', () => seek(app.cursor + Math.max(1 / app.meta.sampleRate, finite($('stepInput').value, 1))));
     handle('gotoBtn', 'click', () => seek($('gotoInput').value));
@@ -8763,11 +8938,15 @@ self.onmessage = async ({ data: m }) => {
             }
             else if (e.key === 'Delete' || e.key === 'Backspace') {
                 e.preventDefault();
-                removeMarker(app.selected);
+                if (!e.repeat) {
+                    if (!app.deleteKeys.size) app.deleteChord = false;
+                    app.deleteKeys.add(e.key);
+                }
             }
             else if (e.key === 'Escape') {
                 e.preventDefault();
-                cancelGesture();
+                if (app.gesture) cancelGesture();
+                else if (app.highlight) setHighlight(null);
             }
             else if (/^[a-zA-Z0-9]$/.test(e.key))
                 app.held = e.key;
@@ -8777,16 +8956,23 @@ self.onmessage = async ({ data: m }) => {
         }
     });
     document.addEventListener('keyup', e => {
+        if (app.deleteKeys.delete(e.key)) {
+            e.preventDefault();
+            if (!app.deleteKeys.size && !app.deleteChord && !editing(e.target) && !document.querySelector('dialog[open]')) {
+                try { removeMarker(app.selected); } catch (error) { report(error); }
+            }
+        }
         if (app.held?.toLowerCase() === e.key.toLowerCase())
             app.held = null;
     });
-    window.addEventListener('blur', () => { app.held = null; cancelGesture(); });
+    window.addEventListener('blur', () => { app.held = null; app.deleteKeys.clear(); app.deleteChord = false; cancelGesture(); });
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
             cancelZoomPrefetch();
             clearTimeout(app.secondaryTimer);
             app.secondarySerial++;
             app.held = null;
+            app.deleteKeys.clear(); app.deleteChord = false;
             cancelGesture();
         }
         else scheduleSecondaryRenders(60);
@@ -8907,7 +9093,7 @@ self.onmessage = async ({ data: m }) => {
     }), inspect: (options = {}) => ({ meta: app.meta ? { ...app.meta } : null, file: app.file?.name,
         files: app.files.map(file => file.name), selectedChannels: orderedChannels(), selectedWaveChannels: [...app.selectedWaveChannels].sort((a, b) => a - b),
         selectedSpectrogramChannels: [...app.selectedSpecChannels].sort((a, b) => a - b),
-        referenceChannel: channel(), focusChannel: channel(), playbackChannels: orderedChannels(),
+        referenceChannel: channel(), focusChannel: channel(), playbackChannels: app.highlight?.channel != null ? [app.highlight.channel] : orderedChannels(), highlight: app.highlight ? { ...app.highlight } : null, wheelLocked: app.wheelLocked,
         spectrumOverlayVisibility: Object.fromEntries(Array.from(app.importSources.keys(), id =>
             [id, app.spectralOverlayVisibility.get(id) !== false])), secondaryPreviewCount: app.secondaryViews.size,
         secondaryImageCacheBytes: Array.from(app.secondaryViews.values()).reduce((total, v) => total + v.bytes, 0),
