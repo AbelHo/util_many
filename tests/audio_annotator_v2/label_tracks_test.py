@@ -51,22 +51,32 @@ with sync_playwright() as p:
         assert max(g['left'] for g in geometry) - min(g['left'] for g in geometry) < 1.1, geometry
         assert max(g['right'] for g in geometry) - min(g['right'] for g in geometry) < 1.1, geometry
 
-    def drag_splitter(n, distance):
+    def drag_splitter(n, distance, trade=True):
+        # Shift+drag trades height with the next row (frame height unchanged);
+        # a plain drag resizes only the row above, so the whole frame changes.
         bar = page.locator('#plotStack > .plot-resizer').nth(n)
         before = page.locator('#plotStack > .plot').evaluate_all(
             '(plots) => plots.map(p => p.getBoundingClientRect().height)'
         )
         box = bar.bounding_box()
         page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+        if trade:
+            page.keyboard.down('Shift')
         page.mouse.down()
+        if trade:
+            page.keyboard.up('Shift')
         page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2 + distance, steps=8)
         page.mouse.up()
         after = page.locator('#plotStack > .plot').evaluate_all(
             '(plots) => plots.map(p => p.getBoundingClientRect().height)'
         )
         assert abs(after[n] - before[n] - distance) < 4, (before, after)
-        assert abs(after[n + 1] - before[n + 1] + distance) < 4, (before, after)
-        assert abs(sum(after) - sum(before)) < 3, (before, after)
+        if trade:
+            assert abs(after[n + 1] - before[n + 1] + distance) < 4, (before, after)
+            assert abs(sum(after) - sum(before)) < 3, (before, after)
+        else:
+            assert abs(after[n + 1] - before[n + 1]) < 1, (before, after)
+            assert abs(sum(after) - sum(before) - distance) < 4, (before, after)
         assert_time_alignment()
 
     page.locator('#fileInput').set_input_files(str(SAMPLE))
@@ -102,6 +112,7 @@ with sync_playwright() as p:
     drag_splitter(1, 22)    # label A | label B
     drag_splitter(0, 18)    # waveform | label A
     drag_splitter(2, 22)    # label B | spectrogram
+    drag_splitter(0, 30, trade=False)    # waveform only; frame grows
     page.locator('#plotStack > .plot-resizer').first.focus()
     h = page.locator('#wavePlot').evaluate('(p) => p.getBoundingClientRect().height')
     page.keyboard.press('ArrowDown')
