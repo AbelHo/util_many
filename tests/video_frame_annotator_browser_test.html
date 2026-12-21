@@ -1,0 +1,215 @@
+<!--
+Programmer Reference Summary
+---------------------------
+In-browser interaction checks for ../video_frame_annotator.html. Open this page from the same
+web server as the annotator (for example `npx http-server` in the repository root, or GitHub
+Pages), then choose or drop any short video (a few seconds at a known FPS is enough). The page
+loads the annotator in a same-origin iframe, feeds it the video and runs synthetic events:
+- wheel scrubbing: deltaX (mouse tilt / trackpad / Magic Mouse), small trackpad-like deltas,
+  Shift+wheel, deltaMode lines, vertical wheel with and without the 🔒 lock, the timeline row,
+  Ctrl/Cmd+wheel zoom and Alt+wheel pan;
+- the Selected marker Save flow (draft fields, one undo step, Esc revert) and the separate
+  "Track forward" Copy → next step button;
+- the seconds tooltip and right-click copy handlers on Time and Frame.
+Synthetic events are not "trusted", so the clipboard itself may refuse them; the right-click
+checks verify the handler (default prevented, value reported) rather than the clipboard;
+a real right-click on the annotator page itself does copy.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Browser test harness for the Video Frame Annotator: loads the annotator in an iframe and checks wheel and trackpad scrubbing, the scroll lock, the Save button, Copy to next step and time copy.">
+  <meta name="keywords" content="test, video frame annotator, wheel scrubbing, trackpad">
+  <title>Video Frame Annotator browser checks</title>
+  <style>
+    body { font:14px system-ui, sans-serif; margin:14px; }
+    #drop { border:2px dashed #94a3b8; padding:12px; border-radius:6px; }
+    body.dragging #drop { border-color:#2563eb; background:#eff6ff; }
+    #results li.pass { color:#166534; } #results li.fail { color:#a32222; font-weight:600; }
+    iframe { width:100%; height:900px; border:1px solid #cbd5e1; margin-top:10px; }
+  </style>
+</head>
+<body>
+  <h2>Video Frame Annotator browser checks</h2>
+  <div id="drop">Choose or drop a short video: <input id="file" type="file" accept="video/*"></div>
+  <p id="summary">Waiting for a video.</p>
+  <ol id="results"></ol>
+  <iframe id="app" src="../video_frame_annotator.html" title="Video Frame Annotator under test"></iframe>
+  <script>
+  (function () {
+    'use strict';
+    const results = document.getElementById('results'), summary = document.getElementById('summary');
+    const frame = document.getElementById('app');
+    let passed = 0, failed = 0;
+    function check(name, ok, detail) {
+      const li = document.createElement('li');
+      li.className = ok ? 'pass' : 'fail';
+      li.textContent = (ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' (' + detail + ')' : '');
+      results.appendChild(li);
+      if (ok) passed++; else failed++;
+    }
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    async function until(fn, ms = 8000) {
+      const end = performance.now() + ms;
+      while (performance.now() < end) { try { if (fn()) return true; } catch (e) { /* not ready */ } await sleep(50); }
+      return false;
+    }
+
+    async function run(file) {
+      results.replaceChildren(); passed = failed = 0;
+      summary.textContent = 'Running…';
+      frame.contentWindow.localStorage.removeItem('videoFrameAnnotator.verticalScrubLocked');
+      frame.contentWindow.location.reload();
+      await new Promise(r => frame.addEventListener('load', r, { once: true }));
+      const w = frame.contentWindow, d = frame.contentDocument, api = w.videoAnnotator;
+      const $ = id => d.getElementById(id);
+      api.loadVideoFile(file);
+      // Wait until the FPS has been read from the file (the frame count can change once it is).
+      const ready = await until(() => api.totalFrames() > 20 && api.activeVideo.readyState >= 2 && !$('scrubSlider').disabled
+        && $('fpsWarn').textContent.trim() !== '…' && !api.clips.some(c => c.pending), 15000);
+      check('video loads', ready, api.totalFrames() + ' frames');
+      if (!ready) { summary.textContent = 'The video did not load.'; return; }
+      const canvas = $('canvas'), row = $('timelineRow');
+      async function goTo(f) { api.seekToFrame(f); await until(() => api.getCurrentFrameIndex() === f && !api.activeVideo.seeking); await sleep(300); }
+      function wheel(target, init) {
+        const ev = new w.WheelEvent('wheel', Object.assign({ bubbles: true, cancelable: true, deltaMode: 0, clientX: 50, clientY: 50 }, init));
+        target.dispatchEvent(ev);
+        return ev;
+      }
+      async function wheelCase(name, target, init, expectDelta, expectPrevented) {
+        await sleep(300);   // let the scrub accumulator reset between cases
+        const before = api.getCurrentFrameIndex();
+        const ev = wheel(target, init);
+        await sleep(50);
+        const delta = api.getCurrentFrameIndex() - before;
+        check(name, delta === expectDelta && ev.defaultPrevented === expectPrevented, `moved ${delta}, expected ${expectDelta}; default prevented ${ev.defaultPrevented}`);
+      }
+
+      // ---- wheel scrubbing
+      await goTo(10);
+      await wheelCase('deltaX right (tilt wheel / swipe) steps forward', canvas, { deltaX: 100 }, 1, true);
+      await wheelCase('deltaX left steps back', canvas, { deltaX: -100 }, -1, true);
+      await wheelCase('Shift+wheel reported as deltaY scrubs', canvas, { deltaY: 100, shiftKey: true }, 1, true);
+      await wheelCase('Shift+wheel reported as deltaX scrubs', canvas, { deltaX: 100, shiftKey: true }, 1, true);
+      await wheelCase('deltaMode lines (Firefox) scrubs', canvas, { deltaX: 3, deltaMode: 1 }, 1, true);
+      await wheelCase('diagonal trackpad drift with dominant deltaX scrubs', canvas, { deltaX: 40, deltaY: 12 }, 1, true);
+      await sleep(300);
+      let start = api.getCurrentFrameIndex();
+      for (let i = 0; i < 10; i++) wheel(canvas, { deltaX: 8 });   // trackpad: many small deltas
+      await sleep(50);
+      check('small trackpad deltas: one step per ~20 px', api.getCurrentFrameIndex() - start === 3, 'moved ' + (api.getCurrentFrameIndex() - start) + ' for 80 px');
+      await wheelCase('vertical wheel steps frames while unlocked', canvas, { deltaY: 100 }, 1, true);
+      await wheelCase('timeline row: deltaX scrubs', row, { deltaX: 100 }, 1, true);
+      await wheelCase('timeline row: vertical wheel steps while unlocked', row, { deltaY: -100 }, -1, true);
+      $('frameStepInput').value = '5';
+      await wheelCase('scrubbing uses the Step size', canvas, { deltaX: 100 }, 5, true);
+      $('frameStepInput').value = '1';
+
+      $('scrollLockBtn').click();
+      check('lock button shows locked', $('scrollLockBtn').getAttribute('aria-pressed') === 'true' && $('scrollLockBtn').textContent === '🔒');
+      check('lock is remembered', w.localStorage.getItem('videoFrameAnnotator.verticalScrubLocked') === '1');
+      await wheelCase('locked: vertical wheel does not move frames and is left to the page', canvas, { deltaY: 100 }, 0, false);
+      await wheelCase('locked: vertical wheel on the timeline is left to the page', row, { deltaY: 100 }, 0, false);
+      await wheelCase('locked: deltaX still scrubs', canvas, { deltaX: 100 }, 1, true);
+      await wheelCase('locked: Shift+wheel still scrubs', row, { deltaY: 100, shiftKey: true }, 1, true);
+      $('scrollLockBtn').click();
+      check('lock button unlocks', $('scrollLockBtn').getAttribute('aria-pressed') === 'false' && $('scrollLockBtn').textContent === '🔓');
+
+      const zoomBefore = api.view.zoom;
+      await wheelCase('Ctrl+wheel zooms, no frame change', canvas, { deltaY: -200, ctrlKey: true }, 0, true);
+      check('Ctrl+wheel changed the zoom', api.view.zoom > zoomBefore, zoomBefore + ' → ' + api.view.zoom);
+      const oxBefore = api.view.ox;
+      await wheelCase('Alt+wheel pans, no frame change', canvas, { deltaX: 60, altKey: true }, 0, true);
+      check('Alt+wheel moved the view', api.view.ox !== oxBefore, oxBefore + ' → ' + api.view.ox);
+      api.resetZoom();
+
+      // ---- Save flow
+      await goTo(20);
+      const m = api.addMarker(20, { type: 'box', x1: 10, y1: 10, x2: 60, y2: 50 });
+      api.select(20, m);
+      await sleep(100);
+      const input = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('input', { bubbles: true })); };
+      check('Copy → next step is not inside the Selected marker panel', !$('editor').contains($('dupNextBtn')) && $('propagatePanel').contains($('dupNextBtn')));
+      check('Save button sits in the Selected marker panel', $('editor').contains($('saveSelBtn')));
+      input($('editLabel'), 'first label');
+      check('typing marks the field unsaved without changing the marker', $('editLabel').classList.contains('dirty') && m.label === undefined && $('saveSelBtn').classList.contains('dirty'));
+      $('saveSelBtn').click();
+      await sleep(50);
+      check('Save applies the label', m.label === 'first label' && !$('editLabel').classList.contains('dirty'), String(m.label));
+      const x1Input = d.querySelector('#editGeom input[data-key="x1"]');
+      input(x1Input, '15');
+      input($('editTag'), 'k');
+      input($('editFrame'), '22');
+      $('editFrame').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await sleep(400);
+      check('Enter saves geometry, tag and frame together', m.x1 === 15 && m.tag === 'k' && (api.markers[22] || []).includes(m) && !(api.markers[20] || []).includes(m), `x1=${m.x1} tag=${m.tag}`);
+      check('selection follows the moved marker', api.selection && api.selection.marker === m && api.selection.frame === 22);
+      api.undo();
+      await sleep(50);
+      check('one undo reverts the whole save', m.x1 === 10 && m.tag === undefined && (api.markers[20] || []).includes(m) && m.label === 'first label', `x1=${m.x1} tag=${m.tag}`);
+      api.redo();
+      await sleep(50);
+      check('redo re-applies it', m.x1 === 15 && m.tag === 'k' && (api.markers[22] || []).includes(m));
+      api.select(22, m);
+      await sleep(300);
+      input($('editLabel'), 'draft that will be dropped');
+      $('editLabel').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await sleep(50);
+      check('Esc drops unsaved edits', m.label === 'first label' && $('editLabel').value === 'first label' && !$('saveSelBtn').classList.contains('dirty'));
+      input(x1Input.isConnected ? x1Input : d.querySelector('#editGeom input[data-key="x1"]'), 'abc');
+      $('saveSelBtn').click();
+      check('Save refuses an invalid number', m.x1 === 15 && /valid number/.test($('status').textContent), $('status').textContent);
+      $('editLabel').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+      // ---- Copy → next step
+      await goTo(22); api.select(22, m); await sleep(100);
+      check('Copy → next step names the target frame', /frame 23/.test($('dupNextBtn').textContent), $('dupNextBtn').textContent);
+      input($('editLabel'), 'tracked');
+      $('dupNextBtn').click();
+      await sleep(400);
+      const copy = (api.markers[23] || [])[0];
+      check('Copy → next step saves pending edits, copies to the next step and selects the copy',
+        m.label === 'tracked' && copy && copy !== m && copy.label === 'tracked' && api.selection && api.selection.marker === copy && api.getCurrentFrameIndex() === 23);
+
+      // ---- seconds tooltip and right-click copy
+      await goTo(12);
+      const fps = api.estimateFPS(), expected = String(Number((12 / fps).toFixed(6)));
+      $('currentTime').dispatchEvent(new w.MouseEvent('mouseenter'));
+      await sleep(50);
+      const tip = $('secondsTip');
+      check('hovering Time shows plain seconds', tip.style.display === 'block' && tip.textContent.startsWith(expected + ' s'), tip.textContent);
+      $('currentTime').dispatchEvent(new w.MouseEvent('mouseleave'));
+      check('tooltip hides on leave', tip.style.display === 'none');
+      $('totalTime').dispatchEvent(new w.MouseEvent('mouseenter'));
+      await sleep(50);
+      check('hovering total time shows its seconds', /^\d+(\.\d+)? s/.test(tip.textContent), tip.textContent);
+      $('totalTime').dispatchEvent(new w.MouseEvent('mouseleave'));
+      const ctx1 = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+      $('currentTime').dispatchEvent(ctx1);
+      await until(() => /time in seconds/.test($('status').textContent), 4000);
+      check('right-click Time: menu suppressed and seconds reported', ctx1.defaultPrevented && new RegExp('time in seconds (is )?' + expected.replace('.', '\\.') + '\\b').test($('status').textContent), $('status').textContent);
+      const ctx2 = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+      $('frameIndex').dispatchEvent(ctx2);
+      await until(() => /frame number/.test($('status').textContent), 4000);
+      check('right-click Frame: menu suppressed and frame number reported', ctx2.defaultPrevented && /frame number (is )?12\b/.test($('status').textContent), $('status').textContent);
+
+      summary.textContent = `${passed} passed, ${failed} failed.`;
+      document.title = (failed ? 'FAIL ' : 'PASS ') + summary.textContent;
+    }
+
+    const fileInput = document.getElementById('file');
+    fileInput.addEventListener('change', () => { if (fileInput.files[0]) run(fileInput.files[0]).catch(e => check('harness error', false, e.message)); });
+    document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
+    document.addEventListener('dragleave', () => document.body.classList.remove('dragging'));
+    document.addEventListener('drop', e => {
+      e.preventDefault();
+      document.body.classList.remove('dragging');
+      const f = e.dataTransfer && e.dataTransfer.files[0];
+      if (f) run(f).catch(err => check('harness error', false, err.message));
+    });
+  })();
+  </script>
+</body>
+</html>

@@ -17,8 +17,17 @@ Key Features:
   is sampled from decoded frame presentation timestamps. User override and VFR warnings.
 - Frame navigation: Prev/Next (configurable step, Shift = 10 steps), first/last frame, go to
   frame, scrub slider, marker timeline (hover for counts, click to seek), previous/next
-  annotated frame ([ and ]), mouse-wheel stepping, playback speed 0.1x-4x. The slider and
-  marker timeline sit right above the video.
+  annotated frame ([ and ]), playback speed 0.1x-4x. The slider and marker timeline sit right
+  above the video.
+- Wheel/trackpad scrubbing (scrubWithWheel): left/right scrolling over the video or the
+  timeline row (trackpad swipe, Magic Mouse, tilt wheel, Shift+wheel; deltaX, or deltaY with
+  Shift where a browser does not convert it) scrubs by the Step size, at most one step per
+  event (~20 px of travel per step). Up/down scrolling steps frames too unless the lock button
+  (#scrollLockBtn, saved in localStorage) is on; then vertical scrolling is left to the page.
+  overscroll-behavior stops sideways swipes from triggering browser back/forward.
+- Hovering the Time values shows them in plain seconds (#secondsTip, live while playing);
+  right-click copies the seconds, right-click on the Frame number copies the frame number
+  (Clipboard API with an execCommand fallback for file:// pages).
 - Volume 0-400%: above 100% each clip is routed through Web Audio (per-clip gain so only the
   clip on screen is heard, master gain, then a limiter); falls back to 100% without Web Audio.
 - The "This frame" list reuses its rows and refreshes only when the frame, the markers or the
@@ -27,12 +36,16 @@ Key Features:
   marker to select it, drag to move it, drag its handles to resize it, drag empty space to pan
   a zoomed view. Shift+click removes the nearest marker in any mode.
 - Zoom and pan: Ctrl/Cmd+wheel (or trackpad pinch) zooms about the cursor, +/- keys, Fit
-  button, middle-drag or Select-mode drag pans. The overlay is drawn at screen resolution so
+  button, Alt+wheel, middle-drag or Select-mode drag pans. The overlay is drawn at screen resolution so
   markers stay crisp; high zoom shows sharp pixels for precise placement.
 - Tags: hold an alphanumeric key (case-sensitive) while clicking, or type a sticky tag in the
   Tag box. Optional free-text label per marker (Label box, editor, table). Tags panel: colour,
   alpha, display name, show/hide, per-tag count; tag edits are undoable.
-- Selected-marker editor: frame, exact coordinates, tag, label, delete, "copy to next step".
+- Selected-marker editor: frame, exact coordinates, tag, label are a draft (changed fields turn
+  yellow) applied together by Save or Enter as one undo step; Esc in a field drops the draft;
+  selecting another marker discards unsaved edits. Delete. The separate "Track forward" panel
+  (#propagatePanel, #dupNextBtn) copies the selected marker to the next step frame, saving any
+  pending edits first.
 - Annotation table: every marker, text filter, "this frame only", paging, click to jump/select.
 - Copy/paste markers between frames (Ctrl/Cmd+C / V, "Copy previous frame" button) and an
   optional ghost of the previous annotated frame for tracking objects across frames.
@@ -46,7 +59,7 @@ Key Features:
 
 Usage Instructions:
 - Open the HTML file in a browser, load or drop a video, check the FPS indicator.
-- Pick a mode, click/drag on the frame, navigate with arrows/wheel/timeline, export when done.
+- Pick a mode, click/drag on the frame, navigate with arrows, scrolling or the timeline, export when done.
 - Press ? for the keyboard shortcut list; "Teach Me!" at the bottom has the full guide.
 
 Maintenance Notes:
@@ -82,7 +95,7 @@ Maintenance Notes:
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="description" content="Video Frame Annotator - a browser-only tool for annotating video frames with points, bounding boxes, circles, squares and triangles. Navigate frame by frame with automatic FPS detection, zoom and pan for pixel-precise placement, select, move and resize markers, tag and label them, copy markers between frames, browse every annotation in a filterable table, recover work from local autosave, and join several video files into one seamless timeline that keeps source-file timing, and import or export JSON and CSV. Nothing is uploaded and no installation is needed." />
-  <meta name="keywords" content="video annotation, frame annotator, bounding box, video labeling, object detection, object tracking, computer vision, video analysis, dataset creation, frame-by-frame annotation, point annotation, circle annotation, zoom, autosave, join videos, concatenate clips, multi-clip timeline, JSON CSV export" />
+  <meta name="keywords" content="video annotation, frame annotator, bounding box, video labeling, object detection, object tracking, computer vision, video analysis, dataset creation, frame-by-frame annotation, point annotation, circle annotation, zoom, autosave, join videos, concatenate clips, multi-clip timeline, JSON CSV export, trackpad scrubbing, horizontal scroll scrub" />
   <title>Video Frame Annotator</title>
   <style>
     :root { font:14px system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, sans-serif; color:#20252b; background:#f7f8fa; }
@@ -156,7 +169,22 @@ Maintenance Notes:
     #helpDialog table td:first-child { white-space:nowrap; }
     .hidden { display:none !important; }
     .clip-panel { margin:4px 0 8px; }
-    .timeline-row { margin:4px 0 6px; }
+    .timeline-row { margin:4px 0 6px; align-items:flex-start; overscroll-behavior-x:contain; }
+    #stage { overscroll-behavior:contain; }
+    .scroll-lock { padding:1px 5px; font-size:13px; line-height:1.3; margin-top:1px; min-width:28px; }
+    .scroll-lock[aria-pressed="true"] { background:#fff4d6; border-color:#c99a2e; }
+    .copyable { cursor:context-menu; border-radius:3px; padding:0 2px; font-variant-numeric:tabular-nums; }
+    .copyable:hover { background:#eef4fa; }
+    .copyable.copied { background:#d6f0dc; transition:background .2s; }
+    #secondsTip { display:none; position:fixed; z-index:50; padding:4px 8px; border:1px solid #cbd5e1; border-radius:4px; background:#fff; box-shadow:0 3px 10px #0002; font-size:13px; font-variant-numeric:tabular-nums; color:#111827; pointer-events:none; white-space:nowrap; }
+    #secondsTip small { display:block; color:#596570; font-size:11px; }
+    #editor input.dirty, #editor textarea.dirty { border-color:#c99a2e; background:#fffbea; }
+    #saveSelBtn.dirty { background:#2f6ea5; border-color:#245887; color:#fff; }
+    #saveSelBtn.dirty:hover:not(:disabled) { background:#245887; }
+    .propagate { border-left:4px solid #0f766e; background:#f0fbf9; }
+    .propagate h3 { color:#0f5f58; }
+    .propagate-btn { width:100%; background:#0f766e; border-color:#0b5c56; color:#fff; font-weight:600; border-radius:16px; }
+    .propagate-btn:hover:not(:disabled) { background:#0b5c56; }
     #clipOrderDialog { width:min(94vw,760px); max-width:760px; max-height:88vh; overflow:auto; }
     #clipOrderList { display:flex; flex-direction:column; gap:6px; max-height:51vh; overflow:auto; margin:10px 0; }
     .clip-order-row { display:grid; grid-template-columns:22px minmax(0,1fr) auto; align-items:center; gap:8px; border:1px solid #d1dce5; background:#f5f8fb; border-radius:5px; padding:6px; cursor:grab; }
@@ -186,7 +214,7 @@ Maintenance Notes:
     <div class="row">
       <label title="Choose one video, or several to join into one timeline; you can arrange their order before they load">Video <input id="fileInput" type="file" multiple accept="video/*,.mkv,.avi,.mov,.mxf,.wmv,.flv,.mts,.m2ts,.ts,.vob" /></label>
       <label title="Detected FPS (editable)"><strong>FPS</strong> <input id="fpsInput" type="number" min="0.1" max="1000" step="any" style="width:100px"> <span id="fpsWarn" role="status" aria-live="polite" style="visibility:hidden;" title="FPS detection status"></span></label>
-      <label title="How many frames Prev/Next, arrow keys and the mouse wheel move">Step <input id="frameStepInput" type="number" value="1" min="1" style="width:64px"> frames</label>
+      <label title="How many frames Prev/Next, the arrow keys and scrolling move">Step <input id="frameStepInput" type="number" value="1" min="1" style="width:64px"> frames</label>
       <label>Speed <select id="speedSelect" title="Playback speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option></select></label>
       <label title="Playback volume. Above 100% amplifies quiet videos (a limiter keeps loud parts from distorting).">Volume <input id="volumeInput" type="range" min="0" max="400" step="5" value="100" style="width:110px" aria-label="Playback volume"> <span id="volumeLabel" style="min-width:3.2em">100%</span></label>
       <span id="videoInfo" class="hint grow">No video loaded.</span>
@@ -208,10 +236,11 @@ Maintenance Notes:
       <span class="sep"></span>
       <label>Go to frame <input id="gotoFrameInput" type="number" min="0" style="width:96px"></label>
       <button id="gotoFrameBtn">Go</button>
-      <label><strong>Frame</strong> <span id="frameIndex">0</span> / <span id="frameCount">0</span></label>
-      <label><strong>Time</strong> <span id="currentTime">0:00.000</span> / <span id="totalTime">0:00.000</span></label>
+      <label><strong>Frame</strong> <span id="frameIndex" class="copyable" title="Right-click to copy the frame number">0</span> / <span id="frameCount">0</span></label>
+      <label><strong>Time</strong> <span id="currentTime" class="copyable" data-seconds-tip="current">0:00.000</span> / <span id="totalTime" class="copyable" data-seconds-tip="total">0:00.000</span></label>
     </div>
     <div id="status" role="status" aria-live="polite">Choose or drop a video to begin.</div>
+    <div id="secondsTip" role="tooltip" aria-hidden="true"></div>
   </section>
 
   <div class="layout">
@@ -239,7 +268,8 @@ Maintenance Notes:
         </div>
       </section>
 
-      <div class="row timeline-row">
+      <div class="row timeline-row" id="timelineRow">
+        <button id="scrollLockBtn" class="scroll-lock" type="button" aria-pressed="false" title="Up/down scrolling moves frames. Click to lock it so only left/right scrolling scrubs the timeline.">🔓</button>
         <div class="scrub-stack">
           <input id="scrubSlider" type="range" min="0" value="0" step="1" disabled aria-label="Scrub frames">
           <div class="timeline-track" id="timelineTrack">
@@ -258,7 +288,7 @@ Maintenance Notes:
         <button id="zoomOutBtn" title="Zoom out (-)">−</button>
         <button id="zoomFitBtn" title="Fit the whole frame">Fit</button>
         <button id="zoomInBtn" title="Zoom in (+)">+</button>
-        <span>Ctrl/Cmd+wheel zooms at the cursor · wheel steps frames · middle-drag pans</span>
+        <span>Scroll left/right (trackpad, Magic Mouse, tilt wheel or Shift+wheel) scrubs · up/down steps frames unless 🔒 · Ctrl/Cmd+wheel zooms · Alt+wheel or middle-drag pans</span>
         <span class="grow"></span>
         <output id="hoverInfo"></output>
         <label>Current frame markers: <span id="markerCount">0</span></label>
@@ -315,11 +345,17 @@ Maintenance Notes:
           <div id="editGeom"></div>
           <label class="stack" style="margin-top:6px">Label <textarea id="editLabel" rows="2" maxlength="500"></textarea></label>
           <div class="row">
-            <button id="dupNextBtn" title="Copy this marker to the next step frame and go there">Copy → next step</button>
+            <button id="saveSelBtn" title="Save the changes in these fields to the selected marker (Enter)">Save</button>
             <button id="deleteSelBtn" title="Delete (Del)">Delete</button>
+            <span id="editDirtyNote" class="hint" role="status" aria-live="polite"></span>
           </div>
-          <p class="hint" style="margin:0">Fields apply on Enter or when you leave them. <kbd>Alt</kbd>+arrows nudge by 1 px (Shift: 10 px).</p>
+          <p class="hint" style="margin:0">Edit the fields, then press Save or <kbd>Enter</kbd>; <kbd>Esc</kbd> in a field undoes unsaved changes. <kbd>Alt</kbd>+arrows nudge by 1 px (Shift: 10 px).</p>
         </fieldset>
+      </section>
+      <section id="propagatePanel" class="panel propagate" aria-label="Propagate marker to the next step">
+        <h3>Track forward</h3>
+        <button id="dupNextBtn" class="propagate-btn" disabled title="Copy the selected marker to the next step frame and go there">⏩ Copy → next step</button>
+        <p class="hint" id="dupNextHint" style="margin:6px 0 0">Select a marker to carry a copy of it forward by the Step size while tracking an object.</p>
       </section>
       <section class="panel" aria-label="Markers on this frame">
         <h3>This frame</h3>
@@ -374,8 +410,11 @@ Maintenance Notes:
       <tr><td><kbd>Ctrl/Cmd</kbd>+<kbd>C</kbd> / <kbd>V</kbd></td><td>Copy the selected marker (or the whole frame) / paste onto this frame</td></tr>
       <tr><td><kbd>Ctrl/Cmd</kbd>+<kbd>S</kbd></td><td>Export</td></tr>
       <tr><td><kbd>+</kbd> <kbd>-</kbd>, <kbd>Ctrl/Cmd</kbd>+wheel</td><td>Zoom in / out (Fit button resets)</td></tr>
-      <tr><td>Wheel</td><td>Step frames · horizontal wheel pans when zoomed</td></tr>
-      <tr><td>Middle-drag</td><td>Pan (any mode); in Select mode drag empty space</td></tr>
+      <tr><td>Scroll left / right</td><td>Scrub the timeline (trackpad swipe, Magic Mouse, tilt wheel or <kbd>Shift</kbd>+wheel), over the video or the timeline</td></tr>
+      <tr><td>Scroll up / down</td><td>Step frames, unless the 🔒 by the timeline is locked (then the page scrolls)</td></tr>
+      <tr><td><kbd>Alt</kbd>+wheel, middle-drag</td><td>Pan when zoomed (any mode); in Select mode drag empty space</td></tr>
+      <tr><td>Hover / right-click Time</td><td>Show the time in seconds / copy it (right-click Frame copies the frame number)</td></tr>
+      <tr><td><kbd>Enter</kbd> in the Selected marker fields</td><td>Save the edits (<kbd>Esc</kbd> undoes unsaved edits)</td></tr>
       <tr><td>Double-click a marker</td><td>Select it and edit its label</td></tr>
     </table>
     <div class="row" style="justify-content:flex-end"><button id="helpCloseBtn" class="primary">Close</button></div>
@@ -410,6 +449,7 @@ Maintenance Notes:
   const importInput = $('importInput');
   const scrubSlider = $('scrubSlider');
   const currentTimeLabel = $('currentTime'), totalTimeLabel = $('totalTime');
+  const secondsTip = $('secondsTip'), scrollLockBtn = $('scrollLockBtn'), timelineRow = $('timelineRow');
   const markerTimeline = $('markerTimeline');
   const timelineCtx = markerTimeline.getContext('2d');
   const timelineTrack = $('timelineTrack'), timelineCursor = $('timelineCursor'), timelineTip = $('timelineTip');
@@ -1135,12 +1175,15 @@ Maintenance Notes:
 
   // ---------------------------------------------------------------- frame-dependent UI
   let lastUiFrame = -1, lastUiVersion = -1, lastUiTime = '', lastUiSel = null;
+  let lastShownSeconds = 0, secondsTipFor = null;   // seconds tooltip: null | 'current' | 'total' 
   // Called on every drawn frame. Cheap labels always update; the "This frame" list and the
   // buttons update whenever the frame, the markers or the selection change (also during
   // playback), and live while a marker is being dragged or resized.
   function updateFrameUI(force) {
     const frame = getCurrentFrameIndex();
     const shownTime = playing && activeSeg ? activeSeg.startTime + (video.currentTime || 0) : timeOfFrame(frame);
+    lastShownSeconds = shownTime;
+    if (secondsTipFor === 'current') showSecondsTip();
     const timeText = formatTime(shownTime);
     if (timeText !== lastUiTime) { currentTimeLabel.textContent = timeText; lastUiTime = timeText; }
     const sel = selection ? selection.marker : null;
@@ -2679,31 +2722,157 @@ async function inspectVideoFPS(file) {
   });
   canvas.addEventListener('auxclick', ev => { if (ev.button === 1) ev.preventDefault(); });
 
-  // Wheel: steps frames; Ctrl/Cmd+wheel zooms at the cursor; horizontal or Shift+wheel pans when zoomed.
-  let wheelAcc = 0;
+  // ---------------------------------------------------------------- time in seconds, copy on right-click
+  // Hovering the current or total time shows it in plain seconds (updated live while playing).
+  // Right-click copies the seconds (Time) or the frame number (Frame) to the clipboard.
+  function secondsText(sec) {
+    if (!Number.isFinite(sec) || sec < 0) sec = 0;
+    return String(Number(sec.toFixed(6)));
+  }
+  function tipSeconds(which) { return which === 'total' ? totalDuration() : lastShownSeconds; }
+  function showSecondsTip() {
+    const el = secondsTipFor === 'total' ? totalTimeLabel : secondsTipFor === 'current' ? currentTimeLabel : null;
+    if (!el) { secondsTip.style.display = 'none'; return; }
+    secondsTip.innerHTML = '';
+    secondsTip.append(secondsText(tipSeconds(secondsTipFor)) + ' s');
+    const hint = document.createElement('small');
+    hint.textContent = 'Right-click to copy';
+    secondsTip.appendChild(hint);
+    secondsTip.style.display = 'block';
+    const r = el.getBoundingClientRect(), w = secondsTip.offsetWidth;
+    secondsTip.style.left = Math.max(4, Math.min(window.innerWidth - w - 4, r.left + r.width / 2 - w / 2)) + 'px';
+    secondsTip.style.top = (r.bottom + 6) + 'px';
+  }
+  async function copyToClipboard(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        // Some browsers leave the promise pending (permission prompt, embedded page); give up after 1.5 s.
+        const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1500));
+        await Promise.race([navigator.clipboard.writeText(text), timeout]);
+        return true;
+      }
+    } catch (e) { /* fall back below */ }
+    const ta = document.createElement('textarea');
+    const active = document.activeElement;
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    if (active && active.focus) active.focus({ preventScroll: true });
+    return ok;
+  }
+  async function copyValue(el, text, what) {
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      el.classList.add('copied');
+      setTimeout(() => el.classList.remove('copied'), 600);
+      setStatus(`Copied ${what} ${text} to the clipboard.`, 'ok');
+    } else setStatus(`Could not reach the clipboard. The ${what} is ${text}.`, 'error');
+  }
+  [currentTimeLabel, totalTimeLabel].forEach(el => {
+    const which = el.dataset.secondsTip;
+    el.addEventListener('mouseenter', () => { secondsTipFor = which; showSecondsTip(); });
+    el.addEventListener('mouseleave', () => { secondsTipFor = null; showSecondsTip(); });
+    el.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      copyValue(el, secondsText(tipSeconds(which)), 'time in seconds');
+    });
+  });
+  frameIndexLabel.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    copyValue(frameIndexLabel, String(getCurrentFrameIndex()), 'frame number');
+  });
+  window.addEventListener('scroll', () => { if (secondsTipFor) showSecondsTip(); }, { passive: true });
+
+  // ---------------------------------------------------------------- wheel / trackpad scrubbing
+  // Left/right scrolling (trackpad swipe, Magic Mouse, tilt wheel, Shift+wheel) scrubs the
+  // timeline over the video and over the slider/marker timeline. Up/down scrolling steps
+  // frames too unless the lock (🔒) is on; then it is left to the page. Each wheel event moves
+  // at most one step, so a mouse notch is one step and a trackpad swipe moves one step per
+  // ~20 px of travel (momentum included). The accumulator resets on a pause or a direction
+  // change so small diagonal drift on a trackpad does not build up into a jump.
+  const SCROLL_LOCK_KEY = 'videoFrameAnnotator.verticalScrubLocked';
+  let verticalScrubLocked = false;
+  try { verticalScrubLocked = localStorage.getItem(SCROLL_LOCK_KEY) === '1'; } catch (e) { /* storage blocked */ }
+  function renderScrollLock() {
+    scrollLockBtn.textContent = verticalScrubLocked ? '🔒' : '🔓';
+    scrollLockBtn.setAttribute('aria-pressed', String(verticalScrubLocked));
+    scrollLockBtn.setAttribute('aria-label', verticalScrubLocked ? 'Up/down scrolling is locked out of timeline scrubbing' : 'Up/down scrolling moves frames');
+    scrollLockBtn.title = verticalScrubLocked
+      ? 'Locked: up/down scrolling scrolls the page and does not move frames. Left/right scrolling still scrubs. Click to unlock.'
+      : 'Up/down scrolling moves frames. Click to lock it so only left/right scrolling scrubs the timeline.';
+  }
+  scrollLockBtn.addEventListener('click', () => {
+    verticalScrubLocked = !verticalScrubLocked;
+    try { localStorage.setItem(SCROLL_LOCK_KEY, verticalScrubLocked ? '1' : '0'); } catch (e) { /* storage blocked */ }
+    renderScrollLock();
+    setStatus(verticalScrubLocked
+      ? 'Up/down scrolling no longer moves frames. Scroll left/right to scrub.'
+      : 'Up/down scrolling moves frames again.');
+  });
+  renderScrollLock();
+
+  function wheelPixels(ev) {
+    const unit = ev.deltaMode === 1 ? 40 : ev.deltaMode === 2 ? 400 : 1;
+    return { dx: ev.deltaX * unit, dy: ev.deltaY * unit };
+  }
+  const wheelScrub = { acc: 0, axis: '', at: 0 };
+  // Returns true when the event was used for scrubbing (and its default prevented).
+  function scrubWithWheel(ev) {
+    const { dx, dy } = wheelPixels(ev);
+    let delta, horizontal;
+    if (Math.abs(dx) > Math.abs(dy)) { delta = dx; horizontal = true; }
+    // Shift+wheel: most browsers already report it as deltaX; handle those that do not.
+    else if (ev.shiftKey && dy) { delta = dy; horizontal = true; }
+    else { delta = dy; horizontal = false; }
+    if (!delta) return false;
+    if (!horizontal && verticalScrubLocked) return false;
+    ev.preventDefault();
+    const now = performance.now(), axis = horizontal ? 'h' : 'v';
+    if (axis !== wheelScrub.axis || now - wheelScrub.at > 250 || Math.sign(delta) !== Math.sign(wheelScrub.acc)) wheelScrub.acc = 0;
+    wheelScrub.axis = axis; wheelScrub.at = now;
+    wheelScrub.acc += delta;
+    if (Math.abs(wheelScrub.acc) >= (horizontal ? 20 : 30)) {
+      stepFrames(Math.sign(wheelScrub.acc) * stepSize());
+      wheelScrub.acc = 0;
+    }
+    return true;
+  }
+
+  // Over the video: Ctrl/Cmd+wheel (and trackpad pinch) zooms at the cursor, Alt+wheel pans a
+  // zoomed view, everything else scrubs as above.
   canvas.addEventListener('wheel', ev => {
     if (!videoW()) return;
-    ev.preventDefault();
-    const unit = ev.deltaMode === 1 ? 40 : ev.deltaMode === 2 ? 400 : 1;
-    const dy = ev.deltaY * unit, dx = ev.deltaX * unit;
+    const { dx, dy } = wheelPixels(ev);
     if (ev.ctrlKey || ev.metaKey) {
+      ev.preventDefault();
       const c = eventToCss(ev);
       zoomAt(Math.exp(-dy * 0.0015), c.x, c.y);
       return;
     }
-    if (view.zoom > 1 && (ev.shiftKey || Math.abs(dx) > Math.abs(dy))) {
-      const s = scale();
-      view.ox += (ev.shiftKey ? dy : dx) / s;
-      if (!ev.shiftKey) view.oy += 0;
-      clampView();
-      requestRender();
+    if (ev.altKey) {
+      ev.preventDefault();
+      if (view.zoom > 1) {
+        const s = scale();
+        view.ox += dx / s;
+        view.oy += dy / s;
+        clampView();
+        requestRender();
+      }
       return;
     }
-    wheelAcc += dy;
-    if (Math.abs(wheelAcc) >= 30) {
-      stepFrames(Math.sign(wheelAcc) * stepSize());
-      wheelAcc = 0;
-    }
+    scrubWithWheel(ev);
+  }, { passive: false });
+
+  // Over the slider and marker timeline (and the lock button beside them).
+  timelineRow.addEventListener('wheel', ev => {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;   // leave pinch / page zoom alone
+    if (scrubSlider.disabled) return;
+    scrubWithWheel(ev);
   }, { passive: false });
 
   $('zoomInBtn').addEventListener('click', () => zoomAt(1.5));
@@ -2711,10 +2880,50 @@ async function inspectVideoFPS(file) {
   $('zoomFitBtn').addEventListener('click', resetZoom);
 
   // ---------------------------------------------------------------- selected-marker editor
-  let editorType = null;
+  // The fields are a draft: typing marks a field as changed (yellow) and nothing touches the
+  // marker until Save (or Enter). Save applies every changed field as one undo step. Changed
+  // fields keep their draft while the marker is moved/resized on the canvas; selecting a
+  // different marker drops unsaved edits (with a status note).
+  let editorType = null, editorMarker = null;
+  const saveSelBtn = $('saveSelBtn'), editDirtyNote = $('editDirtyNote');
+  const dupNextBtn = $('dupNextBtn'), dupNextHint = $('dupNextHint');
+  function editorInputs() { return [editFrame, editTag, editLabel, ...editGeom.querySelectorAll('input')]; }
+  function editorDirty() { return editorInputs().some(el => el.classList.contains('dirty')); }
+  function clearEditorDirty() { editorInputs().forEach(el => el.classList.remove('dirty')); updateEditorDirtyUI(); }
+  function updateEditorDirtyUI() {
+    const dirty = !!selection && editorDirty();
+    saveSelBtn.classList.toggle('dirty', dirty);
+    editDirtyNote.textContent = dirty ? 'Unsaved changes' : '';
+  }
+  function markEditorField(el) {
+    if (!selection) return;
+    el.classList.add('dirty');
+    updateEditorDirtyUI();
+  }
+  function renderPropagate() {
+    const sel = selection;
+    dupNextBtn.disabled = !sel;
+    if (!sel) {
+      dupNextBtn.textContent = '⏩ Copy → next step';
+      dupNextHint.textContent = 'Select a marker to carry a copy of it forward by the Step size while tracking an object.';
+      return;
+    }
+    const to = sel.frame + stepSize(), n = totalFrames();
+    dupNextBtn.textContent = `⏩ Copy → next step (frame ${to})`;
+    dupNextHint.textContent = n && to >= n
+      ? 'There is no frame after this step.'
+      : `Copies the selected marker to frame ${to} (Step ${stepSize()}) and goes there. Unsaved edits are saved first.`;
+  }
+  frameStepInput.addEventListener('input', renderPropagate);
   function renderEditor() {
     const sel = selection;
     editFields.disabled = !sel;
+    renderPropagate();
+    if (!sel || sel.marker !== editorMarker) {
+      if (editorMarker && editorDirty()) setStatus('Unsaved edits to the previously selected marker were discarded.');
+      editorMarker = sel ? sel.marker : null;
+      clearEditorDirty();
+    }
     if (!sel) {
       selectionInfo.textContent = 'Click a marker in Select / Edit mode, or a row in the lists.';
       editorType = null;
@@ -2735,12 +2944,13 @@ async function inspectVideoFPS(file) {
         const input = document.createElement('input');
         input.type = 'number'; input.step = '1'; input.dataset.key = k;
         if (k === 'radius') input.min = '1';
-        input.addEventListener('change', () => editGeometry(k, input));
+        input.addEventListener('input', () => markEditorField(input));
+        input.addEventListener('keydown', editorFieldKey);
         label.appendChild(input);
         editGeom.appendChild(label);
       }
     }
-    const setIfIdle = (el, v) => { if (document.activeElement !== el) el.value = v; };
+    const setIfIdle = (el, v) => { if (document.activeElement !== el && !el.classList.contains('dirty')) el.value = v; };
     setIfIdle(editFrame, sel.frame);
     setIfIdle(editTag, m.tag || '');
     setIfIdle(editLabel, m.label || '');
@@ -2751,76 +2961,111 @@ async function inspectVideoFPS(file) {
     });
   }
 
-  function editGeometry(k, input) {
-    if (!selection) return;
-    const m = selection.marker;
-    const v = Number(input.value);
-    if (!Number.isFinite(v) || (k === 'radius' && v < 1)) { setStatus('Enter a valid number.', 'error'); renderEditor(); return; }
-    let key = k;
-    if ((k === 'cx' || k === 'cy') && m.cx === undefined && m.x !== undefined) key = k === 'cx' ? 'x' : 'y';
-    const before = pick(m, [key]);
-    commitEdit(m, before, { [key]: Math.round(v * 100) / 100 }, 'edit ' + k);
-  }
-
-  function moveMarkerToFrame(m, from, to) {
-    if (from === to) return;
-    let idx = detachMarker(from, m);
-    if (idx < 0) return;
-    insertMarker(to, m);
+  // Save: validate every field, then apply all changes (geometry, tag + colour, label and
+  // frame) to the selected marker as a single undoable edit.
+  function saveEditor() {
+    if (!selection) return false;
+    const m = selection.marker, from = selection.frame;
+    if (!editorDirty()) { setStatus('No changes to save.'); return false; }
+    const after = {};
+    for (const input of editGeom.querySelectorAll('input')) {
+      if (!input.classList.contains('dirty')) continue;
+      const k = input.dataset.key, v = Number(input.value);
+      if (input.value.trim() === '' || !Number.isFinite(v) || (k === 'radius' && v < 1)) {
+        setStatus(`Enter a valid number for ${k === 'radius' && typeOf(m) === 'square' ? 'half-side' : k}.`, 'error');
+        input.focus();
+        return false;
+      }
+      let key = k;
+      if ((k === 'cx' || k === 'cy') && m.cx === undefined && m.x !== undefined) key = k === 'cx' ? 'x' : 'y';
+      after[key] = Math.round(v * 100) / 100;
+    }
+    let to = from;
+    if (editFrame.classList.contains('dirty')) {
+      to = parseInt(editFrame.value, 10);
+      const n = totalFrames();
+      if (!Number.isFinite(to) || to < 0 || (n && to >= n)) { setStatus('That frame is outside the video.', 'error'); editFrame.focus(); return false; }
+    }
+    if (editTag.classList.contains('dirty')) {
+      const tag = editTag.value.trim();
+      if (tag !== (m.tag || '')) {
+        if (tag) {
+          const c = ensureTag(tag).color;
+          Object.assign(after, { tag, r: c.r, g: c.g, b: c.b, a: c.a });
+        } else Object.assign(after, { tag: undefined, r: DEFAULT_COLOR.r, g: DEFAULT_COLOR.g, b: DEFAULT_COLOR.b, a: isNum(m.a) ? m.a : DEFAULT_ALPHA });
+      }
+    }
+    if (editLabel.classList.contains('dirty')) {
+      const v = editLabel.value.trim();
+      after.label = v || undefined;
+    }
+    const keys = Object.keys(after);
+    const before = pick(m, keys);
+    const propsChanged = keys.some(k => before[k] !== after[k]);
+    const frameChanged = to !== from;
+    clearEditorDirty();
+    if (!propsChanged && !frameChanged) { renderEditor(); setStatus('No changes to save.'); return false; }
+    let idx = -1;
+    const apply = () => {
+      if (propsChanged) applyProps(m, after, keys);
+      if (frameChanged) { idx = detachMarker(from, m); insertMarker(to, m); }
+    };
+    apply();
     pushHistory({
-      label: 'move marker to frame ' + to,
-      undo() { detachMarker(to, m); insertMarker(from, m, idx); },
-      redo() { idx = detachMarker(from, m); insertMarker(to, m); }
+      label: 'edit marker',
+      undo() {
+        if (frameChanged) { detachMarker(to, m); insertMarker(from, m, idx); }
+        if (propsChanged) applyProps(m, before, keys);
+      },
+      redo: apply
     });
     selection = { frame: to, marker: m };
     markersChanged();
-    if (video.readyState >= 1) seekToFrame(to);
-    setStatus(`Moved the marker to frame ${to}.`);
+    if (frameChanged && video.readyState >= 1) seekToFrame(to);
+    setStatus(frameChanged ? `Saved the marker and moved it to frame ${to}.` : 'Saved the marker.', 'ok');
+    return true;
   }
 
-  editFrame.addEventListener('change', () => {
-    if (!selection) return;
-    const to = parseInt(editFrame.value, 10);
-    const n = totalFrames();
-    if (!Number.isFinite(to) || to < 0 || (n && to >= n)) { setStatus('That frame is outside the video.', 'error'); renderEditor(); return; }
-    moveMarkerToFrame(selection.marker, selection.frame, to);
-  });
-
-  function setMarkerTag(m, tag, label) {
-    const keys = ['tag', 'r', 'g', 'b', 'a'];
-    const before = pick(m, keys);
-    const after = {};
-    if (tag) {
-      const c = ensureTag(tag).color;
-      Object.assign(after, { tag, r: c.r, g: c.g, b: c.b, a: c.a });
-    } else Object.assign(after, { r: DEFAULT_COLOR.r, g: DEFAULT_COLOR.g, b: DEFAULT_COLOR.b, a: isNum(m.a) ? m.a : DEFAULT_ALPHA });
-    return commitEdit(m, before, after, label || 'change tag');
+  // Enter saves; Esc drops the unsaved edits (it does not deselect while typing).
+  function editorFieldKey(e) {
+    if (e.key === 'Enter' && !(e.target === editLabel && e.shiftKey)) {
+      e.preventDefault();
+      saveEditor();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (editorDirty()) {
+        clearEditorDirty();
+        e.target.blur();
+        renderEditor();
+        setStatus('Unsaved edits undone.');
+      } else e.target.blur();
+    }
   }
-
-  editTag.addEventListener('change', () => {
-    if (!selection) return;
-    setMarkerTag(selection.marker, editTag.value.trim());
+  [editFrame, editTag, editLabel].forEach(el => {
+    el.addEventListener('input', () => markEditorField(el));
+    el.addEventListener('keydown', editorFieldKey);
   });
-  editLabel.addEventListener('change', () => {
-    if (!selection) return;
-    const m = selection.marker, v = editLabel.value.trim();
-    commitEdit(m, pick(m, ['label']), v ? { label: v } : {}, 'edit label');
-  });
-  [editFrame, editTag].forEach(el => el.addEventListener('keydown', e => { if (e.key === 'Enter') el.blur(); }));
-  editLabel.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); editLabel.blur(); } });
+  saveSelBtn.addEventListener('click', saveEditor);
 
   function deleteSelection() {
     if (!selection) return false;
     const { frame, marker } = selection;
     selection = null;
+    clearEditorDirty();
     removeMarker(frame, marker);
     renderEditor();
     setStatus('Deleted the selected marker.');
     return true;
   }
   $('deleteSelBtn').addEventListener('click', deleteSelection);
-  $('dupNextBtn').addEventListener('click', () => {
+
+  // Track forward: copy the selected marker (after saving any pending edits) to the next step
+  // frame, select the copy and go there. Kept apart from the editor because it adds a marker
+  // instead of editing the selected one.
+  dupNextBtn.addEventListener('click', () => {
     if (!selection) return;
+    if (editorDirty() && !saveEditor()) return;
     const to = selection.frame + stepSize();
     const n = totalFrames();
     if (n && to >= n) { setStatus('There is no frame after this step.', 'error'); return; }
@@ -3759,8 +4004,8 @@ async function inspectVideoFPS(file) {
         <li>Click "Choose file" next to Video, or drag and drop a video anywhere on the page. Choose several videos at once to join them into one timeline; a pop-up lets you arrange their order first.</li>
         <li><span style="color:red">Check the FPS indicator. FPS is read from the file's frame timing where possible, or sampled from decoded frames. ⚠ means variable, estimated or unknown FPS; type the right value if frame accuracy matters.</span></li>
         <li>Pick a mode: <strong>Point</strong>, <strong>Bounding Box</strong>, <strong>Circle</strong>, <strong>Square</strong> or <strong>Triangle</strong>, then click or drag on the frame.</li>
-        <li>Step through frames with ◀ Prev / Next ▶, the arrow keys, the mouse wheel, the slider or the coloured marker timeline.</li>
-        <li>Switch to <strong>Select / Edit</strong> to click, move or resize a marker, or edit it in the "Selected marker" panel.</li>
+        <li>Step through frames with ◀ Prev / Next ▶, the arrow keys, scrolling (left/right scrubs; up/down too unless the 🔒 is locked), the slider or the coloured marker timeline.</li>
+        <li>Switch to <strong>Select / Edit</strong> to click, move or resize a marker, or edit it in the "Selected marker" panel and press Save.</li>
         <li>Export JSON or CSV. Your work is also autosaved in this browser and offered back the next time you load the same video.</li>
       </ol>
 
@@ -3768,7 +4013,7 @@ async function inspectVideoFPS(file) {
       <p><strong>Loading a video:</strong> Use the file picker or drop the file. Nothing leaves your computer. Loading another video keeps the current markers, so use Clear All if they belong to the old video.</p>
       <p><strong>Joining several videos:</strong> Choose several files at once with the Video picker, or drop them on the page. The "Arrange videos" pop-up lists them in name order (so <code>part2</code> comes before <code>part10</code>) with each one's length, size and a bar showing its share of the timeline. Drag rows or use ↑ ↓ to set the order, ✕ to leave one out, and "Sort by file name" to start over. When videos are already loaded, the pop-up lists them too: "Concatenate (keep current)" adds the new ones where you placed them and keeps your markers on their own clips, while "Replace (use new files)" starts a fresh timeline with only the new ones. Enter chooses the highlighted button and Escape cancels. The videos play as one seamless timeline: frame numbers, the slider, the marker timeline and playback run straight across from one clip to the next. The Clips list shows where each clip sits; click a name to jump to it, use ↑ ↓ to change the order, or ✕ to remove a clip (its markers are deleted after you confirm). Each clip keeps its own FPS and picture size; the FPS box shows and edits the clip on screen. When clip lengths or order change, every marker stays on the same frame of its own clip, and undo history is cleared because frame numbers have moved. Hover the marker timeline to see which clip and source frame a block belongs to.</p>
       <p><strong>FPS:</strong> A ✓ means the FPS came from reliable timing metadata. ⚠ means it is variable, estimated or unknown (25 is only a fallback). The FPS field can always be edited (press Enter or leave the box to apply it; clear it to go back to the detected value); frame numbers and exported times follow it.</p>
-      <p><strong>Navigating:</strong> "Step" sets how many frames Prev/Next, the arrow keys and the wheel move (Shift+arrow moves 10 steps). ⏮ / ⏭ (Home / End) jump to the first or last frame. "◀ Marked" / "Marked ▶" ([ and ]) jump to the previous or next frame that has markers. Hover the marker timeline to see what is in each block and click it to jump. Space plays and pauses, at the speed you choose. The slider and marker timeline sit right above the video. Volume goes up to 400%: above 100% quiet videos are amplified, with a limiter so loud parts do not distort (double-click the slider to reset it to 100%).</p>
+      <p><strong>Navigating:</strong> "Step" sets how many frames Prev/Next, the arrow keys and the wheel move (Shift+arrow moves 10 steps). ⏮ / ⏭ (Home / End) jump to the first or last frame. "◀ Marked" / "Marked ▶" ([ and ]) jump to the previous or next frame that has markers. Hover the marker timeline to see what is in each block and click it to jump. Scroll left or right over the video or the timeline to scrub: a trackpad swipe, a Magic Mouse swipe, a tilt wheel or Shift+wheel all work. Up/down scrolling steps frames as well; click the 🔓 beside the timeline to lock it (🔒) so up/down scrolls the page and only left/right scrubs. Hover the Time to see it in seconds; right-click the Time to copy the seconds, or the Frame number to copy the frame number. Space plays and pauses, at the speed you choose. The slider and marker timeline sit right above the video. Volume goes up to 400%: above 100% quiet videos are amplified, with a limiter so loud parts do not distort (double-click the slider to reset it to 100%).</p>
       <p><strong>Drawing:</strong></p>
       <ul>
         <li><strong>Point:</strong> click.</li>
@@ -3778,8 +4023,8 @@ async function inspectVideoFPS(file) {
         <li><strong>Triangle:</strong> press at the centre and drag out the distance to each corner (an upward-pointing equilateral triangle).</li>
         <li>A tiny drag (under 5 screen pixels) in any shape mode adds a point instead. The newest marker is selected so you can fix it straight away.</li>
       </ul>
-      <p><strong>Zoom and pan:</strong> Ctrl/Cmd + wheel (or a trackpad pinch) zooms where the cursor is; +/- keys and the −, Fit, + buttons work too. Pan with the middle mouse button, Alt+drag, Shift+wheel, or by dragging empty space in Select mode. Markers are drawn at screen resolution, so they stay sharp when zoomed.</p>
-      <p><strong>Selecting and editing:</strong> In Select / Edit mode click a marker to select it (the smallest shape under the cursor wins), drag it to move it, or drag the white handles to resize. Double-click a marker to edit its label. In the "Selected marker" panel you can type exact coordinates, change the tag or label, move it to another frame, or "Copy → next step" to carry it forward while tracking an object. Alt+arrow keys nudge it by 1 pixel (Shift: 10).</p>
+      <p><strong>Zoom and pan:</strong> Ctrl/Cmd + wheel (or a trackpad pinch) zooms where the cursor is; +/- keys and the −, Fit, + buttons work too. Pan with the middle mouse button, Alt+drag, Alt+wheel, or by dragging empty space in Select mode. Markers are drawn at screen resolution, so they stay sharp when zoomed.</p>
+      <p><strong>Selecting and editing:</strong> In Select / Edit mode click a marker to select it (the smallest shape under the cursor wins), drag it to move it, or drag the white handles to resize. Double-click a marker to edit its label. In the "Selected marker" panel you can type exact coordinates, change the tag or label or move it to another frame; changed fields turn yellow and nothing changes until you press Save (or Enter), which applies them all as one undo step. Esc in a field drops the unsaved edits. The green "Track forward" panel below it has "Copy → next step", which copies the selected marker to the next step frame to carry it forward while tracking an object (unsaved edits are saved first). Alt+arrow keys nudge it by 1 pixel (Shift: 10).</p>
       <p><strong>Tags and labels:</strong> Hold a letter or digit key (case-sensitive) while clicking to tag a marker, or type a sticky tag in the Tag box so every new marker gets it. The Label box adds a free-text note to new markers. The Tags panel shows each tag's colour, key, name, alpha and how many markers use it; untick a tag to hide its markers while you work (hidden markers are still exported). Colour, alpha and name changes apply to every marker with that tag and can be undone.</p>
       <p><strong>Copying between frames:</strong> Ctrl/Cmd+C copies the selected marker, or every marker on the frame when nothing is selected; Ctrl/Cmd+V pastes onto the current frame. "Copy previous frame" brings over everything from the previous annotated frame. "Ghost previous annotated frame" draws those markers faintly as a guide.</p>
       <p><strong>Removing markers:</strong> Shift+click near a marker, press Delete for the selected marker, or Backspace (selected marker, otherwise the one nearest the cursor). Esc cancels a drag, then deselects, then clears the current frame. "Clear frame" and "Clear All Markers" are undoable.</p>
