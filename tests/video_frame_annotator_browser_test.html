@@ -66,7 +66,9 @@ a real right-click on the annotator page itself does copy.
       const w = frame.contentWindow, d = frame.contentDocument, api = w.videoAnnotator;
       const $ = id => d.getElementById(id);
       api.loadVideoFile(file);
-      const ready = await until(() => api.totalFrames() > 20 && api.activeVideo.readyState >= 2 && !$('scrubSlider').disabled, 15000);
+      // Wait until the FPS has been read from the file (the frame count can change once it is).
+      const ready = await until(() => api.totalFrames() > 20 && api.activeVideo.readyState >= 2 && !$('scrubSlider').disabled
+        && $('fpsWarn').textContent.trim() !== '…' && !api.clips.some(c => c.pending), 15000);
       check('video loads', ready, api.totalFrames() + ' frames');
       if (!ready) { summary.textContent = 'The video did not load.'; return; }
       const canvas = $('canvas'), row = $('timelineRow');
@@ -187,11 +189,11 @@ a real right-click on the annotator page itself does copy.
       const ctx1 = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
       $('currentTime').dispatchEvent(ctx1);
       await until(() => /time in seconds/.test($('status').textContent), 4000);
-      check('right-click Time: menu suppressed and seconds reported', ctx1.defaultPrevented && $('status').textContent.includes('time in seconds ' + expected), $('status').textContent);
+      check('right-click Time: menu suppressed and seconds reported', ctx1.defaultPrevented && new RegExp('time in seconds (is )?' + expected.replace('.', '\\.') + '\\b').test($('status').textContent), $('status').textContent);
       const ctx2 = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
       $('frameIndex').dispatchEvent(ctx2);
       await until(() => /frame number/.test($('status').textContent), 4000);
-      check('right-click Frame: menu suppressed and frame number reported', ctx2.defaultPrevented && /frame number 12\b/.test($('status').textContent), $('status').textContent);
+      check('right-click Frame: menu suppressed and frame number reported', ctx2.defaultPrevented && /frame number (is )?12\b/.test($('status').textContent), $('status').textContent);
 
       summary.textContent = `${passed} passed, ${failed} failed.`;
       document.title = (failed ? 'FAIL ' : 'PASS ') + summary.textContent;
