@@ -18,6 +18,11 @@ function verify(html) {
   assert(html.includes('name="description"') && html.includes('name="keywords"'), "Description and keywords meta tags");
   assert(html.trimStart().startsWith("<!--") && html.includes("Programmer Reference Summary"), "Programmer Reference Summary comment");
   assert(html.includes("window.videoAnnotator"), "Inspection API");
-  return "Passed: JS parsing, unique DOM IDs, referenced elements, CSV header, meta tags, summary comment.";
+  assert(ids.includes("scrollLockBtn") && /function scrubWithWheel/.test(scripts[0]) && scripts[0].includes("deltaX"), "Horizontal wheel scrubbing with a vertical-scroll lock");
+  assert(ids.includes("saveSelBtn") && /function saveEditor/.test(scripts[0]), "Save button for the selected-marker editor");
+  const editor = html.slice(html.indexOf('id="editor"'), html.indexOf('id="propagatePanel"'));
+  assert(!editor.includes('id="dupNextBtn"') && html.includes('id="propagatePanel"'), "Copy to next step lives outside the editor panel");
+  assert(scripts[0].includes("'contextmenu'") && ids.includes("secondsTip"), "Seconds tooltip and right-click copy");
+  return "Passed: JS parsing, unique DOM IDs, referenced elements, CSV header, meta tags, summary comment, scrubbing lock, Save, propagate panel, time copy.";
 }
 console.log(verify(fs.readFileSync(path.join(__dirname, "..", "video_frame_annotator.html"), "utf8")));
