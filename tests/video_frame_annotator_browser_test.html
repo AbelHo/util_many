@@ -12,7 +12,8 @@ loads the annotator in a same-origin iframe, feeds it the video and runs synthet
   "Track forward" Copy → next step button;
 - the seconds tooltip and right-click copy handlers on Time and Frame.
 Synthetic events are not "trusted", so the clipboard itself may refuse them; the right-click
-checks verify the handler (default prevented, value reported) rather than the clipboard.
+checks verify the handler (default prevented, value reported) rather than the clipboard;
+a real right-click on the annotator page itself does copy.
 -->
 <!doctype html>
 <html lang="en">
@@ -185,11 +186,11 @@ checks verify the handler (default prevented, value reported) rather than the cl
       $('totalTime').dispatchEvent(new w.MouseEvent('mouseleave'));
       const ctx1 = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
       $('currentTime').dispatchEvent(ctx1);
-      await sleep(300);
-      check('right-click Time: menu suppressed and seconds reported', ctx1.defaultPrevented && $('status').textContent.includes(expected), $('status').textContent);
+      await until(() => /time in seconds/.test($('status').textContent), 4000);
+      check('right-click Time: menu suppressed and seconds reported', ctx1.defaultPrevented && $('status').textContent.includes('time in seconds ' + expected), $('status').textContent);
       const ctx2 = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
       $('frameIndex').dispatchEvent(ctx2);
-      await sleep(300);
+      await until(() => /frame number/.test($('status').textContent), 4000);
       check('right-click Frame: menu suppressed and frame number reported', ctx2.defaultPrevented && /frame number 12\b/.test($('status').textContent), $('status').textContent);
 
       summary.textContent = `${passed} passed, ${failed} failed.`;

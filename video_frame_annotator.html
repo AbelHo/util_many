@@ -214,7 +214,7 @@ Maintenance Notes:
     <div class="row">
       <label title="Choose one video, or several to join into one timeline; you can arrange their order before they load">Video <input id="fileInput" type="file" multiple accept="video/*,.mkv,.avi,.mov,.mxf,.wmv,.flv,.mts,.m2ts,.ts,.vob" /></label>
       <label title="Detected FPS (editable)"><strong>FPS</strong> <input id="fpsInput" type="number" min="0.1" max="1000" step="any" style="width:100px"> <span id="fpsWarn" role="status" aria-live="polite" style="visibility:hidden;" title="FPS detection status"></span></label>
-      <label title="How many frames Prev/Next, arrow keys and the mouse wheel move">Step <input id="frameStepInput" type="number" value="1" min="1" style="width:64px"> frames</label>
+      <label title="How many frames Prev/Next, the arrow keys and scrolling move">Step <input id="frameStepInput" type="number" value="1" min="1" style="width:64px"> frames</label>
       <label>Speed <select id="speedSelect" title="Playback speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option></select></label>
       <label title="Playback volume. Above 100% amplifies quiet videos (a limiter keeps loud parts from distorting).">Volume <input id="volumeInput" type="range" min="0" max="400" step="5" value="100" style="width:110px" aria-label="Playback volume"> <span id="volumeLabel" style="min-width:3.2em">100%</span></label>
       <span id="videoInfo" class="hint grow">No video loaded.</span>
@@ -2745,7 +2745,12 @@ async function inspectVideoFPS(file) {
   }
   async function copyToClipboard(text) {
     try {
-      if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
+      if (navigator.clipboard && window.isSecureContext) {
+        // Some browsers leave the promise pending (permission prompt, embedded page); give up after 1.5 s.
+        const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1500));
+        await Promise.race([navigator.clipboard.writeText(text), timeout]);
+        return true;
+      }
     } catch (e) { /* fall back below */ }
     const ta = document.createElement('textarea');
     const active = document.activeElement;
