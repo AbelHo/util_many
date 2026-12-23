@@ -28,7 +28,7 @@ Key Features:
 - Hovering the Time values shows them in plain seconds (#secondsTip, live while playing);
   right-click copies the seconds, right-click on the Frame number copies the frame number
   (Clipboard API with an execCommand fallback for file:// pages).
-- Volume 0-400%: above 100% each clip is routed through Web Audio (per-clip gain so only the
+- Volume 0-1000%: above 100% each clip is routed through Web Audio (per-clip gain so only the
   clip on screen is heard, master gain, then a limiter); falls back to 100% without Web Audio.
 - The "This frame" list reuses its rows and refreshes only when the frame, the markers or the
   selection change (live while a marker is dragged).
@@ -140,6 +140,9 @@ Maintenance Notes:
     #timelineCursor { display:none; position:absolute; top:0; bottom:0; width:2px; background:#1f2937; box-shadow:0 0 0 1px #fff; transform:translateX(-1px); pointer-events:none; }
     #timelineTip { display:none; position:absolute; bottom:calc(100% + 8px); z-index:5; left:0; max-width:min(355px,90vw); min-width:200px; max-height:300px; overflow:hidden; border:1px solid #cbd5e1; border-radius:5px; padding:8px 10px; background:#fff; box-shadow:0 4px 14px #0002; color:#111827; font-size:12px; line-height:1.5; pointer-events:none; }
     .timeline-swatch, .swatch { display:inline-block; flex:none; width:12px; height:12px; border:1px solid #94a3b8; vertical-align:middle; border-radius:2px; }
+    .point-item .swatch[data-shape="circle"], .point-item .swatch[data-shape="point"] { border-radius:50%; }
+    .point-item .swatch[data-shape="square"], .point-item .swatch[data-shape="box"] { border-radius:0; }
+    .point-item .swatch[data-shape="triangle"] { border-radius:0; clip-path:polygon(50% 0, 100% 100%, 0 100%); }
     .timeline-color-row { display:flex; align-items:center; gap:6px; }
     #pointsList { max-height:220px; overflow:auto; font-size:12px; }
     .point-item { padding:3px 4px; border-radius:3px; cursor:pointer; display:flex; gap:6px; align-items:center; }
@@ -216,7 +219,7 @@ Maintenance Notes:
       <label title="Detected FPS (editable)"><strong>FPS</strong> <input id="fpsInput" type="number" min="0.1" max="1000" step="any" style="width:100px"> <span id="fpsWarn" role="status" aria-live="polite" style="visibility:hidden;" title="FPS detection status"></span></label>
       <label title="How many frames Prev/Next, the arrow keys and scrolling move">Step <input id="frameStepInput" type="number" value="1" min="1" style="width:64px"> frames</label>
       <label>Speed <select id="speedSelect" title="Playback speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option></select></label>
-      <label title="Playback volume. Above 100% amplifies quiet videos (a limiter keeps loud parts from distorting).">Volume <input id="volumeInput" type="range" min="0" max="400" step="5" value="100" style="width:110px" aria-label="Playback volume"> <span id="volumeLabel" style="min-width:3.2em">100%</span></label>
+      <label title="Playback volume. Above 100% amplifies quiet videos (a limiter keeps loud parts from distorting).">Volume <input id="volumeInput" type="range" min="0" max="1000" step="5" value="100" style="width:110px" aria-label="Playback volume"> <span id="volumeLabel" style="min-width:3.2em">100%</span></label>
       <span id="videoInfo" class="hint grow">No video loaded.</span>
       <button id="helpBtn" title="Keyboard and mouse shortcuts (?)">Shortcuts ?</button>
     </div>
@@ -1259,6 +1262,8 @@ Maintenance Notes:
       const col = colorOf(m);
       const bg = `rgba(${col.r},${col.g},${col.b},${col.a})`;
       if (d.firstChild.dataset.bg !== bg) { d.firstChild.style.background = bg; d.firstChild.dataset.bg = bg; }
+      const shape = typeOf(m);
+      if (d.firstChild.dataset.shape !== shape) d.firstChild.dataset.shape = shape;
       let s = `${i + 1}: ${TYPE_NAMES[typeOf(m)] || typeOf(m)} ${describeGeom(m)}`;
       if (m.tag) s += ` [${m.tag}: ${tagDisplayName(m.tag)}]`;
       if (m.label) s += ` · ${m.label}`;
@@ -2023,7 +2028,7 @@ async function inspectVideoFPS(file) {
   const AudioCtor = window.AudioContext || window.webkitAudioContext;
   let audioCtx = null, masterGain = null;
   const VOLUME_KEY = 'video-frame-annotator-volume';
-  function volumeValue() { const v = Number(volumeInput.value) / 100; return Number.isFinite(v) ? clamp(v, 0, 4) : 1; }
+  function volumeValue() { const v = Number(volumeInput.value) / 100; return Number.isFinite(v) ? clamp(v, 0, 10) : 1; }
   function ensureAudioGraph() {
     if (audioCtx) return true;
     if (!AudioCtor) return false;
@@ -2070,7 +2075,7 @@ async function inspectVideoFPS(file) {
   volumeInput.addEventListener('dblclick', () => { volumeInput.value = '100'; applyVolume(true); });
   try {
     const saved = Number(window.localStorage.getItem(VOLUME_KEY));
-    if (saved && saved >= 0 && saved <= 400) volumeInput.value = String(saved);
+    if (saved && saved >= 0 && saved <= 1000) volumeInput.value = String(saved);
   } catch (_) { /* storage unavailable */ }
   volumeLabel.textContent = Math.round(volumeValue() * 100) + '%';
 
@@ -4013,7 +4018,7 @@ async function inspectVideoFPS(file) {
       <p><strong>Loading a video:</strong> Use the file picker or drop the file. Nothing leaves your computer. Loading another video keeps the current markers, so use Clear All if they belong to the old video.</p>
       <p><strong>Joining several videos:</strong> Choose several files at once with the Video picker, or drop them on the page. The "Arrange videos" pop-up lists them in name order (so <code>part2</code> comes before <code>part10</code>) with each one's length, size and a bar showing its share of the timeline. Drag rows or use ↑ ↓ to set the order, ✕ to leave one out, and "Sort by file name" to start over. When videos are already loaded, the pop-up lists them too: "Concatenate (keep current)" adds the new ones where you placed them and keeps your markers on their own clips, while "Replace (use new files)" starts a fresh timeline with only the new ones. Enter chooses the highlighted button and Escape cancels. The videos play as one seamless timeline: frame numbers, the slider, the marker timeline and playback run straight across from one clip to the next. The Clips list shows where each clip sits; click a name to jump to it, use ↑ ↓ to change the order, or ✕ to remove a clip (its markers are deleted after you confirm). Each clip keeps its own FPS and picture size; the FPS box shows and edits the clip on screen. When clip lengths or order change, every marker stays on the same frame of its own clip, and undo history is cleared because frame numbers have moved. Hover the marker timeline to see which clip and source frame a block belongs to.</p>
       <p><strong>FPS:</strong> A ✓ means the FPS came from reliable timing metadata. ⚠ means it is variable, estimated or unknown (25 is only a fallback). The FPS field can always be edited (press Enter or leave the box to apply it; clear it to go back to the detected value); frame numbers and exported times follow it.</p>
-      <p><strong>Navigating:</strong> "Step" sets how many frames Prev/Next, the arrow keys and the wheel move (Shift+arrow moves 10 steps). ⏮ / ⏭ (Home / End) jump to the first or last frame. "◀ Marked" / "Marked ▶" ([ and ]) jump to the previous or next frame that has markers. Hover the marker timeline to see what is in each block and click it to jump. Scroll left or right over the video or the timeline to scrub: a trackpad swipe, a Magic Mouse swipe, a tilt wheel or Shift+wheel all work. Up/down scrolling steps frames as well; click the 🔓 beside the timeline to lock it (🔒) so up/down scrolls the page and only left/right scrubs. Hover the Time to see it in seconds; right-click the Time to copy the seconds, or the Frame number to copy the frame number. Space plays and pauses, at the speed you choose. The slider and marker timeline sit right above the video. Volume goes up to 400%: above 100% quiet videos are amplified, with a limiter so loud parts do not distort (double-click the slider to reset it to 100%).</p>
+      <p><strong>Navigating:</strong> "Step" sets how many frames Prev/Next, the arrow keys and the wheel move (Shift+arrow moves 10 steps). ⏮ / ⏭ (Home / End) jump to the first or last frame. "◀ Marked" / "Marked ▶" ([ and ]) jump to the previous or next frame that has markers. Hover the marker timeline to see what is in each block and click it to jump. Scroll left or right over the video or the timeline to scrub: a trackpad swipe, a Magic Mouse swipe, a tilt wheel or Shift+wheel all work. Up/down scrolling steps frames as well; click the 🔓 beside the timeline to lock it (🔒) so up/down scrolls the page and only left/right scrubs. Hover the Time to see it in seconds; right-click the Time to copy the seconds, or the Frame number to copy the frame number. Space plays and pauses, at the speed you choose. The slider and marker timeline sit right above the video. Volume goes up to 1000%: above 100% quiet videos are amplified, with a limiter so loud parts do not distort (double-click the slider to reset it to 100%).</p>
       <p><strong>Drawing:</strong></p>
       <ul>
         <li><strong>Point:</strong> click.</li>
@@ -4050,7 +4055,7 @@ async function inspectVideoFPS(file) {
         <li>Tags (held key or sticky), free-text labels, per-tag colour, alpha, name, visibility and counts</li>
         <li>Copy/paste between frames, copy previous frame, ghost of the previous annotated frame</li>
         <li>Filterable, paged table of every annotation</li>
-        <li>Marker timeline, jump to previous/next annotated frame, playback speed, volume boost up to 400%</li>
+        <li>Marker timeline, jump to previous/next annotated frame, playback speed, volume boost up to 1000%</li>
         <li>Full undo/redo, Merge/Replace import, JSON/CSV export, PNG frame export</li>
         <li>Local draft autosave with restore</li>
       </ul>
