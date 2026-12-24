@@ -83,8 +83,13 @@ Maintenance Notes:
   The <video> stays the clock and the sound; if it refused the file it plays silentTrack().
   el.softDecoder (createSoftVideo) holds the picture; always go through pictureOf/pictureW/
   pictureH and clipPaused/pauseClip instead of asking the element. hevcWorkerMain is turned into
-  a Blob worker, so it must stay self-contained: it indexes the file, maps display order to
-  decode order, decodes from the nearest key frame and caches recent pictures for stepping back.
+  a Blob worker, so it must stay self-contained: once as an index reader, then as several
+  decoding workers (one key-frame group each, in parallel; no SharedArrayBuffer, so it also works
+  from file:// and GitHub Pages) and as preview workers (small key-frame pictures shown at once
+  while scrubbing). The decoder script is put in front of the worker source, because file://
+  pages cannot load a second blob: script. sync() plans: planGroups() around the current frame,
+  assign() to workers, evict() by distance (cache size depends on navigator.deviceMemory).
+  stale() = the picture shown is not the exact frame yet (badge; drawing markers is refused).
   When playback outruns the decoder, sync() holds the element (soft.holding), which is not a
   pause for the user. Decoder: @hevcjs/core (MIT), pinned by version and hash in HEVC_FILES.
   Not supported: fragmented MP4, MPEG-TS, sound of files the browser refuses.
@@ -733,7 +738,12 @@ Maintenance Notes:
     if (playing && mediaTimeHint !== null && performance.now() - mediaTimeHintAt < 250) return frameFromTime(mediaTimeHint);
     const soft = playing && video.softDecoder;
     // Software pictures can trail the clock a little; the number belongs to the picture shown.
-    if (soft && soft.shown && soft.stale()) return frameFromTime(soft.times[soft.shownIndex] + 0.25 / estimateFPS());
+    if (soft && soft.shown) {
+      const start = soft.times[soft.shownIndex], shownFrame = frameFromTime(start + 0.25 / estimateFPS());
+      if (soft.stale()) return shownFrame;
+      // Right at a frame boundary the clock may still round to the frame before.
+      if (video.currentTime > start - 0.001) return Math.max(shownFrame, frameFromTime(video.currentTime));
+    }
     return frameFromTime(video.currentTime);
   }
 
@@ -1057,7 +1067,9 @@ Maintenance Notes:
     // so moving across a clip boundary never flashes an empty frame.
     const src = pictureOf(video) || (lastDrawnEl && pictureOf(lastDrawnEl)) || video;
     try {
-      ctx.drawImage(src, view.ox, view.oy, vw / view.zoom, vh / view.zoom, 0, 0, W, H);
+      const kx = (src.videoWidth || src.displayWidth || src.width) / vw, ky = (src.videoHeight || src.displayHeight || src.height) / vh;
+      ctx.drawImage(src, view.ox * kx, view.oy * ky, vw / view.zoom * kx, vh / view.zoom * ky, 0, 0, W, H);
+      if (video.softDecoder) video.softDecoder.drawn = src;
       if (pictureOf(video)) lastDrawnEl = video;
     } catch (_) { /* frame not ready yet */ }
     const frame = getCurrentFrameIndex();
@@ -1414,6 +1426,15 @@ Maintenance Notes:
     const width = timelineTrack.clientWidth, tipWidth = timelineTip.offsetWidth;
     timelineTip.style.left = clamp(hit.t * width - tipWidth / 2, 0, Math.max(0, width - tipWidth)) + 'px';
   }
+  // Lets the software decoder start where the pointer rests, before the click.
+  function expectJump(g) {
+    const soft = video.softDecoder, src = soft && g !== null ? sourceOf(g) : null;
+    if (soft) soft.expect(src && src.seg === activeSeg ? src.time + 0.5 / estimateFPS() : null);
+  }
+  for (const bar of [markerTimeline, scrubSlider]) {
+    bar.addEventListener('mousemove', e => { const b = bar.getBoundingClientRect(); expectJump(clamp(Math.floor((e.clientX - b.left) / (b.width || 1) * totalFrames()), 0, Math.max(0, totalFrames() - 1))); });
+    bar.addEventListener('mouseleave', () => expectJump(null));
+  }
   markerTimeline.addEventListener('mouseenter', hoverTimeline);
   markerTimeline.addEventListener('mousemove', hoverTimeline);
   markerTimeline.addEventListener('mouseleave', () => { timelineTip.style.display = 'none'; });
@@ -1728,39 +1749,39 @@ async function inspectVideoFPS(file) {
   // sound); if it rejected the file altogether it plays a silent track of the same length.
   const HEVC_CDN = ['https://cdn.jsdelivr.net/npm/', 'https://unpkg.com/'];
   const HEVC_FILES = [   // pinned version; the hashes make the browser refuse anything else
-    ['@hevcjs/core@1.9.3/dist/wasm/hevc-decode.js', 'sha384-nDxKjcigJ77v6Ztmo9DvLxBgxBzjWwL1FeK1SY2L1pOv2vEbGVvM7VeVJTuYW6O8', 'text/javascript'],
-    ['@hevcjs/core@1.9.3/dist/wasm/hevc-decode.wasm', 'sha384-1Rh6S67WDDgcqjSPwgwggUxPu9Ivy/V/o33Kgcqd4znLb+C6UtnMaZtxUXymzV7o', 'application/wasm']
+    ['@hevcjs/core@1.9.3/dist/wasm/hevc-decode.js', 'sha384-nDxKjcigJ77v6Ztmo9DvLxBgxBzjWwL1FeK1SY2L1pOv2vEbGVvM7VeVJTuYW6O8'],
+    ['@hevcjs/core@1.9.3/dist/wasm/hevc-decode.wasm', 'sha384-1Rh6S67WDDgcqjSPwgwggUxPu9Ivy/V/o33Kgcqd4znLb+C6UtnMaZtxUXymzV7o']
   ];
-  let hevcFilesPromise = null, hevcWorkerUrl = null;
+  const workerUrl = (...parts) => URL.createObjectURL(new Blob([...parts, `;(${hevcWorkerMain})();`], { type: 'text/javascript' }));
+  let hevcFilesPromise = null, indexWorkerUrl = null;
+  // Gives { url, wasm }: the worker script with the decoder's own script in front of it, and the
+  // WebAssembly bytes. One script, because a page opened from disk (file://) has a "null" origin
+  // whose workers may not load further blob: scripts.
   function loadHevcFiles() {
-    const get = async ([path, integrity, type]) => {
+    const get = async ([path, integrity]) => {
       for (const base of HEVC_CDN) {
         try {
           const r = await fetch(base + path, { integrity });
-          if (r.ok) return URL.createObjectURL(new Blob([await r.arrayBuffer()], { type }));
+          if (r.ok) return await r.arrayBuffer();
         } catch (_) { /* try the next server */ }
       }
       throw new Error('the HEVC decoder (0.4 MB) could not be downloaded; check the internet connection and load the video again');
     };
     if (!hevcFilesPromise) {
-      hevcFilesPromise = Promise.all(HEVC_FILES.map(get));
+      hevcFilesPromise = Promise.all(HEVC_FILES.map(get)).then(([script, wasm]) => ({ url: workerUrl(script, '\n'), wasm }));
       hevcFilesPromise.catch(() => { hevcFilesPromise = null; });
     }
     return hevcFilesPromise;
   }
-  function newHevcWorker() {
-    if (!hevcWorkerUrl) hevcWorkerUrl = URL.createObjectURL(new Blob([`(${hevcWorkerMain})();`], { type: 'text/javascript' }));
-    return new Worker(hevcWorkerUrl);
-  }
+  // A worker that only reads files (no decoder download).
+  function newIndexWorker() { return new Worker(indexWorkerUrl || (indexWorkerUrl = workerUrl())); }
 
   // Runs inside the worker (its source text is put in a Blob), so it must be self-contained.
   function hevcWorkerMain() {
     'use strict';
     const reader = new FileReaderSync();
-    let file = null, info = null;
+    let file = null;
     let samples = [];             // decode order: { pos, size, t (seconds), key }
-    let decodeIndex = null;       // display index -> decode index
-    let rank = null;              // decode index -> display index
     const readAt = (pos, len) => new Uint8Array(reader.readAsArrayBuffer(file.slice(pos, pos + len)));
 
     // ---- MKV / WebM
@@ -1975,7 +1996,7 @@ async function inspectVideoFPS(file) {
       if (sub) p += (8 - sub) * 2;
       for (const [prof, lev] of flags) p += (prof ? 88 : 0) + (lev ? 8 : 0);
       ue(); const chroma = ue(); if (chroma === 3) u(1);
-      const out = { width: ue(), height: ue(), color: {} };
+      const out = { width: ue(), height: ue(), color: {}, topLayer: sub };
       if (u(1)) { const sx = chroma === 1 || chroma === 2 ? 2 : 1, sy = chroma === 1 ? 2 : 1; const l = ue(), r = ue(), t = ue(), m = ue(); out.width -= sx * (l + r); out.height -= sy * (t + m); }
       try {
         ue(); ue(); const pocBits = ue() + 4;
@@ -2011,140 +2032,192 @@ async function inspectVideoFPS(file) {
       const hevc = /^V_MPEGH/.test(t.codec) || Boolean(t.config && /^(hvc1|hev1|dvh1|dvhe)$/.test(t.codec));
       const out = { codec: t.codec, hevc, unsupported: t.unsupported || '', width: t.width, height: t.height, duration: t.duration, rotation: t.rotation, color: t.color };
       if (!hevc) return out;
-      let sps = null;
+      let sps = null, topLayer = -1;
       try { const nal = readConfig(t.config); sps = nal && parseSps(nal); } catch (_) { /* container values are used */ }
       if (sps) {
+        topLayer = sps.topLayer;
         out.width = sps.width; out.height = sps.height;
         out.color = Object.assign({}, t.color);
         for (const k of Object.keys(sps.color)) if (out.color[k] === undefined || out.color[k] === 2) out.color[k] = sps.color[k];
       }
-      out.strip = t.strip;
       if (headerOnly) return out;
       // Pictures before the first key frame (or shown before it) can never be decoded.
       const first = Math.max(0, samples.findIndex(x => x.key));
       if (samples.length) { const t0 = samples[first].t; samples = samples.filter((x, i) => i >= first && x.t >= t0); }
-      decodeIndex = Array.from(samples.keys()).sort((a, b) => samples[a].t - samples[b].t || a - b);
-      rank = new Int32Array(samples.length);
-      decodeIndex.forEach((s, i) => { rank[s] = i; });
-      out.times = Float64Array.from(decodeIndex, s => samples[s].t);
-      if (!samples.length) out.unsupported = out.unsupported || 'empty';
+      const n = samples.length, order = Int32Array.from(samples.keys()).sort((a, b) => samples[a].t - samples[b].t || a - b);
+      const rank = new Int32Array(n);   // decode index -> display index; order is the other way round
+      order.forEach((s, i) => { rank[s] = i; });
+      out.times = Float64Array.from(order, s => samples[s].t);
+      out.table = { order, rank, pos: Float64Array.from(samples, x => x.pos), size: Float64Array.from(samples, x => x.size), key: Uint8Array.from(samples, x => x.key ? 1 : 0) };
+      out.setup = { nalLength, annexB, parameterSets, strip: t.strip, topLayer };
+      if (!n) out.unsupported = out.unsupported || 'empty';
       return out;
     }
 
     // ---- decoding
-    let mod = null, api = null, layout = null, framePtr = 0, countPtr = 0;
-    let dec = 0, feedPos = 0, startKey = 0, nextOut = 0, ended = false, restartedFor = -1, target = -1;
-    let list = [], keep = 2, busy = false;
-    const cache = new Map();      // display index -> packed 8-bit planes
-    async function init(glueUrl, wasmUrl) {
-      importScripts(glueUrl);
-      mod = await self.HEVCDecoderModule({ locateFile: () => wasmUrl });
+    // Each decoding worker gets a list of display indexes. It decodes from the nearest key frame
+    // and posts every listed picture it passes, so a list costs one run through its group.
+    let api = null, mod = null, layout = null, framePtr = 0, countPtr = 0;
+    let table = null, setup = null;
+    let dec = 0, feedPos = 0, startKey = 0, flushed = false, restartedFor = -1, target = -1;
+    let expected = [];            // display indexes fed to the decoder and not output yet, sorted
+    let sequence = -1, sequenceStarts = [];
+    let list = [], wanted = new Set(), busy = false, sent = new Map(), sentCount = 0;
+    const cost = { decoded: 0, decodeMs: 0, copied: 0, copyMs: 0 };
+    async function init(m) {
+      table = m.table; setup = m.setup; file = m.file;
+      mod = await self.HEVCDecoderModule({
+        instantiateWasm: (imports, done) => { WebAssembly.instantiate(m.wasm, imports).then(r => done(r.instance), fatal); return {}; }
+      });
       const fn = (name, args) => mod.cwrap('hevc_decoder_' + name, name === 'destroy' ? null : 'number', Array(args).fill('number'));
       api = { create: fn('create', 0), destroy: fn('destroy', 1), feed: fn('feed', 3), drain: fn('drain', 2), flush: fn('flush', 1), frame: fn('get_drained_frame', 3) };
       layout = {};
       for (const f of mod.cwrap('hevc_frame_layout', 'string', [])().split(',')) { const [k, v] = f.split(':'); layout[k] = Number(v); }
       framePtr = mod._malloc(layout._size); countPtr = mod._malloc(4);
     }
+    const fatal = err => postMessage({ op: 'error', message: err && err.message || String(err) });
     function feed(bytes) {
       const ptr = mod._malloc(bytes.length);
       mod.HEAPU8.set(bytes, ptr);
       api.feed(dec, ptr, bytes.length);   // a damaged picture is skipped, not fatal
       mod._free(ptr);
     }
-    function sampleBytes(s) {
-      let b = readAt(s.pos, s.size);
-      if (info.strip && info.strip.length) { const j = new Uint8Array(info.strip.length + b.length); j.set(info.strip); j.set(b, info.strip.length); b = j; }
-      if (annexB) return b;
-      const nals = []; let total = 0;
-      for (let p = 0; p + nalLength <= b.length;) {
-        const len = uint(b, p, p + nalLength); p += nalLength;
+    // One picture as an Annex B byte stream, with the type and layer of its first slice.
+    function readSample(s) {
+      let b = readAt(table.pos[s], table.size[s]);
+      if (setup.strip && setup.strip.length) { const j = new Uint8Array(setup.strip.length + b.length); j.set(setup.strip); j.set(b, setup.strip.length); b = j; }
+      if (setup.annexB) return { bytes: b, type: -1, layer: 0 };
+      const nals = []; let total = 0, type = -1, layer = 0;
+      for (let p = 0; p + setup.nalLength <= b.length;) {
+        const len = uint(b, p, p + setup.nalLength); p += setup.nalLength;
         if (!len || p + len > b.length) break;
+        const t = (b[p] >> 1) & 63;
+        if (t < 32 && type < 0) { type = t; layer = (b[p + 1] & 7) - 1; }
         nals.push(b.subarray(p, p + len)); total += 4 + len; p += len;
       }
-      const out = new Uint8Array(total); let q = 0;
-      for (const n of nals) { out[q + 3] = 1; out.set(n, q + 4); q += 4 + n.length; }
-      return out;
+      const bytes = new Uint8Array(total); let q = 0;
+      for (const n of nals) { bytes[q + 3] = 1; bytes.set(n, q + 4); q += 4 + n.length; }
+      return { bytes, type, layer };
     }
-    // Copy the picture out of the decoder as packed 8-bit planes.
-    function pack() {
+    // The decoder's current output picture as a VideoFrame (or ImageBitmap when it is rotated),
+    // from packed 8-bit planes. small: averaged down to at most 960 pixels wide.
+    function picture(i, small) {
       const g = k => mod.getValue(framePtr + layout[k], 'i32'), ptr = k => mod.getValue(framePtr + layout[k], '*');
       const w = g('width'), h = g('height'), cw = g('chroma_width'), ch = g('chroma_height'), wide = g('bytes_per_sample') === 2, shift = g('bit_depth') - 8;
-      const mono = !cw || !ch, ow = mono ? (w + 1) >> 1 : cw, oh = mono ? (h + 1) >> 1 : ch;
-      const data = new Uint8Array(w * h + 2 * ow * oh);
+      const heap = wide ? mod.HEAPU16 : mod.HEAPU8, mono = !cw || !ch;
+      const f = small ? Math.max(1, Math.ceil(w / 960)) : 1, down = v => Math.max(1, Math.floor(v / f));
+      const sx = !mono && cw === w ? 1 : 2, sy = !mono && ch === h ? 1 : 2;
+      const ow = f > 1 ? down(w) & ~1 : w, oh = f > 1 ? down(h) & ~1 : h, ocw = Math.ceil(ow / sx), och = Math.ceil(oh / sy);
+      const data = new Uint8Array(ow * oh + 2 * ocw * och);
       let o = 0;
-      const plane = (p, pw, ph, stride) => {
-        if (!wide) for (let y = 0; y < ph; y++, o += pw) data.set(mod.HEAPU8.subarray(p + y * stride, p + y * stride + pw), o);
-        else for (let y = 0; y < ph; y++) for (let x = 0, s = (p >> 1) + y * stride; x < pw; x++) data[o++] = mod.HEAPU16[s + x] >> shift;
+      const plane = (name, pw, ph, stride) => {
+        const base = wide ? ptr(name) >> 1 : ptr(name);
+        if (f > 1) {
+          const half = f >> 1;
+          for (let y = 0; y < ph; y++) {
+            const a = base + y * f * stride, b = a + half * stride;
+            for (let x = 0, p = 0; x < pw; x++, p += f) data[o++] = (heap[a + p] + heap[a + p + half] + heap[b + p] + heap[b + p + half]) >> (2 + shift);
+          }
+        } else if (wide) for (let y = 0; y < ph; y++) for (let x = 0, s = base + y * stride; x < pw; x++) data[o++] = heap[s + x] >> shift;
+        else if (stride === pw) { data.set(heap.subarray(base, base + pw * ph), o); o += pw * ph; }
+        else for (let y = 0; y < ph; y++, o += pw) data.set(heap.subarray(base + y * stride, base + y * stride + pw), o);
       };
-      plane(ptr('y'), w, h, g('stride_y'));
-      if (mono) data.fill(128, o); else { plane(ptr('cb'), cw, ch, g('stride_c')); plane(ptr('cr'), cw, ch, g('stride_c')); }
-      return { data, w, h, format: ow === w ? 'I444' : oh === h ? 'I422' : 'I420' };
+      plane('y', ow, oh, g('stride_y'));
+      if (mono) data.fill(128, o); else { plane('cb', ocw, och, g('stride_c')); plane('cr', ocw, och, g('stride_c')); }
+      const vf = new VideoFrame(data, { format: sx === 1 ? 'I444' : sy === 1 ? 'I422' : 'I420', codedWidth: ow, codedHeight: oh, timestamp: i, colorSpace: setup.colorSpace, transfer: [data.buffer] });
+      if (!setup.rotation) return vf;
+      const turned = setup.rotation % 180 !== 0, c = new OffscreenCanvas(turned ? oh : ow, turned ? ow : oh), g2 = c.getContext('2d');
+      g2.translate(c.width / 2, c.height / 2);
+      g2.rotate(setup.rotation * Math.PI / 180);
+      g2.drawImage(vf, -ow / 2, -oh / 2);
+      vf.close();
+      return c.transferToImageBitmap();
+    }
+    function emit(i) {
+      const t = performance.now(), frame = picture(i, setup.previews);
+      cost.copied++; cost.copyMs += performance.now() - t;
+      wanted.delete(i); sent.set(i, ++sentCount);
+      postMessage({ op: 'frame', i, seq: sentCount, frame }, [frame]);
     }
     function restart(key) {
       if (dec) api.destroy(dec);
       dec = api.create();
-      startKey = feedPos = key; nextOut = rank[key]; ended = false;
-      if (parameterSets.length) feed(parameterSets);
+      startKey = feedPos = key; flushed = false; expected = []; sequence = -1; sequenceStarts = [];
+      if (setup.parameterSets.length) feed(setup.parameterSets);
     }
-    // Decode one more picture on the way to display index i. False: it cannot be decoded.
-    function step(i) {
-      if (i !== target) { target = i; restartedFor = -1; }
-      let key = decodeIndex[i];
-      while (key > 0 && !(samples[key].key && rank[key] <= i)) key--;
-      if (!dec || ended || nextOut > i || feedPos < key) {
-        if (restartedFor === i && (ended || nextOut > i)) return false;
-        restartedFor = i;
-        restart(key);
-      }
-      const s = samples[feedPos];
-      // Pictures shown before the starting key frame refer to pictures that were not decoded.
-      const leading = feedPos > startKey && rank[feedPos] < rank[startKey];
-      feedPos++;
-      let n = 0;
-      if (!leading) { feed(sampleBytes(s)); api.drain(dec, countPtr); n = mod.getValue(countPtr, 'i32'); }
-      const take = k => {
-        if (api.frame(dec, k, framePtr) !== 0) return false;
-        // Keep the pictures just before the target too, so stepping back is quick.
-        if (nextOut > i - keep) cache.set(nextOut, pack());
-        nextOut++;
-        return true;
-      };
-      for (let k = 0; k < n; k++) take(k);
-      if (feedPos >= samples.length) { api.flush(dec); for (let k = 0; take(k); k++); ended = true; }
-      trim();
+    function takeOutput(k) {
+      if (api.frame(dec, k, framePtr) !== 0) return false;
+      // After a damaged picture, line up again where the next closed group starts.
+      const s = mod.getValue(framePtr + layout.cvs_id, 'i32');
+      if (sequence >= 0 && s !== sequence && sequenceStarts.length) { const from = sequenceStarts.shift(); expected = expected.filter(r => r >= from); }
+      sequence = s;
+      const i = expected.shift();
+      if (wanted.has(i)) emit(i);
       return true;
     }
-    function trim() {
-      for (const k of cache.keys()) { if (cache.size <= keep) break; if (!list.includes(k)) cache.delete(k); }
+    function flush() { api.flush(dec); for (let k = 0; takeOutput(k); k++); flushed = true; }
+    // Decode one more picture on the way to display index i. False: it cannot be decoded.
+    function step(i) {
+      const { rank, order, key } = table, at = order[i];
+      if (i !== target) { target = i; restartedFor = -1; }
+      let from = at;
+      while (from > 0 && !(key[from] && rank[from] <= i)) from--;
+      const ahead = dec && !flushed && (at >= feedPos ? feedPos >= from : expected.includes(i));
+      if (!ahead) {
+        if (restartedFor === i) return false;
+        restartedFor = i;
+        restart(from);
+      }
+      const s = feedPos++, r = rank[s];
+      // Pictures shown before the starting key frame refer to pictures that were not decoded.
+      if (!(s > startKey && r < rank[startKey])) {
+        const { bytes, type, layer } = readSample(s);
+        // Even types up to 14 on the top layer are never referred to: skip them unless wanted.
+        if (wanted.has(r) || !(type >= 0 && type <= 14 && type % 2 === 0 && layer === setup.topLayer)) {
+          let p = expected.length; while (p > 0 && expected[p - 1] > r) p--;
+          expected.splice(p, 0, r);
+          if (s > startKey && type >= 16 && type <= 20) sequenceStarts.push(r);
+          const t = performance.now();
+          feed(bytes);
+          cost.decoded++; cost.decodeMs += performance.now() - t;
+          api.drain(dec, countPtr);
+          for (let k = 0, n = mod.getValue(countPtr, 'i32'); k < n; k++) takeOutput(k);
+        }
+      }
+      if (!flushed && (feedPos >= rank.length || (setup.previews && key[at] && expected.length))) flush();
+      return true;
     }
     const channel = new MessageChannel();
     let ticked = null;
     channel.port1.onmessage = () => ticked();
     const tick = () => new Promise(r => { ticked = r; channel.port2.postMessage(0); });   // lets newer requests in
     async function pump() {
-      if (busy || !mod) return;
+      if (busy || !api) return;
       busy = true;
       try {
-        while (list.length) {
-          const i = list[0], hit = cache.get(i);
-          if (hit) {
-            list.shift(); restartedFor = -1;
-            cache.delete(i); cache.set(i, hit);
-            const copy = hit.data.slice();
-            postMessage({ op: 'frame', i, data: copy, w: hit.w, h: hit.h, format: hit.format }, [copy.buffer]);
-          } else if (!step(i)) { list.shift(); restartedFor = -1; postMessage({ op: 'missing', i }); }
+        for (;;) {
+          while (list.length && !wanted.has(list[0])) list.shift();
+          if (!list.length) break;
+          const i = list[0];
+          if (!step(i)) { wanted.delete(i); postMessage({ op: 'missing', i }); }
+          else postMessage({ op: 'at', i: dec && !flushed ? (expected.length ? expected[0] : table.rank[feedPos - 1]) : -1, cost });
           await tick();
         }
-      } catch (err) { postMessage({ op: 'error', message: err && err.message || String(err) }); }
+      } catch (err) { fatal(err); }
       finally { busy = false; }
     }
     self.onmessage = async e => {
       const m = e.data;
       try {
-        if (m.op === 'open') { file = m.file; info = open(m.headerOnly); postMessage({ op: 'info', info }); }
-        else if (m.op === 'init') { await init(m.glue, m.wasm); postMessage({ op: 'ready' }); pump(); }
-        else if (m.op === 'want') { list = m.list; keep = m.keep; trim(); pump(); }
-      } catch (err) { postMessage({ op: 'error', message: err && err.message || String(err) }); }
+        if (m.op === 'open') { file = m.file; postMessage({ op: 'info', info: open(m.headerOnly) }); }
+        else if (m.op === 'init') { await init(m); pump(); }
+        else if (m.op === 'want') {
+          // Leave out pictures that are already on their way to the page.
+          for (const [k, seq] of sent) if (seq <= m.seen) sent.delete(k);
+          list = m.list.filter(k => !sent.has(k)); wanted = new Set(list);
+          pump();
+        }
+      } catch (err) { fatal(err); }
     };
   }
 
@@ -2155,7 +2228,7 @@ async function inspectVideoFPS(file) {
       const finish = info => { clearTimeout(timer); if (worker) worker.terminate(); resolve(info); };
       const timer = setTimeout(() => finish(null), 3000);
       try {
-        worker = newHevcWorker();
+        worker = newIndexWorker();
         worker.onmessage = e => { if (e.data.op !== 'progress') finish(e.data.op === 'info' ? e.data.info : null); };
         worker.onerror = () => finish(null);
         worker.postMessage({ op: 'open', file, headerOnly: true });
@@ -2164,107 +2237,275 @@ async function inspectVideoFPS(file) {
   }
 
   // The pictures of one clip. sync() follows the element's clock: it shows the picture for the
-  // current time, asks the worker for missing ones and, when playback outruns the decoder,
-  // holds the element (sound included) until some pictures are ready again.
+  // current time and plans the decoding around it. Groups of pictures between key frames are
+  // independent, so several workers decode different groups at once into one cache of frames.
+  // Paused: the wanted frame first, then its surroundings; until it is there, the nearest cached
+  // frame or small key-frame preview is shown (shownIndex/lowRes tell, stale() is true).
+  // Playing: as far ahead as the cache allows; if the decoder still falls behind, the element is
+  // held (sound included) until enough pictures are ready.
   function createSoftVideo(el) {
     const PRIMARIES = { 1: 'bt709', 5: 'bt470bg', 6: 'smpte170m', 9: 'bt2020' };
     const TRANSFER = { 1: 'bt709', 6: 'smpte170m', 13: 'iec61966-2-1', 16: 'pq', 18: 'hlg' };
     const MATRIX = { 0: 'rgb', 1: 'bt709', 5: 'bt470bg', 6: 'smpte170m', 9: 'bt2020-ncl' };
-    const worker = newHevcWorker();
-    const frames = new Map();     // display index -> picture not shown yet
-    let waiting = null, asked = '', ahead = 0, colorSpace = null, stopped = false;
-    const soft = { width: 0, height: 0, times: null, shown: null, shownIndex: -1, holding: false, failed: '', onframe: null, onprogress: null };
-    const fail = message => { soft.failed = message; if (waiting) { waiting.reject(new Error(message)); waiting = null; } else if (soft.onfail) soft.onfail(message); };
-    const ask = (msg) => new Promise((resolve, reject) => { waiting = { resolve, reject }; worker.postMessage(msg); });
-    worker.onerror = e => { if (e.preventDefault) e.preventDefault(); fail(e.message || 'the decoder could not start'); };
-    worker.onmessage = e => {
-      const m = e.data;
-      if (stopped) return;
-      if (m.op === 'progress') { if (soft.onprogress) soft.onprogress(m.value); }
-      else if (m.op === 'error') fail(m.message);
-      else if (m.op === 'info' || m.op === 'ready') { const w = waiting; waiting = null; if (w) w.resolve(m.info); }
-      else if (m.op === 'missing') { if (soft.shownIndex !== m.i) soft.shownIndex = m.i; if (soft.onframe) soft.onframe(); }
-      else if (m.op === 'frame') {
-        try {
-          const old = frames.get(m.i); if (old) old.close();
-          frames.set(m.i, picture(m));
-        } catch (err) { fail(err.message); return; }
-        if (soft.onframe) soft.onframe();
-      }
-    };
-    function picture(m) {
-      const vf = new VideoFrame(m.data, { format: m.format, codedWidth: m.w, codedHeight: m.h, timestamp: Math.round(soft.times[m.i] * 1e6), colorSpace });
-      if (!soft.rotation) return vf;
-      const c = new OffscreenCanvas(soft.width, soft.height), g = c.getContext('2d');
-      g.translate(soft.width / 2, soft.height / 2);
-      g.rotate(soft.rotation * Math.PI / 180);
-      g.drawImage(vf, -m.w / 2, -m.h / 2);
-      vf.close();
-      return c.transferToImageBitmap();
-    }
-    function show(i) {
-      if (soft.shown) soft.shown.close();
-      soft.shown = frames.get(i); soft.shownIndex = i;
-      frames.delete(i);
+    const PREVIEWS = 200;
+    const cores = navigator.hardwareConcurrency || 4, memory = navigator.deviceMemory || 4;   // GB, rounded by the browser
+    let maxWorkers = clamp(Math.floor(cores / 2), 1, memory >= 16 ? 5 : memory >= 8 ? 4 : 3);
+    const previewWorkers = cores >= 8 && memory >= 16 ? 2 : 1;
+    const frames = new Map(), previews = new Map();   // display index -> picture
+    const broken = new Set();     // display indexes that cannot be decoded
+    let pool = [], previewPool = [], previewOrder = [];
+    let init = null, last = 0, capacity = 16, disposed = false, reader = null, backwards = false, lastIndex = -1, expectedIndex = -1, expectTimer = null;
+    let groupStarts = [], keyPreviews = new Set();   // display indexes of key frames
+    const soft = { width: 0, height: 0, times: null, fps: 0, duration: 0, shown: null, shownIndex: -1, lowRes: false, drawn: null, holding: false, failed: '', onframe: null, onprogress: null, onfail: null };
+    const fail = message => { if (!soft.failed && !disposed) { soft.failed = message; if (soft.onfail) soft.onfail(message); } };
+
+    function readIndex(file) {
+      return new Promise((resolve, reject) => {
+        reader = newIndexWorker();
+        reader.onerror = e => { if (e.preventDefault) e.preventDefault(); reject(new Error(e.message || 'the file could not be read')); };
+        reader.onmessage = e => {
+          const m = e.data;
+          if (m.op === 'progress') { if (soft.onprogress) soft.onprogress(m.value); }
+          else if (m.op === 'info') resolve(m.info);
+          else reject(new Error(m.message));
+        };
+        reader.postMessage({ op: 'open', file, headerOnly: false });
+      }).finally(() => { reader.terminate(); reader = null; });
     }
     soft.open = async file => {
       if (typeof VideoFrame !== 'function') throw new Error('this browser is too old for software decoding');
-      const info = await ask({ op: 'open', file, headerOnly: false });
+      const info = await readIndex(file);
+      if (disposed) return soft;
       if (!info.hevc) throw new Error(info.codec ? `its codec (${info.codec}) is not supported` : 'its codec is not supported');
       if (info.unsupported) throw new Error(`the HEVC stream cannot be read (${info.unsupported})`);
-      const [glue, wasm] = await loadHevcFiles();
-      await ask({ op: 'init', glue, wasm });
+      const { url, wasm } = await loadHevcFiles();
       const turned = info.rotation % 180 !== 0, c = info.color;
-      soft.rotation = info.rotation;
       soft.width = turned ? info.height : info.width; soft.height = turned ? info.width : info.height;
       soft.times = info.times;
       const n = info.times.length, gaps = Array.from(info.times.subarray(1), (t, i) => t - info.times[i]).sort((a, b) => a - b);
       const gap = gaps.length ? gaps[gaps.length >> 1] : 0.04;
+      last = n - 1;
       soft.fps = 1 / gap;
-      soft.duration = Math.max(info.duration || 0, info.times[n - 1] + gap);
-      colorSpace = { matrix: MATRIX[c.matrix] || (info.height >= 720 ? 'bt709' : 'smpte170m'), primaries: PRIMARIES[c.primaries] || 'bt709', transfer: TRANSFER[c.transfer] || 'bt709', fullRange: Boolean(c.full) };
-      const bytes = info.width * info.height * 1.5;
-      ahead = clamp(Math.floor(2e8 / bytes), 4, 16);
-      soft.keep = clamp(Math.floor(4e8 / bytes), 12, 300);
+      soft.duration = Math.max(info.duration || 0, info.times[last] + gap);
+      const colorSpace = { matrix: MATRIX[c.matrix] || (info.height >= 720 ? 'bt709' : 'smpte170m'), primaries: PRIMARIES[c.primaries] || 'bt709', transfer: TRANSFER[c.transfer] || 'bt709', fullRange: Boolean(c.full) };
+      init = { url, message: { op: 'init', file, wasm, table: info.table, setup: Object.assign({ colorSpace, rotation: info.rotation }, info.setup) } };
+      groupStarts = [0];
+      info.table.key.forEach((k, s) => { if (k && info.table.rank[s] > 0) groupStarts.push(info.table.rank[s]); });
+      groupStarts.sort((a, b) => a - b);
+      const budget = memory >= 16 ? 1.2e9 : memory >= 8 ? 7e8 : memory >= 4 ? 4e8 : 2.5e8;
+      capacity = clamp(Math.floor(budget / (info.width * info.height * 1.5)), 16, 600);
+      // Previews: evenly spread key frames, coarse steps first so that all of the video is covered early.
+      const step = Math.max(1, groupStarts.length / PREVIEWS), picks = [];
+      for (let g = 0; g < groupStarts.length; g += step) picks.push(groupStarts[Math.floor(g)]);
+      // Long groups get previews inside too (decoded in passing), unless the video is very long.
+      const inside = [], every = Math.round(soft.fps * 2);
+      if (n <= 12000) groupStarts.forEach((from, g) => { const to = g + 1 < groupStarts.length ? groupStarts[g + 1] : n; if (to - from > every * 1.5) for (let k = from + every; k < to - every / 2; k += every) inside.push(k); });
+      const taken = new Set();
+      for (let stride = 1 << Math.ceil(Math.log2(picks.length)); stride >= 1; stride >>= 1) for (let k = 0; k < picks.length; k += stride) if (!taken.has(k)) { taken.add(k); previewOrder.push(picks[k]); }
+      previewOrder.push(...inside);
+      keyPreviews = new Set(picks);
       return soft;
     };
+
+    function spawn(isPreview) {
+      const rec = { worker: new Worker(init.url), group: null, asked: new Set(), first: -1, seen: 0, at: -1, isPreview, cost: null };
+      const list = isPreview ? previewPool : pool;
+      list.push(rec);
+      const lost = message => {
+        // One worker less (for example out of memory) is fine as long as another one is left.
+        rec.worker.terminate();
+        const p = list.indexOf(rec); if (p >= 0) list.splice(p, 1);
+        if (isPreview) { previewOrder = []; return; }
+        maxWorkers = Math.min(maxWorkers - 1, pool.length);
+        if (maxWorkers < 1) fail(message); else if (soft.onframe) soft.onframe();
+      };
+      rec.worker.onerror = e => { if (e.preventDefault) e.preventDefault(); lost(e.message || 'the decoder could not start'); };
+      rec.worker.onmessage = e => {
+        const m = e.data;
+        if (m.op === 'error') { lost(m.message); return; }
+        if (m.op === 'at') { rec.at = m.i; rec.cost = m.cost; }
+        if (m.op !== 'frame' && m.op !== 'missing') return;
+        rec.asked.delete(m.i);
+        if (m.op === 'missing') { if (!isPreview) broken.add(m.i); }
+        else {
+          rec.seen = m.seq;
+          const store = isPreview ? previews : frames;
+          if (disposed || store.has(m.i)) m.frame.close(); else store.set(m.i, m.frame);
+        }
+        if (!disposed && soft.onframe) soft.onframe();
+      };
+      rec.worker.postMessage(Object.assign({}, init.message, { setup: Object.assign({ previews: Boolean(isPreview) }, init.message.setup) }));
+      return rec;
+    }
+    function ask(rec, list) {
+      // The order matters only for previews: what is under the slider now comes first.
+      if (list.length === rec.asked.size && list.every(k => rec.asked.has(k)) && (!rec.isPreview || rec.first === list[0])) return;
+      rec.asked = new Set(list); rec.first = list[0];
+      rec.worker.postMessage({ op: 'want', list, seen: rec.seen });
+    }
+    function stopWorkers(list) { for (const rec of list.splice(0)) rec.worker.terminate(); }
+
     soft.indexAt = t => {
-      let lo = 0, hi = soft.times.length - 1;
+      let lo = 0, hi = last;
       while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (soft.times[mid] <= t + 1e-4) lo = mid; else hi = mid - 1; }
       return lo;
     };
-    soft.stale = () => soft.shownIndex !== soft.indexAt(el.currentTime);
-    soft.sync = active => {
-      if (stopped || soft.failed) return;
-      const i = soft.indexAt(el.currentTime), last = soft.times.length - 1;
-      const running = active && (soft.holding || (!el.paused && !el.ended));
-      if (soft.shownIndex !== i) {
-        if (frames.has(i)) show(i);
-        else if (running) { let best = -1; for (const k of frames.keys()) if (k < i && k > best) best = k; if (best > soft.shownIndex) show(best); }
+    // A seek that waits for an earlier one to finish already tells where to decode.
+    const now = () => soft.indexAt(el === video && pendingSeekTime !== null ? pendingSeekTime : el.currentTime);
+    soft.stale = () => { const i = now(); return (soft.shownIndex !== i || soft.lowRes) && !broken.has(i); };
+    const groupOf = i => { let lo = 0, hi = groupStarts.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (groupStarts[mid] <= i) lo = mid; else hi = mid - 1; } return lo; };
+    // Shares of the cache for pictures behind and ahead of a paused frame.
+    const shareBack = () => backwards ? 0.6 : 0.35, shareAhead = () => backwards ? 0.25 : 0.5;
+    const have = k => frames.has(k) || broken.has(k);
+
+    function show(k, lowRes) {
+      soft.shown = lowRes ? previews.get(k) : frames.get(k); soft.shownIndex = k; soft.lowRes = lowRes;
+    }
+    function choosePicture(i, running) {
+      if (frames.has(i)) { if (soft.shownIndex !== i || soft.lowRes) show(i, false); return; }
+      let best = -1;
+      if (running) {
+        for (const k of frames.keys()) if (k < i && k > best) best = k;
+        if (best > soft.shownIndex || (best >= 0 && soft.shownIndex > i)) show(best, false);
+        return;
       }
-      const to = Math.min(last, i + (running ? ahead : 0)), list = [];
-      for (const [k, f] of frames) if (k < i || k > to) { f.close(); frames.delete(k); }
-      for (let k = i; k <= to; k++) if (k !== soft.shownIndex && !frames.has(k)) list.push(k);
-      const key = (active ? 'a' : 'b') + list.join();
-      if (key !== asked) { asked = key; worker.postMessage({ op: 'want', list, keep: active ? soft.keep : 2 }); }
+      const near = keys => { let b = -1; for (const k of keys) if (b < 0 || Math.abs(k - i) < Math.abs(b - i)) b = k; return b; };
+      best = near(frames.keys());
+      const small = near(previews.keys());
+      if (small >= 0 && (best < 0 || Math.abs(small - i) < Math.abs(best - i))) show(small, true);
+      else if (best >= 0) show(best, false);
+    }
+    // Groups to work on, most important first: { id, list, open }. open: the group goes on past
+    // the planned range, so its worker should stay with it.
+    function planGroups(i, running, active) {
+      const jobs = [];
+      const range = (from, to, tag) => {
+        for (let g = groupOf(from); g < groupStarts.length && groupStarts[g] <= to; g++) {
+          const end = g + 1 < groupStarts.length ? groupStarts[g + 1] - 1 : last, list = [];
+          for (let k = Math.max(from, groupStarts[g]); k <= Math.min(to, end); k++) if (!have(k)) list.push(k);
+          if (list.length || end > to) jobs.push({ id: tag + g, list, open: end > to });
+        }
+      };
+      if (!active) { if (!have(i)) jobs.push({ id: 'f' + groupOf(i), list: [i] }); return jobs; }
+      if (running) { range(i, Math.min(last, i + Math.floor(capacity * 0.8)), 'f'); return jobs; }
+      if (!have(i)) {
+        // The wanted frame, and some before it: they are decoded on the way anyway, and keeping
+        // one costs about a fifth of decoding it. The longer the way, the more are kept.
+        const list = [i], start = groupStarts[groupOf(i)], near = clamp(Math.floor((i - start) / 3), 6, Math.floor(capacity * 0.35));
+        for (let k = i - 1; k >= Math.max(start, i - near); k--) if (!have(k)) list.push(k);
+        jobs.push({ id: 'f' + groupOf(i), list });
+        return jobs;
+      }
+      // Where the mouse rests on the timeline is probably where the next jump goes.
+      if (expectedIndex >= 0 && !have(expectedIndex) && groupOf(expectedIndex) !== groupOf(i)) jobs.push({ id: 'f' + groupOf(expectedIndex), list: [expectedIndex], open: true });
+      const back = Math.floor(capacity * shareBack()), from = Math.max(0, i - back), start = groupStarts[groupOf(i)];
+      range(i, Math.min(last, i + Math.floor(capacity * shareAhead())), 'f');
+      const at = jobs.length;
+      if (i > start) range(Math.max(from, start), i - 1, 'b');
+      if (from < start) { const older = jobs.length; range(from, start - 1, 'b'); jobs.push(...jobs.splice(older).reverse()); }
+      // Pictures behind need a run from their key frame, so fetch them in blocks, not one by one.
+      return jobs.concat(jobs.splice(at).filter(job => {
+        if (!job.list.length) return false;
+        const rec = pool.find(p => p.group === job.id && p.asked.size);
+        if (rec) { job.list = job.list.filter(k => k >= rec.at); return job.list.length > 0; }
+        const nearest = job.list[job.list.length - 1];
+        const g = groupOf(nearest), length = (g + 1 < groupStarts.length ? groupStarts[g + 1] : last + 1) - groupStarts[g];
+        return job.list.length >= clamp(length / 4, 4, 16) || i - nearest <= 8 || nearest - groupStarts[g] < 24;
+      }));
+    }
+    function assign(jobs) {
+      jobs = jobs.slice(0, maxWorkers);
+      const ids = new Set(jobs.map(j => j.id)), free = pool.filter(r => !ids.has(r.group));
+      for (const job of jobs) {
+        let rec = pool.find(r => r.group === job.id);
+        if (jobs.length === 1 && job.list.length) {
+          // One urgent frame: take whichever worker is closest before it, whatever it was doing.
+          const start = groupStarts[groupOf(job.list[0])], close = pool.filter(r => r.at >= start && r.at <= job.list[0]).sort((a, b) => b.at - a.at)[0];
+          if (close && close !== rec) {
+            if (rec) { rec.group = null; free.push(rec); }
+            const f = free.indexOf(close); if (f >= 0) free.splice(f, 1);
+            rec = close; rec.group = job.id;
+          }
+        }
+        if (!rec) {
+          if (!job.list.length) continue;
+          if (free.length) {
+            // Prefer the worker that stands shortly before the wanted pictures.
+            const first = Math.min(...job.list), start = groupStarts[groupOf(first)];
+            free.sort((a, b) => (b.at >= start && b.at < first ? b.at : -1) - (a.at >= start && a.at < first ? a.at : -1));
+            rec = free.shift();
+          } else if (pool.length < maxWorkers) rec = spawn(false);
+          else continue;
+          rec.group = job.id;
+          if (job.list.length && rec.at > job.list[0]) rec.at = -1;   // it will start again from the key frame
+        }
+        ask(rec, job.list);
+      }
+      for (const rec of free) { rec.group = null; ask(rec, []); }
+    }
+    function planPreviews(i, running) {
+      const todo = running ? [] : previewOrder.filter(k => !previews.has(k));
+      if (!todo.length) { if (running) previewPool.forEach(r => ask(r, [])); else stopWorkers(previewPool); return; }
+      if (frames.size < 1) return;   // the first picture comes first
+      while (previewPool.length < previewWorkers) spawn(true);
+      // Where the user is now, then everywhere else.
+      const near = todo.filter(k => keyPreviews.has(k)).sort((a, b) => Math.abs(a - i) - Math.abs(b - i)).slice(0, 4), order = near.concat(todo.filter(k => !near.includes(k)));
+      previewPool.forEach((rec, p) => {
+        if (soft.stale() || !rec.asked.size) ask(rec, order.filter(k => groupOf(k) % previewPool.length === p));
+      });
+    }
+    function evict(i, running, active) {
+      const limit = active ? capacity : 1;
+      if (frames.size <= limit) return;
+      const cost = k => k >= i ? (k - i) / (running ? 0.8 : shareAhead()) : (i - k) / (running ? 0.1 : shareBack());
+      const order = [...frames.keys()].filter(k => k !== i && (soft.lowRes || k !== soft.shownIndex)).sort((a, b) => cost(b) - cost(a));
+      for (const k of order.slice(0, frames.size - limit)) { frames.get(k).close(); frames.delete(k); }
+    }
+    soft.sync = active => {
+      if (disposed || soft.failed || !init) return;
+      const i = now(), running = active && (soft.holding || (!el.paused && !el.ended));
+      if (i !== lastIndex) { backwards = i < lastIndex && lastIndex - i <= 16; lastIndex = i; }
+      choosePicture(i, running);
+      evict(i, running, active);
+      assign(planGroups(i, running, active));
+      if (!active) {
+        // Only the first picture of a waiting clip is needed: give the memory back.
+        stopWorkers(previewPool);
+        if (have(i)) stopWorkers(pool);
+        if (!soft.lowRes) { for (const f of previews.values()) f.close(); previews.clear(); }
+        return;
+      }
+      planPreviews(i, running);
+      // Start the other workers early, one at a time, so that jumps and playback find them ready.
+      if (frames.size && pool.length < maxWorkers) spawn(false);
       if (!running) return;
       if (soft.holding) {
-        if (list.length <= ahead / 2 && !el.seeking) {
+        const need = Math.min(last - i + 1, Math.ceil(soft.fps * 0.6), Math.floor(capacity * 0.6));
+        let ready = 0; while (ready < need && have(i + ready)) ready++;
+        if (ready >= need && !el.seeking) {
           soft.holding = false;
           const p = el.play(); if (p && p.catch) p.catch(() => {});
         }
-      } else if (soft.shownIndex !== i && (i - soft.shownIndex > 2 || soft.shownIndex > i) && el.readyState >= 2) {
+      } else if (soft.stale() && (i - soft.shownIndex > 2 || soft.shownIndex > i || soft.lowRes) && el.readyState >= 2) {
         soft.holding = true;
         el.pause();
       }
     };
+    // The pointer rests over this time on the timeline (null: it left).
+    soft.expect = t => {
+      clearTimeout(expectTimer);
+      const i = t === null || !soft.times ? -1 : soft.indexAt(t);
+      expectTimer = setTimeout(() => { expectedIndex = i; if (!disposed && i >= 0 && soft.onframe) soft.onframe(); }, i < 0 ? 0 : 50);
+    };
     soft.dispose = () => {
-      stopped = true; worker.terminate();
-      for (const f of frames.values()) f.close();
-      frames.clear();
-      if (soft.shown) soft.shown.close();
+      disposed = true; clearTimeout(expectTimer);
+      if (reader) reader.terminate();
+      stopWorkers(pool); stopWorkers(previewPool);
+      for (const store of [frames, previews]) { for (const f of store.values()) f.close(); store.clear(); }
       soft.shown = null;
     };
+    soft.inspect = () => ({ cached: frames.size, capacity, previews: previews.size, previewsPlanned: previewOrder.length, workers: pool.length, groups: groupStarts.length, broken: broken.size,
+      cost: pool.filter(r => r.cost).map(r => ({ decoded: r.cost.decoded, decodeMs: +(r.cost.decodeMs / r.cost.decoded).toFixed(1), copyMs: +(r.cost.copyMs / Math.max(1, r.cost.copied)).toFixed(1) })) });
     return soft;
   }
 
@@ -3060,7 +3301,10 @@ async function inspectVideoFPS(file) {
   let loopRunning = false;
   function playbackLoop() {
     if (!playing) { loopRunning = false; return; }
-    render();
+    const soft = video.softDecoder;
+    if (soft) soft.sync(true);
+    // Drawing a large software picture again would only cost time; other changes request a render.
+    if (soft && soft.shown && soft.drawn === soft.shown && !drag) { updateDecodeBadge(); updateFrameUI(); } else render();
     requestAnimationFrame(playbackLoop);
   }
   function frameCallbackLoop(el) {
@@ -3273,6 +3517,7 @@ async function inspectVideoFPS(file) {
       return;
     }
 
+    if (video.softDecoder && video.softDecoder.stale()) { setStatus('Wait until this frame is decoded: the picture shown is a nearby one.', 'error'); return; }
     const c = clampToVideo(p);
     drag = { kind: 'draw', mode: currentMode(), x0: c.x, y0: c.y, x1: c.x, y1: c.y, key: lastKeyPressed, pointerId: ev.pointerId };
     canvas.setPointerCapture(ev.pointerId);
@@ -4682,7 +4927,7 @@ async function inspectVideoFPS(file) {
 
       <h3>Detailed instructions</h3>
       <p><strong>Loading a video:</strong> Use the file picker or drop the file. Nothing leaves your computer. Loading another video keeps the current markers, so use Clear All if they belong to the old video.</p>
-      <p><strong>HEVC / H.265 videos:</strong> If your browser cannot show them itself, the pictures of MKV, MP4 and MOV files are decoded in software. This downloads a small decoder (0.4 MB) the first time, so it needs internet access; the video itself never leaves your computer. It is slower than normal playback: large (4K) videos may pause briefly while playing or jumping, and "Decoding this frame…" appears until the right picture is shown.</p>
+      <p><strong>HEVC / H.265 videos:</strong> If your browser cannot show them itself, the pictures of MKV, MP4 and MOV files are decoded in software. This downloads a small decoder (0.4 MB), so it needs internet access; the video itself never leaves your computer, and it also works when this page is opened straight from disk. Several processor cores decode ahead and keep pictures in memory (for 4K up to about 3 GB on computers with 16 GB or more, less on smaller ones). When you scrub or jump, a nearby preview appears first with "Decoding this frame…" until the exact picture is there; markers can be drawn once it is. Resting the mouse on the timeline before clicking starts the decoding early.</p>
       <p><strong>Joining several videos:</strong> Choose several files at once with the Video picker, or drop them on the page. The "Arrange videos" pop-up lists them in name order (so <code>part2</code> comes before <code>part10</code>) with each one's length, size and a bar showing its share of the timeline. Drag rows or use ↑ ↓ to set the order, ✕ to leave one out, and "Sort by file name" to start over. When videos are already loaded, the pop-up lists them too: "Concatenate (keep current)" adds the new ones where you placed them and keeps your markers on their own clips, while "Replace (use new files)" starts a fresh timeline with only the new ones. Enter chooses the highlighted button and Escape cancels. The videos play as one seamless timeline: frame numbers, the slider, the marker timeline and playback run straight across from one clip to the next. The Clips list shows where each clip sits; click a name to jump to it, use ↑ ↓ to change the order, or ✕ to remove a clip (its markers are deleted after you confirm). Each clip keeps its own FPS and picture size; the FPS box shows and edits the clip on screen. When clip lengths or order change, every marker stays on the same frame of its own clip, and undo history is cleared because frame numbers have moved. Hover the marker timeline to see which clip and source frame a block belongs to.</p>
       <p><strong>FPS:</strong> A ✓ means the FPS came from reliable timing metadata. ⚠ means it is variable, estimated or unknown (25 is only a fallback). The FPS field can always be edited (press Enter or leave the box to apply it; clear it to go back to the detected value); frame numbers and exported times follow it.</p>
       <p><strong>Navigating:</strong> "Step" sets how many frames Prev/Next, the arrow keys and the wheel move (Shift+arrow moves 10 steps). ⏮ / ⏭ (Home / End) jump to the first or last frame. "◀ Marked" / "Marked ▶" ([ and ]) jump to the previous or next frame that has markers. Hover the marker timeline to see what is in each block and click it to jump. Scroll left or right over the video or the timeline to scrub: a trackpad swipe, a Magic Mouse swipe, a tilt wheel or Shift+wheel all work. Up/down scrolling steps frames as well; click the 🔓 beside the timeline to lock it (🔒) so up/down scrolls the page and only left/right scrubs. Hover the Time to see it in seconds; right-click the Time to copy the seconds, or the Frame number to copy the frame number. Space plays and pauses, at the speed you choose. The slider and marker timeline sit right above the video. Volume goes up to 1000%: above 100% quiet videos are amplified, with a limiter so loud parts do not distort (double-click the slider to reset it to 100%).</p>
