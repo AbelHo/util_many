@@ -23,6 +23,10 @@ function verify(html) {
   const editor = html.slice(html.indexOf('id="editor"'), html.indexOf('id="propagatePanel"'));
   assert(!editor.includes('id="dupNextBtn"') && html.includes('id="propagatePanel"'), "Copy to next step lives outside the editor panel");
   assert(scripts[0].includes("'contextmenu'") && ids.includes("secondsTip"), "Seconds tooltip and right-click copy");
+  const worker = scripts[0].slice(scripts[0].indexOf("function hevcWorkerMain()"), scripts[0].indexOf("function probeHevcHeader("));
+  new Function("return " + worker.slice(0, worker.lastIndexOf("}") + 1));
+  assert((scripts[0].match(/@hevcjs\/core@\d+\.\d+\.\d+\/[^']+', 'sha384-[A-Za-z0-9+/=]{64}'/g) || []).length === 2, "HEVC decoder files pinned by version and hash");
+  assert(!/\.softDecoder|\bsegments\b|\$\(/.test(worker), "HEVC worker source is self-contained");
   return "Passed: JS parsing, unique DOM IDs, referenced elements, CSV header, meta tags, summary comment, scrubbing lock, Save, propagate panel, time copy.";
 }
 console.log(verify(fs.readFileSync(path.join(__dirname, "..", "video_frame_annotator.html"), "utf8")));

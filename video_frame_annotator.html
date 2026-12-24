@@ -2,8 +2,8 @@
 Programmer Reference Summary
 ---------------------------
 Video Frame Annotator: a single-file, browser-only tool for annotating video frames with
-points, bounding boxes, circles, squares and triangles. Nothing is uploaded; no build step,
-no dependencies.
+points, bounding boxes, circles, squares and triangles. Nothing is uploaded; no build step.
+The only dependency is a WebAssembly HEVC decoder, fetched from a CDN when it is needed.
 
 Key Features:
 - Load a video with the file picker or drag & drop anywhere on the page (annotation JSON/CSV
@@ -13,6 +13,8 @@ Key Features:
   Concatenate keeps current clips and markers, Replace starts fresh). Playback runs from clip to clip
   without stopping; every clip keeps its own FPS and size. The Clips list reorders and removes
   clips. Exports keep both the full-timeline frame/time and the source file, frame and time.
+- HEVC/H.265 in MKV and MP4/MOV also works in browsers without an HEVC decoder (they play only
+  the sound, or refuse the file): the pictures are then decoded in software in a worker.
 - FPS is read from MP4/MOV (stts), WebM/MKV or AVI timing metadata when possible; otherwise it
   is sampled from decoded frame presentation timestamps. User override and VFR warnings.
 - Frame navigation: Prev/Next (configurable step, Shift = 10 steps), first/last frame, go to
@@ -77,6 +79,16 @@ Maintenance Notes:
   interval ((frame + 0.5) / fps) so browsers decode the intended frame. Timeline time =
   clip startTime + source frame / clip fps. At a clip's 'ended' the next clip (preloaded at its
   first frame) is activated and played; render() keeps drawing the last frame until it decodes.
+- Software HEVC (startSoftVideo): used when a clip has no videoWidth at loadedmetadata, or errors.
+  The <video> stays the clock and the sound; if it refused the file it plays silentTrack().
+  el.softDecoder (createSoftVideo) holds the picture; always go through pictureOf/pictureW/
+  pictureH and clipPaused/pauseClip instead of asking the element. hevcWorkerMain is turned into
+  a Blob worker, so it must stay self-contained: it indexes the file, maps display order to
+  decode order, decodes from the nearest key frame and caches recent pictures for stepping back.
+  When playback outruns the decoder, sync() holds the element (soft.holding), which is not a
+  pause for the user. Decoder: @hevcjs/core (MIT), pinned by version and hash in HEVC_FILES.
+  Not supported: fragmented MP4, MPEG-TS, sound of files the browser refuses.
+  Browser test with synthetic videos: node tests/video_frame_annotator_hevc.test.mjs
 - History entries are {label, undo(), redo()} closures (see pushHistory).
 - Rendering is coalesced to one requestAnimationFrame (requestRender). During playback
   requestVideoFrameCallback drives redraws when available. Seeks are coalesced: only the
@@ -94,8 +106,8 @@ Maintenance Notes:
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <meta name="description" content="Video Frame Annotator - a browser-only tool for annotating video frames with points, bounding boxes, circles, squares and triangles. Navigate frame by frame with automatic FPS detection, zoom and pan for pixel-precise placement, select, move and resize markers, tag and label them, copy markers between frames, browse every annotation in a filterable table, recover work from local autosave, and join several video files into one seamless timeline that keeps source-file timing, and import or export JSON and CSV. Nothing is uploaded and no installation is needed." />
-  <meta name="keywords" content="video annotation, frame annotator, bounding box, video labeling, object detection, object tracking, computer vision, video analysis, dataset creation, frame-by-frame annotation, point annotation, circle annotation, zoom, autosave, join videos, concatenate clips, multi-clip timeline, JSON CSV export, trackpad scrubbing, horizontal scroll scrub" />
+  <meta name="description" content="Video Frame Annotator - a browser-only tool for annotating video frames with points, bounding boxes, circles, squares and triangles. Plays HEVC/H.265 MKV and MP4 files even where the browser cannot, using a software decoder. Navigate frame by frame with automatic FPS detection, zoom and pan for pixel-precise placement, select, move and resize markers, tag and label them, copy markers between frames, browse every annotation in a filterable table, recover work from local autosave, and join several video files into one seamless timeline that keeps source-file timing, and import or export JSON and CSV. Nothing is uploaded and no installation is needed." />
+  <meta name="keywords" content="video annotation, frame annotator, HEVC, H.265, MKV, bounding box, video labeling, object detection, object tracking, computer vision, video analysis, dataset creation, frame-by-frame annotation, point annotation, circle annotation, zoom, autosave, join videos, concatenate clips, multi-clip timeline, JSON CSV export, trackpad scrubbing, horizontal scroll scrub" />
   <title>Video Frame Annotator</title>
   <style>
     :root { font:14px system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, sans-serif; color:#20252b; background:#f7f8fa; }
@@ -132,6 +144,7 @@ Maintenance Notes:
     #canvas.over-marker { cursor:move; }
     #canvas.over-handle { cursor:nwse-resize; }
     #canvas.panning { cursor:grabbing; }
+    #decodeBadge { position:absolute; left:6px; top:6px; background:#b45309e6; color:#fff; font-size:12px; padding:2px 6px; border-radius:3px; pointer-events:none; }
     #zoomBadge { position:absolute; right:6px; top:6px; background:#0009; color:#fff; font-size:12px; padding:2px 6px; border-radius:3px; pointer-events:none; }
     .scrub-stack { flex:1; min-width:200px; }
     #scrubSlider { box-sizing:border-box; width:100%; margin:2px 0 5px; }
@@ -286,6 +299,7 @@ Maintenance Notes:
         <video id="video" playsinline style="display:none"></video>
         <canvas id="canvas" tabindex="0" aria-label="Video frame annotation surface"></canvas>
         <div id="zoomBadge" class="hidden">100%</div>
+        <div id="decodeBadge" class="hidden" role="status">Decoding this frame…</div>
       </div>
       <div class="row hint">
         <button id="zoomOutBtn" title="Zoom out (-)">−</button>
@@ -459,7 +473,7 @@ Maintenance Notes:
   const statusEl = $('status'), videoInfo = $('videoInfo'), hoverInfo = $('hoverInfo');
   const tagInput = $('tagInput'), labelInput = $('labelInput');
   const showAnnotations = $('showAnnotations'), showLabelText = $('showLabelText'), showGhost = $('showGhost');
-  const zoomBadge = $('zoomBadge');
+  const zoomBadge = $('zoomBadge'), decodeBadge = $('decodeBadge');
   const tagMapList = $('tagMapList'), toggleTagMapBtn = $('toggleTagMap');
   const editFields = $('editFields'), selectionInfo = $('selectionInfo');
   const editFrame = $('editFrame'), editTag = $('editTag'), editLabel = $('editLabel'), editGeom = $('editGeom');
@@ -717,6 +731,9 @@ Maintenance Notes:
   function getCurrentFrameIndex() {
     if (seekTargetFrame !== null) return seekTargetFrame;
     if (playing && mediaTimeHint !== null && performance.now() - mediaTimeHintAt < 250) return frameFromTime(mediaTimeHint);
+    const soft = playing && video.softDecoder;
+    // Software pictures can trail the clock a little; the number belongs to the picture shown.
+    if (soft && soft.shown && soft.stale()) return frameFromTime(soft.times[soft.shownIndex] + 0.25 / estimateFPS());
     return frameFromTime(video.currentTime);
   }
 
@@ -727,7 +744,7 @@ Maintenance Notes:
     let f = Math.round(Number(frameIndex) || 0);
     f = clamp(f, 0, n ? n - 1 : f);
     const seg = segmentOfFrame(f);
-    if (playing) video.pause();
+    if (playing) pauseClip(video);
     if (seg !== activeSeg) activateSegment(seg);
     const fps = estimateFPS(seg);
     let t = (f - seg.startFrame + 0.5) / fps;
@@ -948,8 +965,8 @@ Maintenance Notes:
   }
 
   // ---------------------------------------------------------------- view (zoom / pan)
-  function videoW() { return video.videoWidth || 0; }
-  function videoH() { return video.videoHeight || 0; }
+  function videoW() { return pictureW(video); }
+  function videoH() { return pictureH(video); }
   function scale() { return view.base * view.zoom; } // CSS px per video px
 
   let lastStageWidth = -1;
@@ -1025,20 +1042,23 @@ Maintenance Notes:
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#111b27';
     ctx.fillRect(0, 0, W, H);
+    if (video.softDecoder && !video.softDecoder.failed) video.softDecoder.sync(true);
+    updateDecodeBadge();
     const vw = videoW(), vh = videoH();
     if (!vw || !vh) {
       ctx.fillStyle = '#9aa7b4';
       ctx.font = (14 * view.dpr) + 'px sans-serif';
-      ctx.fillText('Load a video to start: choose a file above, or drag and drop it here.', 12 * view.dpr, 28 * view.dpr);
+      ctx.fillText(!activeSeg ? 'Load a video to start: choose a file above, or drag and drop it here.'
+        : activeSeg.softFailed ? 'This browser cannot show the picture of this video.' : activeSeg.soft ? 'Preparing the HEVC decoder…' : 'Loading…', 12 * view.dpr, 28 * view.dpr);
       return;
     }
     ctx.imageSmoothingEnabled = scale() < 3;
     // While a newly activated clip is still decoding, keep showing the last frame drawn,
     // so moving across a clip boundary never flashes an empty frame.
-    const src = video.readyState >= 2 || !lastDrawnEl ? video : lastDrawnEl;
+    const src = pictureOf(video) || (lastDrawnEl && pictureOf(lastDrawnEl)) || video;
     try {
       ctx.drawImage(src, view.ox, view.oy, vw / view.zoom, vh / view.zoom, 0, 0, W, H);
-      if (src === video && video.readyState >= 2) lastDrawnEl = video;
+      if (pictureOf(video)) lastDrawnEl = video;
     } catch (_) { /* frame not ready yet */ }
     const frame = getCurrentFrameIndex();
     const tf = screenTransform();
@@ -1700,6 +1720,630 @@ async function inspectVideoFPS(file) {
       variable: gaps[Math.floor(gaps.length * 0.75)] > delta * 1.12 };
   }
 
+  // ---------------------------------------------------------------- software HEVC pictures
+  // Browsers without an HEVC/H.265 decoder (Chrome on most Linux machines, many Firefox builds)
+  // either play only the sound of such a file (videoWidth stays 0, no error) or reject it. Then
+  // the clip gets el.softDecoder: a worker reads the MKV/MP4 index, decodes with a WebAssembly
+  // decoder and sends back the picture for a time. The <video> element stays the clock (and the
+  // sound); if it rejected the file altogether it plays a silent track of the same length.
+  const HEVC_CDN = ['https://cdn.jsdelivr.net/npm/', 'https://unpkg.com/'];
+  const HEVC_FILES = [   // pinned version; the hashes make the browser refuse anything else
+    ['@hevcjs/core@1.9.3/dist/wasm/hevc-decode.js', 'sha384-nDxKjcigJ77v6Ztmo9DvLxBgxBzjWwL1FeK1SY2L1pOv2vEbGVvM7VeVJTuYW6O8', 'text/javascript'],
+    ['@hevcjs/core@1.9.3/dist/wasm/hevc-decode.wasm', 'sha384-1Rh6S67WDDgcqjSPwgwggUxPu9Ivy/V/o33Kgcqd4znLb+C6UtnMaZtxUXymzV7o', 'application/wasm']
+  ];
+  let hevcFilesPromise = null, hevcWorkerUrl = null;
+  function loadHevcFiles() {
+    const get = async ([path, integrity, type]) => {
+      for (const base of HEVC_CDN) {
+        try {
+          const r = await fetch(base + path, { integrity });
+          if (r.ok) return URL.createObjectURL(new Blob([await r.arrayBuffer()], { type }));
+        } catch (_) { /* try the next server */ }
+      }
+      throw new Error('the HEVC decoder (0.4 MB) could not be downloaded; check the internet connection and load the video again');
+    };
+    if (!hevcFilesPromise) {
+      hevcFilesPromise = Promise.all(HEVC_FILES.map(get));
+      hevcFilesPromise.catch(() => { hevcFilesPromise = null; });
+    }
+    return hevcFilesPromise;
+  }
+  function newHevcWorker() {
+    if (!hevcWorkerUrl) hevcWorkerUrl = URL.createObjectURL(new Blob([`(${hevcWorkerMain})();`], { type: 'text/javascript' }));
+    return new Worker(hevcWorkerUrl);
+  }
+
+  // Runs inside the worker (its source text is put in a Blob), so it must be self-contained.
+  function hevcWorkerMain() {
+    'use strict';
+    const reader = new FileReaderSync();
+    let file = null, info = null;
+    let samples = [];             // decode order: { pos, size, t (seconds), key }
+    let decodeIndex = null;       // display index -> decode index
+    let rank = null;              // decode index -> display index
+    const readAt = (pos, len) => new Uint8Array(reader.readAsArrayBuffer(file.slice(pos, pos + len)));
+
+    // ---- MKV / WebM
+    function vint(b, p, keepMarker) {
+      let len = 1, mask = 0x80;
+      while (len <= 8 && !(b[p] & mask)) { len++; mask >>= 1; }
+      if (len > 8 || p + len > b.length) return null;
+      let v = keepMarker ? b[p] : b[p] & (mask - 1), ones = (b[p] & (mask - 1)) === mask - 1;
+      for (let i = 1; i < len; i++) { v = v * 256 + b[p + i]; if (b[p + i] !== 255) ones = false; }
+      return { v, len, unknown: ones };
+    }
+    function* elements(b, p, end) {
+      while (p < end) {
+        const id = vint(b, p, true); if (!id) return;
+        const size = vint(b, p + id.len); if (!size) return;
+        const s = p + id.len + size.len, e = Math.min(end, s + size.v);
+        yield { id: id.v, s, e };
+        p = e;
+      }
+    }
+    const uint = (b, s, e) => { let v = 0; while (s < e) v = v * 256 + b[s++]; return v; };
+    const float = (b, s, e) => { const d = new DataView(b.buffer, b.byteOffset + s, e - s); return e - s === 4 ? d.getFloat32(0) : e - s === 8 ? d.getFloat64(0) : 0; };
+    const ascii = (b, s, e) => String.fromCharCode(...b.subarray(s, e)).replace(/\0+$/, '');
+
+    function mkvTracks(b) {
+      const tracks = [];
+      for (const entry of elements(b, 0, b.length)) {
+        if (entry.id !== 0xAE) continue;
+        const t = { codec: '', color: {}, strip: null };
+        for (const x of elements(b, entry.s, entry.e)) {
+          if (x.id === 0xD7) t.number = uint(b, x.s, x.e);
+          else if (x.id === 0x83) t.type = uint(b, x.s, x.e);
+          else if (x.id === 0x86) t.codec = ascii(b, x.s, x.e);
+          else if (x.id === 0x63A2) t.config = b.slice(x.s, x.e);
+          else if (x.id === 0xE0) {
+            for (const v of elements(b, x.s, x.e)) {
+              if (v.id === 0xB0) t.width = uint(b, v.s, v.e);
+              else if (v.id === 0xBA) t.height = uint(b, v.s, v.e);
+              else if (v.id === 0x55B0) for (const c of elements(b, v.s, v.e)) {
+                const n = uint(b, c.s, c.e);
+                if (c.id === 0x55B1) t.color.matrix = n;
+                else if (c.id === 0x55B9 && (n === 1 || n === 2)) t.color.full = n === 2;
+                else if (c.id === 0x55BA) t.color.transfer = n;
+                else if (c.id === 0x55BB) t.color.primaries = n;
+              }
+            }
+          } else if (x.id === 0x6D80) {
+            // Only "header stripping" (a common prefix removed from every frame) can be undone here.
+            for (const enc of elements(b, x.s, x.e)) for (const c of elements(b, enc.s, enc.e)) {
+              if (c.id === 0x5035) t.unsupported = 'encrypted';
+              if (c.id !== 0x5034) continue;
+              let algo = 0, prefix = new Uint8Array(0);
+              for (const y of elements(b, c.s, c.e)) { if (y.id === 0x4254) algo = uint(b, y.s, y.e); if (y.id === 0x4255) prefix = b.slice(y.s, y.e); }
+              if (algo === 3) t.strip = prefix; else t.unsupported = 'compressed inside the MKV';
+            }
+          }
+        }
+        if (t.type === 1) tracks.push(t);
+      }
+      return tracks.find(t => /^V_MPEGH/.test(t.codec)) || tracks[0] || null;
+    }
+
+    function demuxMkv(headerOnly, progress) {
+      let win = new Uint8Array(0), winPos = 0, winSize = 262144;
+      const at = (pos, need) => {   // offset of file position pos inside win
+        if (pos < winPos || pos + need > winPos + win.length) { win = readAt(pos, Math.max(need, winSize)); winPos = pos; }
+        return pos - winPos;
+      };
+      let pos = 0, scale = 1e6, ticks = 0, clusterTime = 0, track = null, wasVideo = false;
+      while (pos < file.size) {
+        const o = at(pos, 12);
+        const id = vint(win, o, true), size = id && vint(win, o + id.len);
+        if (!size || id.len > 4) break;   // cut-off or damaged file: keep what was read
+        const body = pos + id.len + size.len;
+        // Containers are walked flat, so unknown (live recording) sizes need no special care.
+        if (id.v === 0x18538067 || id.v === 0x1549A966 || id.v === 0xA0) { pos = body; continue; }
+        if (id.v === 0x1F43B675) { if (headerOnly) break; progress(pos / file.size); pos = body; continue; }
+        if (size.unknown) break;
+        const small = () => { const p = at(body, size.v); return [win, p, p + size.v]; };
+        if (id.v === 0x2AD7B1) scale = uint(...small());
+        else if (id.v === 0x4489) ticks = float(...small());
+        else if (id.v === 0xE7) clusterTime = uint(...small());
+        else if (id.v === 0x1654AE6B) track = mkvTracks(readAt(body, size.v));
+        else if (id.v === 0xFB && wasVideo) samples[samples.length - 1].key = false;
+        else if ((id.v === 0xA3 || id.v === 0xA1) && track) {
+          const p = at(body, 12), num = vint(win, p);
+          wasVideo = Boolean(num && num.v === track.number);
+          if (wasVideo) {
+            const q = p + num.len, rel = (win[q] << 24 >> 16) | win[q + 1], head = num.len + 3;
+            samples.push({ pos: body + head, size: Math.min(size.v - head, file.size - body - head), t: (clusterTime + rel) * scale / 1e9, key: id.v === 0xA1 || Boolean(win[q + 2] & 0x80) });
+          }
+          winSize = size.v > 131072 ? 4096 : 262144;
+        }
+        pos = body + size.v;
+      }
+      return track && Object.assign(track, { duration: ticks * scale / 1e9, rotation: 0 });
+    }
+
+    // ---- MP4 / MOV
+    function demuxMp4() {
+      let moov = null;
+      for (let p = 0; p + 8 <= file.size;) {
+        const h = readAt(p, 16), d = new DataView(h.buffer);
+        let size = d.getUint32(0), head = 8;
+        if (size === 1) { size = Number(d.getBigUint64(8)); head = 16; } else if (size === 0) size = file.size - p;
+        if (size < head) break;
+        if (ascii(h, 4, 8) === 'moov') { moov = readAt(p + head, size - head); break; }
+        p += size;
+      }
+      if (!moov) return null;
+      const d = new DataView(moov.buffer);
+      function* boxes(p, end) {
+        while (p + 8 <= end) {
+          let size = d.getUint32(p), head = 8;
+          if (size === 1) { size = Number(d.getBigUint64(p + 8)); head = 16; } else if (size === 0) size = end - p;
+          if (size < head || p + size > end) return;
+          yield { type: ascii(moov, p + 4, p + 8), s: p + head, e: p + size };
+          p += size;
+        }
+      }
+      const find = (box, ...path) => {
+        for (const type of path) { let hit = null; if (box) for (const b of boxes(box.s, box.e)) if (b.type === type) { hit = b; break; } box = hit; }
+        return box;
+      };
+      const root = { s: 0, e: moov.length };
+      const long = b => moov[b.s] === 1;   // version 1 boxes use 64-bit times
+      const mvhd = find(root, 'mvhd'), movieScale = mvhd ? d.getUint32(mvhd.s + (long(mvhd) ? 20 : 12)) : 1000;
+      let track = null;
+      for (const trak of boxes(0, moov.length)) {
+        if (trak.type !== 'trak') continue;
+        const hdlr = find(trak, 'mdia', 'hdlr'), stbl = find(trak, 'mdia', 'minf', 'stbl'), stsd = find(stbl, 'stsd');
+        if (!hdlr || ascii(moov, hdlr.s + 8, hdlr.s + 12) !== 'vide' || !stsd) continue;
+        const entry = boxes(stsd.s + 8, stsd.e).next().value;
+        if (!entry) continue;
+        const t = { codec: entry.type, width: d.getUint16(entry.s + 24), height: d.getUint16(entry.s + 26), color: {}, rotation: 0, strip: null };
+        for (const b of boxes(entry.s + 78, entry.e)) {
+          if (b.type === 'hvcC') t.config = moov.slice(b.s, b.e);
+          if (b.type === 'colr' && ascii(moov, b.s, b.s + 4) === 'nclx') t.color = { primaries: d.getUint16(b.s + 4), transfer: d.getUint16(b.s + 6), matrix: d.getUint16(b.s + 8), full: Boolean(moov[b.s + 10] & 0x80) };
+        }
+        if (track && !t.config) continue;
+        track = t; samples = [];
+        const mdhd = find(trak, 'mdia', 'mdhd'), timescale = d.getUint32(mdhd.s + (long(mdhd) ? 20 : 12));
+        t.duration = (long(mdhd) ? Number(d.getBigUint64(mdhd.s + 24)) : d.getUint32(mdhd.s + 16)) / timescale;
+        const tkhd = find(trak, 'tkhd');
+        if (tkhd) {
+          const m = tkhd.s + (long(tkhd) ? 52 : 40), a = d.getInt32(m), b = d.getInt32(m + 4);
+          t.rotation = a === 0 && b > 0 ? 90 : a === 0 && b < 0 ? 270 : a < 0 ? 180 : 0;
+        }
+        // Edit list: where the picture track starts on the movie's timeline.
+        let shift = 0;
+        const elst = find(trak, 'edts', 'elst');
+        if (elst) {
+          const wide = long(elst), n = d.getUint32(elst.s + 4), step = wide ? 20 : 12;
+          for (let i = 0, p = elst.s + 8; i < n; i++, p += step) {
+            const len = wide ? Number(d.getBigUint64(p)) : d.getUint32(p), start = wide ? Number(d.getBigInt64(p + 8)) : d.getInt32(p + 4);
+            if (start < 0) { shift += len / movieScale; continue; }
+            shift -= start / timescale; break;
+          }
+        }
+        const stsz = find(stbl, 'stsz'), stts = find(stbl, 'stts'), ctts = find(stbl, 'ctts'), stss = find(stbl, 'stss'), stsc = find(stbl, 'stsc');
+        const co64 = find(stbl, 'co64'), stco = co64 || find(stbl, 'stco');
+        if (!stsz || !stts || !stsc || !stco) continue;
+        const fixed = d.getUint32(stsz.s + 4), count = d.getUint32(stsz.s + 8);
+        for (let i = 0; i < count; i++) samples.push({ pos: 0, size: fixed || d.getUint32(stsz.s + 12 + i * 4), t: 0, key: !stss });
+        for (let i = 0, k = 0, dts = 0, n = d.getUint32(stts.s + 4); i < n; i++) {
+          const c = d.getUint32(stts.s + 8 + i * 8), delta = d.getUint32(stts.s + 12 + i * 8);
+          for (let j = 0; j < c && k < count; j++, k++, dts += delta) samples[k].t = dts;
+        }
+        if (ctts) for (let i = 0, k = 0, n = d.getUint32(ctts.s + 4); i < n; i++) {
+          const c = d.getUint32(ctts.s + 8 + i * 8), off = d.getInt32(ctts.s + 12 + i * 8);
+          for (let j = 0; j < c && k < count; j++, k++) samples[k].t += off;
+        }
+        for (const s of samples) s.t = s.t / timescale + shift;
+        if (stss) for (let i = 0, n = d.getUint32(stss.s + 4); i < n; i++) { const s = samples[d.getUint32(stss.s + 8 + i * 4) - 1]; if (s) s.key = true; }
+        const chunks = d.getUint32(stco.s + 4), runs = d.getUint32(stsc.s + 4);
+        for (let c = 0, r = 0, k = 0; c < chunks && k < count; c++) {
+          while (r + 1 < runs && d.getUint32(stsc.s + 8 + (r + 1) * 12) <= c + 1) r++;
+          let pos = co64 ? Number(d.getBigUint64(stco.s + 8 + c * 8)) : d.getUint32(stco.s + 8 + c * 4);
+          for (let j = d.getUint32(stsc.s + 12 + r * 12); j > 0 && k < count; j--, k++) { samples[k].pos = pos; pos += samples[k].size; }
+        }
+        if (t.config) break;
+      }
+      if (track && track.config && !samples.length) track.unsupported = 'a fragmented MP4';
+      return track;
+    }
+
+    // ---- HEVC headers
+    let nalLength = 4, annexB = false, parameterSets = new Uint8Array(0);
+    function readConfig(c) {
+      if (!c || c.length < 23 || c[0] !== 1) { annexB = true; if (c) parameterSets = c; return null; }
+      nalLength = (c[21] & 3) + 1;
+      const parts = []; let sps = null;
+      for (let i = 0, p = 23; i < c[22]; i++) {
+        const type = c[p] & 63, n = c[p + 1] << 8 | c[p + 2]; p += 3;
+        for (let j = 0; j < n; j++) {
+          const len = c[p] << 8 | c[p + 1], nal = c.subarray(p + 2, p + 2 + len); p += 2 + len;
+          parts.push(0, 0, 0, 1, ...nal);
+          if (type === 33 && !sps) sps = nal;
+        }
+      }
+      parameterSets = Uint8Array.from(parts);
+      return sps;
+    }
+    // Picture size, and the colour description that players use when the container has none.
+    function parseSps(nal) {
+      const b = []; for (let i = 2, z = 0; i < nal.length; i++) { if (z >= 2 && nal[i] === 3) { z = 0; continue; } z = nal[i] ? 0 : z + 1; b.push(nal[i]); }
+      let p = 0;
+      const u = n => { let v = 0; while (n--) { v = v * 2 + ((b[p >> 3] >> (7 - (p & 7))) & 1); p++; } return v; };
+      const ue = () => { let z = 0; while (!u(1)) if (++z > 32) throw new Error('bad SPS'); return 2 ** z - 1 + u(z); };
+      u(4); const sub = u(3); u(1); p += 96;
+      const flags = []; for (let i = 0; i < sub; i++) flags.push([u(1), u(1)]);
+      if (sub) p += (8 - sub) * 2;
+      for (const [prof, lev] of flags) p += (prof ? 88 : 0) + (lev ? 8 : 0);
+      ue(); const chroma = ue(); if (chroma === 3) u(1);
+      const out = { width: ue(), height: ue(), color: {} };
+      if (u(1)) { const sx = chroma === 1 || chroma === 2 ? 2 : 1, sy = chroma === 1 ? 2 : 1; const l = ue(), r = ue(), t = ue(), m = ue(); out.width -= sx * (l + r); out.height -= sy * (t + m); }
+      try {
+        ue(); ue(); const pocBits = ue() + 4;
+        for (let i = u(1) ? 0 : sub; i <= sub; i++) { ue(); ue(); ue(); }
+        for (let i = 0; i < 6; i++) ue();
+        if (u(1) && u(1)) for (let s = 0; s < 4; s++) for (let m = 0; m < 6; m += s === 3 ? 3 : 1) {
+          if (!u(1)) ue(); else { if (s > 1) ue(); for (let i = Math.min(64, 1 << (4 + (s << 1))); i > 0; i--) ue(); }
+        }
+        u(2); if (u(1)) { u(8); ue(); ue(); u(1); }
+        const sets = ue(), deltas = [];
+        for (let i = 0; i < sets; i++) {
+          if (i && u(1)) { u(1); ue(); let n = 0; for (let j = 0; j <= deltas[i - 1]; j++) { const used = u(1); if (used || u(1)) n++; } deltas.push(n); }
+          else { const n = ue() + ue(); for (let j = 0; j < n; j++) { ue(); u(1); } deltas.push(n); }
+        }
+        if (u(1)) for (let n = ue(); n > 0; n--) { u(pocBits); u(1); }
+        u(2);
+        if (u(1)) {
+          if (u(1) && u(8) === 255) u(32);
+          if (u(1)) u(1);
+          if (u(1)) { u(3); out.color.full = Boolean(u(1)); if (u(1)) { out.color.primaries = u(8); out.color.transfer = u(8); out.color.matrix = u(8); } }
+        }
+      } catch (_) { /* size is enough */ }
+      return out;
+    }
+
+    function open(headerOnly) {
+      const magic = readAt(0, 12);
+      const isMkv = magic[0] === 0x1A && magic[1] === 0x45 && magic[2] === 0xDF && magic[3] === 0xA3;
+      let last = 0;
+      const progress = f => { const now = Date.now(); if (now - last > 300) { last = now; postMessage({ op: 'progress', value: f }); } };
+      const t = isMkv ? demuxMkv(headerOnly, progress) : /^(ftyp|moov|mdat|wide|free|skip)$/.test(ascii(magic, 4, 8)) ? demuxMp4() : null;
+      if (!t) return { codec: '' };
+      const hevc = /^V_MPEGH/.test(t.codec) || Boolean(t.config && /^(hvc1|hev1|dvh1|dvhe)$/.test(t.codec));
+      const out = { codec: t.codec, hevc, unsupported: t.unsupported || '', width: t.width, height: t.height, duration: t.duration, rotation: t.rotation, color: t.color };
+      if (!hevc) return out;
+      let sps = null;
+      try { const nal = readConfig(t.config); sps = nal && parseSps(nal); } catch (_) { /* container values are used */ }
+      if (sps) {
+        out.width = sps.width; out.height = sps.height;
+        out.color = Object.assign({}, t.color);
+        for (const k of Object.keys(sps.color)) if (out.color[k] === undefined || out.color[k] === 2) out.color[k] = sps.color[k];
+      }
+      out.strip = t.strip;
+      if (headerOnly) return out;
+      // Pictures before the first key frame (or shown before it) can never be decoded.
+      const first = Math.max(0, samples.findIndex(x => x.key));
+      if (samples.length) { const t0 = samples[first].t; samples = samples.filter((x, i) => i >= first && x.t >= t0); }
+      decodeIndex = Array.from(samples.keys()).sort((a, b) => samples[a].t - samples[b].t || a - b);
+      rank = new Int32Array(samples.length);
+      decodeIndex.forEach((s, i) => { rank[s] = i; });
+      out.times = Float64Array.from(decodeIndex, s => samples[s].t);
+      if (!samples.length) out.unsupported = out.unsupported || 'empty';
+      return out;
+    }
+
+    // ---- decoding
+    let mod = null, api = null, layout = null, framePtr = 0, countPtr = 0;
+    let dec = 0, feedPos = 0, startKey = 0, nextOut = 0, ended = false, restartedFor = -1, target = -1;
+    let list = [], keep = 2, busy = false;
+    const cache = new Map();      // display index -> packed 8-bit planes
+    async function init(glueUrl, wasmUrl) {
+      importScripts(glueUrl);
+      mod = await self.HEVCDecoderModule({ locateFile: () => wasmUrl });
+      const fn = (name, args) => mod.cwrap('hevc_decoder_' + name, name === 'destroy' ? null : 'number', Array(args).fill('number'));
+      api = { create: fn('create', 0), destroy: fn('destroy', 1), feed: fn('feed', 3), drain: fn('drain', 2), flush: fn('flush', 1), frame: fn('get_drained_frame', 3) };
+      layout = {};
+      for (const f of mod.cwrap('hevc_frame_layout', 'string', [])().split(',')) { const [k, v] = f.split(':'); layout[k] = Number(v); }
+      framePtr = mod._malloc(layout._size); countPtr = mod._malloc(4);
+    }
+    function feed(bytes) {
+      const ptr = mod._malloc(bytes.length);
+      mod.HEAPU8.set(bytes, ptr);
+      api.feed(dec, ptr, bytes.length);   // a damaged picture is skipped, not fatal
+      mod._free(ptr);
+    }
+    function sampleBytes(s) {
+      let b = readAt(s.pos, s.size);
+      if (info.strip && info.strip.length) { const j = new Uint8Array(info.strip.length + b.length); j.set(info.strip); j.set(b, info.strip.length); b = j; }
+      if (annexB) return b;
+      const nals = []; let total = 0;
+      for (let p = 0; p + nalLength <= b.length;) {
+        const len = uint(b, p, p + nalLength); p += nalLength;
+        if (!len || p + len > b.length) break;
+        nals.push(b.subarray(p, p + len)); total += 4 + len; p += len;
+      }
+      const out = new Uint8Array(total); let q = 0;
+      for (const n of nals) { out[q + 3] = 1; out.set(n, q + 4); q += 4 + n.length; }
+      return out;
+    }
+    // Copy the picture out of the decoder as packed 8-bit planes.
+    function pack() {
+      const g = k => mod.getValue(framePtr + layout[k], 'i32'), ptr = k => mod.getValue(framePtr + layout[k], '*');
+      const w = g('width'), h = g('height'), cw = g('chroma_width'), ch = g('chroma_height'), wide = g('bytes_per_sample') === 2, shift = g('bit_depth') - 8;
+      const mono = !cw || !ch, ow = mono ? (w + 1) >> 1 : cw, oh = mono ? (h + 1) >> 1 : ch;
+      const data = new Uint8Array(w * h + 2 * ow * oh);
+      let o = 0;
+      const plane = (p, pw, ph, stride) => {
+        if (!wide) for (let y = 0; y < ph; y++, o += pw) data.set(mod.HEAPU8.subarray(p + y * stride, p + y * stride + pw), o);
+        else for (let y = 0; y < ph; y++) for (let x = 0, s = (p >> 1) + y * stride; x < pw; x++) data[o++] = mod.HEAPU16[s + x] >> shift;
+      };
+      plane(ptr('y'), w, h, g('stride_y'));
+      if (mono) data.fill(128, o); else { plane(ptr('cb'), cw, ch, g('stride_c')); plane(ptr('cr'), cw, ch, g('stride_c')); }
+      return { data, w, h, format: ow === w ? 'I444' : oh === h ? 'I422' : 'I420' };
+    }
+    function restart(key) {
+      if (dec) api.destroy(dec);
+      dec = api.create();
+      startKey = feedPos = key; nextOut = rank[key]; ended = false;
+      if (parameterSets.length) feed(parameterSets);
+    }
+    // Decode one more picture on the way to display index i. False: it cannot be decoded.
+    function step(i) {
+      if (i !== target) { target = i; restartedFor = -1; }
+      let key = decodeIndex[i];
+      while (key > 0 && !(samples[key].key && rank[key] <= i)) key--;
+      if (!dec || ended || nextOut > i || feedPos < key) {
+        if (restartedFor === i && (ended || nextOut > i)) return false;
+        restartedFor = i;
+        restart(key);
+      }
+      const s = samples[feedPos];
+      // Pictures shown before the starting key frame refer to pictures that were not decoded.
+      const leading = feedPos > startKey && rank[feedPos] < rank[startKey];
+      feedPos++;
+      let n = 0;
+      if (!leading) { feed(sampleBytes(s)); api.drain(dec, countPtr); n = mod.getValue(countPtr, 'i32'); }
+      const take = k => {
+        if (api.frame(dec, k, framePtr) !== 0) return false;
+        // Keep the pictures just before the target too, so stepping back is quick.
+        if (nextOut > i - keep) cache.set(nextOut, pack());
+        nextOut++;
+        return true;
+      };
+      for (let k = 0; k < n; k++) take(k);
+      if (feedPos >= samples.length) { api.flush(dec); for (let k = 0; take(k); k++); ended = true; }
+      trim();
+      return true;
+    }
+    function trim() {
+      for (const k of cache.keys()) { if (cache.size <= keep) break; if (!list.includes(k)) cache.delete(k); }
+    }
+    const channel = new MessageChannel();
+    let ticked = null;
+    channel.port1.onmessage = () => ticked();
+    const tick = () => new Promise(r => { ticked = r; channel.port2.postMessage(0); });   // lets newer requests in
+    async function pump() {
+      if (busy || !mod) return;
+      busy = true;
+      try {
+        while (list.length) {
+          const i = list[0], hit = cache.get(i);
+          if (hit) {
+            list.shift(); restartedFor = -1;
+            cache.delete(i); cache.set(i, hit);
+            const copy = hit.data.slice();
+            postMessage({ op: 'frame', i, data: copy, w: hit.w, h: hit.h, format: hit.format }, [copy.buffer]);
+          } else if (!step(i)) { list.shift(); restartedFor = -1; postMessage({ op: 'missing', i }); }
+          await tick();
+        }
+      } catch (err) { postMessage({ op: 'error', message: err && err.message || String(err) }); }
+      finally { busy = false; }
+    }
+    self.onmessage = async e => {
+      const m = e.data;
+      try {
+        if (m.op === 'open') { file = m.file; info = open(m.headerOnly); postMessage({ op: 'info', info }); }
+        else if (m.op === 'init') { await init(m.glue, m.wasm); postMessage({ op: 'ready' }); pump(); }
+        else if (m.op === 'want') { list = m.list; keep = m.keep; trim(); pump(); }
+      } catch (err) { postMessage({ op: 'error', message: err && err.message || String(err) }); }
+    };
+  }
+
+  // Codec and size from the file header, for files the browser itself cannot describe.
+  function probeHevcHeader(file) {
+    return new Promise(resolve => {
+      let worker;
+      const finish = info => { clearTimeout(timer); if (worker) worker.terminate(); resolve(info); };
+      const timer = setTimeout(() => finish(null), 3000);
+      try {
+        worker = newHevcWorker();
+        worker.onmessage = e => { if (e.data.op !== 'progress') finish(e.data.op === 'info' ? e.data.info : null); };
+        worker.onerror = () => finish(null);
+        worker.postMessage({ op: 'open', file, headerOnly: true });
+      } catch (_) { finish(null); }
+    });
+  }
+
+  // The pictures of one clip. sync() follows the element's clock: it shows the picture for the
+  // current time, asks the worker for missing ones and, when playback outruns the decoder,
+  // holds the element (sound included) until some pictures are ready again.
+  function createSoftVideo(el) {
+    const PRIMARIES = { 1: 'bt709', 5: 'bt470bg', 6: 'smpte170m', 9: 'bt2020' };
+    const TRANSFER = { 1: 'bt709', 6: 'smpte170m', 13: 'iec61966-2-1', 16: 'pq', 18: 'hlg' };
+    const MATRIX = { 0: 'rgb', 1: 'bt709', 5: 'bt470bg', 6: 'smpte170m', 9: 'bt2020-ncl' };
+    const worker = newHevcWorker();
+    const frames = new Map();     // display index -> picture not shown yet
+    let waiting = null, asked = '', ahead = 0, colorSpace = null, stopped = false;
+    const soft = { width: 0, height: 0, times: null, shown: null, shownIndex: -1, holding: false, failed: '', onframe: null, onprogress: null };
+    const fail = message => { soft.failed = message; if (waiting) { waiting.reject(new Error(message)); waiting = null; } else if (soft.onfail) soft.onfail(message); };
+    const ask = (msg) => new Promise((resolve, reject) => { waiting = { resolve, reject }; worker.postMessage(msg); });
+    worker.onerror = e => { if (e.preventDefault) e.preventDefault(); fail(e.message || 'the decoder could not start'); };
+    worker.onmessage = e => {
+      const m = e.data;
+      if (stopped) return;
+      if (m.op === 'progress') { if (soft.onprogress) soft.onprogress(m.value); }
+      else if (m.op === 'error') fail(m.message);
+      else if (m.op === 'info' || m.op === 'ready') { const w = waiting; waiting = null; if (w) w.resolve(m.info); }
+      else if (m.op === 'missing') { if (soft.shownIndex !== m.i) soft.shownIndex = m.i; if (soft.onframe) soft.onframe(); }
+      else if (m.op === 'frame') {
+        try {
+          const old = frames.get(m.i); if (old) old.close();
+          frames.set(m.i, picture(m));
+        } catch (err) { fail(err.message); return; }
+        if (soft.onframe) soft.onframe();
+      }
+    };
+    function picture(m) {
+      const vf = new VideoFrame(m.data, { format: m.format, codedWidth: m.w, codedHeight: m.h, timestamp: Math.round(soft.times[m.i] * 1e6), colorSpace });
+      if (!soft.rotation) return vf;
+      const c = new OffscreenCanvas(soft.width, soft.height), g = c.getContext('2d');
+      g.translate(soft.width / 2, soft.height / 2);
+      g.rotate(soft.rotation * Math.PI / 180);
+      g.drawImage(vf, -m.w / 2, -m.h / 2);
+      vf.close();
+      return c.transferToImageBitmap();
+    }
+    function show(i) {
+      if (soft.shown) soft.shown.close();
+      soft.shown = frames.get(i); soft.shownIndex = i;
+      frames.delete(i);
+    }
+    soft.open = async file => {
+      if (typeof VideoFrame !== 'function') throw new Error('this browser is too old for software decoding');
+      const info = await ask({ op: 'open', file, headerOnly: false });
+      if (!info.hevc) throw new Error(info.codec ? `its codec (${info.codec}) is not supported` : 'its codec is not supported');
+      if (info.unsupported) throw new Error(`the HEVC stream cannot be read (${info.unsupported})`);
+      const [glue, wasm] = await loadHevcFiles();
+      await ask({ op: 'init', glue, wasm });
+      const turned = info.rotation % 180 !== 0, c = info.color;
+      soft.rotation = info.rotation;
+      soft.width = turned ? info.height : info.width; soft.height = turned ? info.width : info.height;
+      soft.times = info.times;
+      const n = info.times.length, gaps = Array.from(info.times.subarray(1), (t, i) => t - info.times[i]).sort((a, b) => a - b);
+      const gap = gaps.length ? gaps[gaps.length >> 1] : 0.04;
+      soft.fps = 1 / gap;
+      soft.duration = Math.max(info.duration || 0, info.times[n - 1] + gap);
+      colorSpace = { matrix: MATRIX[c.matrix] || (info.height >= 720 ? 'bt709' : 'smpte170m'), primaries: PRIMARIES[c.primaries] || 'bt709', transfer: TRANSFER[c.transfer] || 'bt709', fullRange: Boolean(c.full) };
+      const bytes = info.width * info.height * 1.5;
+      ahead = clamp(Math.floor(2e8 / bytes), 4, 16);
+      soft.keep = clamp(Math.floor(4e8 / bytes), 12, 300);
+      return soft;
+    };
+    soft.indexAt = t => {
+      let lo = 0, hi = soft.times.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (soft.times[mid] <= t + 1e-4) lo = mid; else hi = mid - 1; }
+      return lo;
+    };
+    soft.stale = () => soft.shownIndex !== soft.indexAt(el.currentTime);
+    soft.sync = active => {
+      if (stopped || soft.failed) return;
+      const i = soft.indexAt(el.currentTime), last = soft.times.length - 1;
+      const running = active && (soft.holding || (!el.paused && !el.ended));
+      if (soft.shownIndex !== i) {
+        if (frames.has(i)) show(i);
+        else if (running) { let best = -1; for (const k of frames.keys()) if (k < i && k > best) best = k; if (best > soft.shownIndex) show(best); }
+      }
+      const to = Math.min(last, i + (running ? ahead : 0)), list = [];
+      for (const [k, f] of frames) if (k < i || k > to) { f.close(); frames.delete(k); }
+      for (let k = i; k <= to; k++) if (k !== soft.shownIndex && !frames.has(k)) list.push(k);
+      const key = (active ? 'a' : 'b') + list.join();
+      if (key !== asked) { asked = key; worker.postMessage({ op: 'want', list, keep: active ? soft.keep : 2 }); }
+      if (!running) return;
+      if (soft.holding) {
+        if (list.length <= ahead / 2 && !el.seeking) {
+          soft.holding = false;
+          const p = el.play(); if (p && p.catch) p.catch(() => {});
+        }
+      } else if (soft.shownIndex !== i && (i - soft.shownIndex > 2 || soft.shownIndex > i) && el.readyState >= 2) {
+        soft.holding = true;
+        el.pause();
+      }
+    };
+    soft.dispose = () => {
+      stopped = true; worker.terminate();
+      for (const f of frames.values()) f.close();
+      frames.clear();
+      if (soft.shown) soft.shown.close();
+      soft.shown = null;
+    };
+    return soft;
+  }
+
+  // Silence with the length of the video: the clock for files the browser rejects altogether.
+  function silentTrack(seconds) {
+    const rate = 8000, bytes = Math.ceil(seconds * rate), h = new DataView(new ArrayBuffer(44));
+    const text = (p, s) => { for (let i = 0; i < 4; i++) h.setUint8(p + i, s.charCodeAt(i)); };
+    text(0, 'RIFF'); h.setUint32(4, 36 + bytes, true); text(8, 'WAVE'); text(12, 'fmt ');
+    h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true); h.setUint32(24, rate, true);
+    h.setUint32(28, rate, true); h.setUint16(32, 1, true); h.setUint16(34, 8, true); text(36, 'data'); h.setUint32(40, bytes, true);
+    const block = new Blob([new Uint8Array(1 << 20).fill(128)]);
+    return new Blob([h, ...Array(bytes >> 20).fill(block), block.slice(0, bytes % (1 << 20))], { type: 'audio/wav' });
+  }
+
+  // The element has sound only (rejected = false) or refused the file (rejected = true).
+  function startSoftVideo(seg, rejected) {
+    if (seg.softReady) return seg.softReady;
+    const el = seg.el, here = () => segments.includes(seg);
+    let soft;
+    try { soft = createSoftVideo(el); } catch (err) {
+      seg.softFailed = true;
+      if (rejected) seg.fpsPending = false;
+      setStatus(`The browser cannot show the picture of ${seg.name}: ${err.message}. Convert the video to H.264 to annotate it.`, 'error');
+      return (seg.softReady = Promise.resolve(null));
+    }
+    seg.soft = soft;
+    const mine = text => { if (here()) setStatus(text); };
+    mine(`This browser cannot show the picture of ${seg.name}. Preparing the software HEVC decoder…`);
+    soft.onprogress = f => mine(`Reading ${seg.name}: ${Math.round(f * 100)}%…`);
+    const failed = message => {
+      seg.softFailed = true;
+      if (soft.holding) { soft.holding = false; if (el === video) stopped(); }
+      el.softDecoder = null;
+      soft.dispose();
+      if (!here()) return;
+      if (rejected) seg.fpsPending = false;
+      if (el === video) { refreshFPSField(); updateVideoInfo(); requestRender(); }
+      renderClipList();
+      setStatus(`The browser cannot show the picture of ${seg.name}: ${message}. Convert the video to H.264 to annotate it.`, 'error');
+    };
+    soft.onfail = failed;
+    soft.onframe = () => { if (el === video) requestRender(); else soft.sync(false); };
+    seg.softReady = soft.open(seg.file).then(() => {
+      if (!here()) { soft.dispose(); return null; }
+      el.softDecoder = soft;
+      if (rejected) {
+        URL.revokeObjectURL(seg.url);
+        seg.url = URL.createObjectURL(silentTrack(soft.duration));
+        el.src = seg.url;
+        el.load();
+      }
+      relayout();
+      if (el === video) { resetZoom(); layoutCanvas(true); }
+      soft.sync(el === video);
+      setStatus(`Loaded ${seg.name}. This browser cannot decode HEVC/H.265 itself, so the pictures are decoded in software: large videos may pause while playing or jumping.${rejected ? ' The sound cannot be played.' : ''}`, 'ok');
+      return soft;
+    }).catch(err => { failed(err.message); return null; });
+    return seg.softReady;
+  }
+
+  // What to draw for a clip's element, and its size.
+  function pictureW(el) { return el.softDecoder ? el.softDecoder.width : el.videoWidth || 0; }
+  function pictureH(el) { return el.softDecoder ? el.softDecoder.height : el.videoHeight || 0; }
+  function pictureOf(el) { return el.softDecoder ? el.softDecoder.shown : el.readyState >= 2 ? el : null; }
+  function isHolding(el) { return Boolean(el.softDecoder && el.softDecoder.holding); }
+  function clipPaused(el) { return el.paused && !isHolding(el); }
+  function pauseClip(el) {
+    if (!isHolding(el)) { el.pause(); return; }
+    el.softDecoder.holding = false;
+    if (el === video) onPause();
+  }
+  // Say so while the picture on screen is not yet the frame that is selected.
+  let decodeBadgeTimer = null;
+  function updateDecodeBadge() {
+    const soft = video.softDecoder, late = Boolean(soft && (soft.holding || (!playing && soft.stale())));
+    if (!late) { clearTimeout(decodeBadgeTimer); decodeBadgeTimer = null; decodeBadge.classList.add('hidden'); }
+    else if (!decodeBadgeTimer) decodeBadgeTimer = setTimeout(() => decodeBadge.classList.remove('hidden'), 150);
+  }
+
   // ---------------------------------------------------------------- clips: loading, FPS & switching
   const VIDEO_NAME_RE = /\.(mp4|mov|m4v|3gp|3g2|avi|webm|mkv|ogv|mpeg|mpg|ts|mts|m2t|m2ts|mxf|wmv|flv|vob)$/i;
   const isVideoFile = file => Boolean(file) && ((file.type || '').startsWith('video/') || VIDEO_NAME_RE.test(file.name || ''));
@@ -1815,7 +2459,7 @@ async function inspectVideoFPS(file) {
     const usable = validFps(fps);
     // Keep fractional NTSC rates (e.g. 30000/1001), instead of rounding to an integer.
     fpsInput.value = usable ? String(Number(fps.toFixed(6))) : '25';
-    const decoderProblem = Boolean(seg.el.error);
+    const decoderProblem = Boolean(seg.softFailed || (seg.el.error && !seg.softReady));
     const uncertain = !usable || !info.reliable || decoderProblem;
     const explanation = !usable
       ? 'Cannot determine FPS from the file or decoded frames. 25 is a fallback, NOT a detected FPS. Edit FPS manually.'
@@ -1867,6 +2511,7 @@ async function inspectVideoFPS(file) {
     seg.el.removeAttribute('src');
     try { seg.el.load(); } catch (_) { /* ignore */ }
     seg.el.remove();
+    if (seg.soft) { seg.el.softDecoder = null; seg.soft.dispose(); }
     URL.revokeObjectURL(seg.url);
     if (lastDrawnEl === seg.el) lastDrawnEl = null;
   }
@@ -1876,14 +2521,15 @@ async function inspectVideoFPS(file) {
     if (!seg || seg === activeSeg) return;
     if (document.activeElement === fpsInput) fpsInput.blur();
     const prev = activeSeg;
-    if (prev && !prev.el.paused && !prev.probing) prev.el.pause();
+    if (prev && !clipPaused(prev.el) && !prev.probing) pauseClip(prev.el);
     activeSeg = seg;
     video = seg.el;
     video.playbackRate = Number(speedSelect.value) || 1;
     updateSegmentGains();
     seekTargetFrame = null; pendingSeekTime = null; mediaTimeHint = null;
-    const sizeChanged = !prev || prev.el.videoWidth !== video.videoWidth || prev.el.videoHeight !== video.videoHeight;
-    if (sizeChanged && video.videoWidth) { resetZoom(); layoutCanvas(true); }
+    const sizeChanged = !prev || pictureW(prev.el) !== videoW() || pictureH(prev.el) !== videoH();
+    if (prev && prev.el.softDecoder) prev.el.softDecoder.sync(false);
+    if (sizeChanged && videoW()) { resetZoom(); layoutCanvas(true); }
     refreshFPSField();
     updateVideoInfo();
     renderClipList();
@@ -1903,12 +2549,15 @@ async function inspectVideoFPS(file) {
     const isActive = () => el === video && !seg.probing;
     el.addEventListener('loadedmetadata', () => {
       if (!segments.includes(seg)) return;
+      // Sound without a picture and without an error: the browser lacks the video decoder.
+      if (!el.videoWidth) startSoftVideo(seg, false);
       relayout();
       if (el === video) { resetZoom(); layoutCanvas(true); }
       preloadNext();
     });
     el.addEventListener('loadeddata', () => { if (el === video) requestRender(); });
     el.addEventListener('seeked', () => {
+      if (el.softDecoder) el.softDecoder.sync(el === video);
       if (el !== video) return;
       if (pendingSeekTime !== null) {
         const t = pendingSeekTime;
@@ -1922,6 +2571,7 @@ async function inspectVideoFPS(file) {
     });
     el.addEventListener('error', () => {
       if (!el.error || !segments.includes(seg)) return;
+      if (!seg.softReady) { startSoftVideo(seg, true); return; }
       seg.fpsPending = false;
       if (el === video) refreshFPSField();
       renderClipList();
@@ -1947,7 +2597,12 @@ async function inspectVideoFPS(file) {
         let found = null;
         try { found = await inspectVideoFPS(seg.file); } catch (_) { found = null; }
         if (loadId !== fpsLoadSequence || !segments.includes(seg)) continue;
-        if (!found) {
+        const fromSoft = async () => {
+          const soft = seg.softReady && await seg.softReady;
+          if (soft) found = { fps: soft.fps, source: 'picture timestamps in the file', reliable: false, variable: false };
+        };
+        if (!found) await fromSoft();
+        if (!found && !seg.soft) {
           seg.probing = true;
           updateSegmentGains();
           try { found = await probeDecodedFPS(loadId, seg.el); } catch (_) { found = null; }
@@ -1957,6 +2612,7 @@ async function inspectVideoFPS(file) {
             // A probe interrupted by the user may leave a background clip running.
             if (seg.el !== video && !seg.el.paused) { seg.el.pause(); seg.el.muted = false; }
           }
+          if (!found) await fromSoft();
         }
         if (loadId !== fpsLoadSequence || !segments.includes(seg)) continue;
         seg.fpsInfo = found || { fps: null };
@@ -1979,7 +2635,7 @@ async function inspectVideoFPS(file) {
     if (!(opts && opts.keepOrder)) files.sort(compareFiles);
     const append = Boolean(opts && opts.append) && segments.length > 0;
     if (!append) {
-      if (activeSeg && !video.paused) video.pause();
+      if (activeSeg && !clipPaused(video)) pauseClip(video);
       fpsLoadSequence++;
       fpsQueue.length = 0;
       for (const s of segments.splice(0)) disposeSegment(s);
@@ -2099,8 +2755,13 @@ async function inspectVideoFPS(file) {
       const timer = setTimeout(() => finish(null), 4000);
       el.preload = 'metadata';
       el.muted = true;
-      el.addEventListener('loadedmetadata', () => finish({ duration: Number.isFinite(el.duration) ? el.duration : null, width: el.videoWidth || null, height: el.videoHeight || null }));
-      el.addEventListener('error', () => finish({ error: true }));
+      // HEVC files can still be opened with the software decoder; their header has the size.
+      const fromHeader = async other => { const h = await probeHevcHeader(file); finish(h && h.hevc ? { duration: other.duration || h.duration || null, width: h.width, height: h.height } : other); };
+      el.addEventListener('loadedmetadata', () => {
+        const meta = { duration: Number.isFinite(el.duration) ? el.duration : null, width: el.videoWidth || null, height: el.videoHeight || null };
+        if (meta.width) finish(meta); else fromHeader(meta);
+      });
+      el.addEventListener('error', () => { if (!done) fromHeader({ error: true }); });
       el.src = url;
       try { el.load(); } catch (_) { /* ignore */ }
     });
@@ -2120,7 +2781,7 @@ async function inspectVideoFPS(file) {
     arranging = true;
     try {
       const rows = segments.map(seg => ({ seg, name: seg.name, size: seg.file.size, current: true,
-        meta: { duration: seg.frames ? seg.frames / estimateFPS(seg) : null, width: seg.el.videoWidth || null, height: seg.el.videoHeight || null } }));
+        meta: { duration: seg.frames ? seg.frames / estimateFPS(seg) : null, width: pictureW(seg.el) || null, height: pictureH(seg.el) || null } }));
       files.slice().sort(compareFiles).forEach(file => rows.push({ file, name: file.name, size: file.size, current: false, meta: undefined }));
       const choice = await arrangeDialog(rows);
       if (!choice) { setStatus('Cancelled. The timeline is unchanged.'); return false; }
@@ -2265,7 +2926,7 @@ async function inspectVideoFPS(file) {
     }
     const old = segments.map(s => ({ key: s.key, startFrame: s.startFrame, frames: s.frames, pending: removed.includes(s) ? false : s.fpsPending }));
     const src = activeSeg && !removed.includes(activeSeg) ? sourceOf(getCurrentFrameIndex()) : null;
-    if (activeSeg && !video.paused) video.pause();
+    if (activeSeg && !clipPaused(video)) pauseClip(video);
     const added = [];
     const next = rows.map(r => { if (r.current) return r.seg; const seg = createSegment(r.file); added.push(seg); return seg; });
     segments.splice(0, segments.length, ...next);
@@ -2323,7 +2984,7 @@ async function inspectVideoFPS(file) {
     if (inClip && !confirm(`Remove ${seg.name} from the timeline? Its ${inClip} marker(s) will be deleted, and undo history will be cleared.`)) return;
     const wasActive = seg === activeSeg;
     const src = sourceOf(getCurrentFrameIndex());
-    if (wasActive && !video.paused) video.pause();
+    if (wasActive && !clipPaused(video)) pauseClip(video);
     segments.splice(i, 1);
     if (selection && selection.frame >= seg.startFrame && selection.frame < seg.startFrame + seg.frames) { selection = null; renderEditor(); }
     if (!segments.length) {
@@ -2375,7 +3036,7 @@ async function inspectVideoFPS(file) {
       jump.addEventListener('click', () => { if (seg.frames) seekToFrame(seg.startFrame); });
       const info = document.createElement('span');
       info.className = 'hint';
-      info.textContent = seg.el.error ? ' cannot be decoded'
+      info.textContent = seg.el.error || seg.softFailed ? ' cannot be decoded'
         : seg.frames ? ` frames ${seg.startFrame}–${seg.startFrame + seg.frames - 1} · ${formatTime(seg.frames / estimateFPS(seg))} · ${Number(estimateFPS(seg).toFixed(3))} fps${seg.fpsPending ? ' (detecting)' : ''}`
           : ' loading…';
       const mk = (text, title, fn, disabled) => {
@@ -2427,7 +3088,11 @@ async function inspectVideoFPS(file) {
   function onPause() {
     // Reaching the end of a clip with another one after it is not a stop.
     if (video.ended && nextSegment(activeSeg)) return;
+    if (isHolding(video)) return;   // only waiting for the software decoder
+    const frame = getCurrentFrameIndex();
     stopped();
+    // Stay on the picture that was on screen when the software decoder trailed the clock.
+    if (video.softDecoder && !video.ended && seekTargetFrame === null && frameFromTime(video.currentTime) !== frame) seekToFrame(frame);
   }
   function onEnded() {
     const next = nextSegment(activeSeg);
@@ -2436,12 +3101,12 @@ async function inspectVideoFPS(file) {
     if (next.el.currentTime > 0.5 / estimateFPS(next) + 1e-3) next.el.currentTime = 0;
     next.el.playbackRate = Number(speedSelect.value) || 1;
     const p = next.el.play();
-    if (p && p.catch) p.catch(err => { stopped(); setStatus('Playback failed: ' + err.message, 'error'); });
+    if (p && p.catch) p.catch(err => { if (err.name === 'AbortError') return; stopped(); setStatus('Playback failed: ' + err.message, 'error'); });
   }
 
   function togglePlay() {
     if (!activeSeg || video.readyState < 1) return;
-    if (video.paused) {
+    if (clipPaused(video)) {
       resumeAudio();
       const n = totalFrames();
       // At the very end of the timeline, start again from the first clip.
@@ -2452,8 +3117,8 @@ async function inspectVideoFPS(file) {
       } else if (video.ended) video.currentTime = 0;
       video.playbackRate = Number(speedSelect.value) || 1;
       const p = video.play();
-      if (p && p.catch) p.catch(err => setStatus('Playback failed: ' + err.message, 'error'));
-    } else video.pause();
+      if (p && p.catch) p.catch(err => { if (err.name !== 'AbortError') setStatus('Playback failed: ' + err.message, 'error'); });
+    } else pauseClip(video);
   }
   playPauseBtn.addEventListener('click', togglePlay);
   speedSelect.addEventListener('change', () => { video.playbackRate = Number(speedSelect.value) || 1; });
@@ -2479,8 +3144,8 @@ async function inspectVideoFPS(file) {
   // Slider scrubbing pauses while dragging and resumes on release.
   scrubSlider.addEventListener('pointerdown', () => {
     isScrubbing = true;
-    wasPlayingOnScrub = !video.paused;
-    if (wasPlayingOnScrub) video.pause();
+    wasPlayingOnScrub = !clipPaused(video);
+    if (wasPlayingOnScrub) pauseClip(video);
   });
   scrubSlider.addEventListener('input', () => seekToFrame(Number(scrubSlider.value)));
   scrubSlider.addEventListener('change', () => {
@@ -2579,7 +3244,7 @@ async function inspectVideoFPS(file) {
     }
     if (ev.button !== 0) return;
     const p = eventToVideo(ev);
-    if (playing) video.pause();
+    if (playing) pauseClip(video);
 
     if (ev.shiftKey && !lastKeyPressed) {
       const m = hitTest(p, frame) || nearestMarker(frame, p, 30 / scale() + 6);
@@ -3699,15 +4364,15 @@ async function inspectVideoFPS(file) {
       filename: uploadedFilename || null,
       exported_at: new Date().toISOString(),
       fps: estimateFPS(segments[0]),
-      video_width: (segments[0] && segments[0].el.videoWidth) || videoW() || null,
-      video_height: (segments[0] && segments[0].el.videoHeight) || videoH() || null,
+      video_width: (segments[0] && pictureW(segments[0].el)) || videoW() || null,
+      video_height: (segments[0] && pictureH(segments[0].el)) || videoH() || null,
       total_frames: totalFrames(),
       total_duration: +totalDuration().toFixed(4),
       // Where each source file sits on the joined timeline.
       sources: segments.map(sg => ({
         file: sg.name, start_frame: sg.startFrame, frames: sg.frames,
         start_time: +sg.startTime.toFixed(4), duration: +(sg.frames / estimateFPS(sg)).toFixed(4),
-        fps: estimateFPS(sg), width: sg.el.videoWidth || null, height: sg.el.videoHeight || null
+        fps: estimateFPS(sg), width: pictureW(sg.el) || null, height: pictureH(sg.el) || null
       })),
       tags
     };
@@ -3767,8 +4432,9 @@ async function inspectVideoFPS(file) {
     off.width = vw; off.height = vh;
     const c = off.getContext('2d');
     const frame = getCurrentFrameIndex();
+    if (video.softDecoder && (!video.softDecoder.shown || video.softDecoder.stale())) { setStatus('This frame is still being decoded. Try again in a moment.', 'error'); return; }
     try {
-      c.drawImage(video, 0, 0, vw, vh);
+      c.drawImage(pictureOf(video) || video, 0, 0, vw, vh);
       if (showAnnotations.checked) drawMarkerList(c, markers[frame] || [], { k: 1, ox: 0, oy: 0, u: Math.max(1, vw / 1000) }, { labels: showLabelText.checked });
       off.toBlob(blob => {
         if (!blob) { setStatus('Could not create the PNG.', 'error'); return; }
@@ -4016,6 +4682,7 @@ async function inspectVideoFPS(file) {
 
       <h3>Detailed instructions</h3>
       <p><strong>Loading a video:</strong> Use the file picker or drop the file. Nothing leaves your computer. Loading another video keeps the current markers, so use Clear All if they belong to the old video.</p>
+      <p><strong>HEVC / H.265 videos:</strong> If your browser cannot show them itself, the pictures of MKV, MP4 and MOV files are decoded in software. This downloads a small decoder (0.4 MB) the first time, so it needs internet access; the video itself never leaves your computer. It is slower than normal playback: large (4K) videos may pause briefly while playing or jumping, and "Decoding this frame…" appears until the right picture is shown.</p>
       <p><strong>Joining several videos:</strong> Choose several files at once with the Video picker, or drop them on the page. The "Arrange videos" pop-up lists them in name order (so <code>part2</code> comes before <code>part10</code>) with each one's length, size and a bar showing its share of the timeline. Drag rows or use ↑ ↓ to set the order, ✕ to leave one out, and "Sort by file name" to start over. When videos are already loaded, the pop-up lists them too: "Concatenate (keep current)" adds the new ones where you placed them and keeps your markers on their own clips, while "Replace (use new files)" starts a fresh timeline with only the new ones. Enter chooses the highlighted button and Escape cancels. The videos play as one seamless timeline: frame numbers, the slider, the marker timeline and playback run straight across from one clip to the next. The Clips list shows where each clip sits; click a name to jump to it, use ↑ ↓ to change the order, or ✕ to remove a clip (its markers are deleted after you confirm). Each clip keeps its own FPS and picture size; the FPS box shows and edits the clip on screen. When clip lengths or order change, every marker stays on the same frame of its own clip, and undo history is cleared because frame numbers have moved. Hover the marker timeline to see which clip and source frame a block belongs to.</p>
       <p><strong>FPS:</strong> A ✓ means the FPS came from reliable timing metadata. ⚠ means it is variable, estimated or unknown (25 is only a fallback). The FPS field can always be edited (press Enter or leave the box to apply it; clear it to go back to the detected value); frame numbers and exported times follow it.</p>
       <p><strong>Navigating:</strong> "Step" sets how many frames Prev/Next, the arrow keys and the wheel move (Shift+arrow moves 10 steps). ⏮ / ⏭ (Home / End) jump to the first or last frame. "◀ Marked" / "Marked ▶" ([ and ]) jump to the previous or next frame that has markers. Hover the marker timeline to see what is in each block and click it to jump. Scroll left or right over the video or the timeline to scrub: a trackpad swipe, a Magic Mouse swipe, a tilt wheel or Shift+wheel all work. Up/down scrolling steps frames as well; click the 🔓 beside the timeline to lock it (🔒) so up/down scrolls the page and only left/right scrubs. Hover the Time to see it in seconds; right-click the Time to copy the seconds, or the Frame number to copy the frame number. Space plays and pauses, at the speed you choose. The slider and marker timeline sit right above the video. Volume goes up to 1000%: above 100% quiet videos are amplified, with a limiter so loud parts do not distort (double-click the slider to reset it to 100%).</p>
